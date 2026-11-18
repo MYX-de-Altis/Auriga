@@ -604,11 +604,11 @@ class AtomSession:
         rows = validate_actions(result.get("actions"), minimum=self.replan_steps)
         self.short_term, self.stride = count, stride
         self.inferences += 1
-        # Keep what a later request can still show: the latest atom starts and the recent window of the clock.
+        # Keep what a later request (clock > now) can still show: the latest atom starts and the recent window.
         keep = set(self.atom_starts[-(self.capacity + 2):])
         self.atom_starts = self.atom_starts[-(self.capacity + 2):]
         oldest = self.clock - count * stride
-        self.frames = {c: image for c, image in self.frames.items() if c in keep or c >= oldest}
+        self.frames = {c: image for c, image in self.frames.items() if c in keep or c > oldest}
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
                     long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
