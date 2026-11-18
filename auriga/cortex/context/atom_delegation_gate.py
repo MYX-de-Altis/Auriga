@@ -1,45 +1,68 @@
-"""Gate ``atom_levels_v1``: what the actor is told when it delegates to StellarVLA-Atom and chooses the task levels.
+"""Gates for StellarVLA-Atom: what the actor (and the camera supervisor) is told when the actor delegates to Atom.
 
-Selected by ``wall_oss.gate = atom_levels_v1`` (requires ``wall_oss.adapter = atom`` and
-``wall_oss.instruction_levels = model_choice``). Every sentence the actor reads about the Atom policy lives in this file,
-so the text can be reviewed and edited without touching the WALL-OSS gate (``delegation_gate.py``).
+* ``atom_levels_v1`` (``wall_oss.instruction_levels = model_choice``): the actor chooses the Sub Task and per-arm Atom
+  Task texts; with ``wall_oss.atom_level_updates = supervisor`` the supervisor may advance the arm motions in a call.
+* ``atom_l3l2_v1`` (``wall_oss.instruction_levels = l3_l2``): the actor writes one instruction, sent as the Sub Task
+  under the native task instruction (no Atom Task, no level choice).
 
-The text states facts only, each traceable to the StellarVLA-Atom repository (f2228b0):
+Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
+this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
 
-* three text levels, Global Task / Sub Task / Atom Task (``wall_x/model/core/atom_memory.py`` task_block);
-* L1 is per arm and an atom changes whenever either arm's motion changes (``.../robodojo/atoms.py`` cut_atoms);
-  an arm that does not move is written 'Keep still' (``atom_memory.STILL``);
-* a demonstration is cut into a few consecutive subtasks (README, "L2 ... 每集约 4 段");
+The text states facts only. Code facts are from the StellarVLA-Atom repository (f2228b0); label facts are measured on
+the training labels (``robodojo_sim_arx_x5/meta/lang_l1.jsonl`` / ``lang_l2.jsonl``, 3,500 demonstrations, 25 fps,
+sha256 equal to ``scripts/refiner/manifests/patch.sha256``):
+
+* three text levels Global Task / Sub Task / Atom Task (``wall_x/model/core/atom_memory.py`` task_block); the Global
+  Task strings are the native task instructions verbatim;
+* Sub Task: a median of 4 steps per demonstration; 92 % name one object; most start 'Place the' (44 %), 'Pick up',
+  'Press the', 'Put the', 'Insert the'; 69 / 97 / 211 frames (10 / 50 / 90 %);
+* Atom Task: per-arm segments cut at gripper close and open events (labelling prompt), so the approach and the closing
+  are one 'Grasp the ...' motion (83 % of grasp segments), carry-and-release one 'Place the ...' (or a specific verb),
+  and the withdrawal one 'Move the empty gripper ...' / 'Withdraw the empty gripper ...'; texts name the gripper or the
+  object, the arm in 4 %; 30 / 41 / 76 frames for a labelled motion; a step spans a median of 3 motions (``l1_refs``);
+* an idle arm has no text and ``atoms.cut_atoms`` / ``atom_memory.atom_text`` write it as 'Keep still'; one arm keeps
+  still in 62 % of the training atoms; a held object kept still is labelled 'Hold the ... steady ...';
 * each level dropped independently with p = 0.2 (``workspace/robodojo/atoms_base_gpt_61_sol_relabeled_50k.yml``,
   ``atom_dataset.drop_task_levels``): all three present in 0.8^3 = 51 % of samples;
 * memory: head camera every 4 steps over the last 60 steps, plus first frames of earlier atoms
-  (``atom_memory.recent_frames`` / ``long_term_pool``);
-* the L1 command style quoted by the repository owner's evaluation harness
-  (``wall_x/evaluation/robodojo/harness.py`` SYSTEM), with benchmark object names replaced by placeholders.
+  (``atom_memory.recent_frames`` / ``long_term_pool``); one policy step is one 25 Hz native step and one label frame.
 
-No benchmark task or object is named, no rule is derived from earlier results, and procedural sentences shared with
-``pickplace_v9`` are copied verbatim (a test keeps them identical). The supervisor, budget and stop reasons are the
-``pickplace_v9`` mechanism; the only differences are what is said about the policy and the level fields.
+No benchmark task or object is named and no rule is derived from earlier results. Procedural sentences shared with
+``pickplace_v9`` are copied verbatim (a test keeps them identical); the supervisor, budget and stop reasons are the
+``pickplace_v9`` mechanism.
 """
 
 GATE = "atom_levels_v1"
+GATE_L3L2 = "atom_l3l2_v1"
+
+# Shared by both gates: what the policy reads and how its demonstrations were cut into steps.
+_POLICY_HEAD = ("Hand both arms to a learned visuomotor policy (StellarVLA-Atom). It runs closed-loop from the current "
+                "camera images, the gripper poses, recent head-camera images and ")
+_STEP = ("a demonstration is cut into a few consecutive steps, median 4, usually one object handled, typically 70 to "
+         "210 policy steps, written like 'Place the <object> on the <place>.' or 'Press the <object>.'")
 
 POLICY = (
-    "Hand both arms to a learned visuomotor policy (StellarVLA-Atom). It runs closed-loop from the current camera images, "
-    "the gripper poses, recent head-camera images and up to three text levels. It was trained on demonstrations of whole "
-    "tasks in which the text always described the current moment: Global Task, the episode's task instruction; Sub Task, "
-    "the step in progress (a demonstration is cut into a few consecutive steps, for example one object brought to its "
-    "place); Atom Task, the current motion of each arm, which changes whenever either arm starts a new motion, so a step "
-    "spans several. Atom Tasks are short commands such as 'Move the left arm towards <object>', 'Grasp <object>', "
-    "'Lift <object>', 'Place <object> on <target>', 'Release <object>', 'Retract the right arm', with 'Keep still' for an "
-    "arm that does not move. In training each level was left out independently with probability 0.2, so every "
-    "combination occurs; all three together (about half of the samples) is the most common. ")
+    _POLICY_HEAD + "up to three text levels. It was trained on demonstrations of whole tasks whose text always described "
+    "the current moment: Global Task, the episode's task instruction; Sub Task, the step in progress (" + _STEP + "); "
+    "Atom Task, each arm's current motion, cut where its gripper closes or opens, typically 30 to 75 policy steps, so a "
+    "step spans about 3 motions of the two arms. Motions are written without naming the arm, like 'Grasp the <object> on "
+    "the <place>.' (approach and close), 'Place the <object> in the <place>.' (carry, set down and open), 'Move the "
+    "empty gripper away from the <object>.' (withdraw) or 'Hold the <object> steady above the <place>.'; an arm without "
+    "a motion of its own is told 'Keep still', as one of the two arms is in most training motions. In training each "
+    "level was left out independently with probability 0.2, so every combination occurs; all three together (about "
+    "half of the samples) is the most common. ")
 
-LEVELS = (
+_LEVELS_HEAD = (
     "In a call the Global Task is always this episode's native task instruction. You add sub_task (a Sub Task), "
     "left_arm_motion and/or right_arm_motion (an Atom Task; an arm you leave out is told 'Keep still'), both, or neither, "
-    "each as one short English command naming objects by plain appearance. Your texts stay fixed until the call "
-    "returns. ")
+    "each as one sentence in the style above, naming objects by plain appearance. ")
+LEVELS = {
+    "fixed": _LEVELS_HEAD + "Your texts stay fixed until the call returns. ",
+    "supervisor": _LEVELS_HEAD + (
+        "Your Sub Task stays fixed until the call returns. When you give a Sub Task and arm motions, the supervisor may "
+        "replace the arm motions with the next motions of that step at its checks (each replacement is listed in the "
+        "receipt); otherwise your texts stay fixed. "),
+}
 
 MEMORY = {
     "episode": ("Memory: the head camera over the last 60 steps the policy ran without interruption and, carried over "
@@ -64,13 +87,24 @@ STOPPING = (
     "wrong, especially for near misses (an object slightly off its target or tilted): after every call verify the "
     "result yourself (images, geometry_query) before the next step, and correct it yourself.")
 # Atom-specific: what 'done' means for the supervisor and its cadence when an Atom Task is sent.
-SUPERVISOR_TARGET = ("The supervisor judges the most specific text you gave (the arm motions, else the Sub Task, else "
-                     "the task) and checks every {every_l1} policy steps when you give an arm motion. ")
+SUPERVISOR_TARGET = {
+    "fixed": ("The supervisor judges the most specific text you gave (the arm motions, else the Sub Task, else the task) "
+              "and checks every {every_l1} policy steps when you give an arm motion. "),
+    "supervisor": ("The supervisor judges the most specific text you gave (the arm motions, else the Sub Task, else the "
+                   "task), but the Sub Task when you give both, and checks every {every_l1} policy steps when you give an "
+                   "arm motion. "),
+}
 
 DEVELOPER = """
 ## Policy delegation with task levels (StellarVLA-Atom)
-robot_policy_delegate gives both arms to a learned policy trained on demonstrations whose text always described the current moment on three levels: the task (always sent), the step in progress (sub_task) and each arm's current motion (left_arm_motion / right_arm_motion; an arm left out is told 'Keep still'). Each level was absent from about a fifth of the training samples. Choose which levels to give, and their text, from what you observe; the texts stay fixed until the call returns. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the most specific text you gave looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps), keeping you a reserve; you do not choose a budget. Verify every result yourself before the next step.
+robot_policy_delegate gives both arms to a learned policy trained on demonstrations whose text always described the current moment on three levels: the task (always sent), the step in progress (sub_task, usually one object handled, typically 70 to 210 policy steps) and each arm's current motion (left_arm_motion / right_arm_motion, cut where the gripper closes or opens, typically 30 to 75 policy steps; an arm left out is told 'Keep still'). Each level was absent from about a fifth of the training samples. Choose which levels to give, and their text, from what you observe; {updates}{memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the most specific text you gave looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps), keeping you a reserve; you do not choose a budget. Verify every result yourself before the next step.
 """
+
+DEVELOPER_UPDATES = {
+    "fixed": "the texts stay fixed until the call returns. ",
+    "supervisor": ("the Sub Task stays fixed until the call returns, and with a Sub Task and arm motions the supervisor may "
+                   "advance the arm motions within that step (it then judges the Sub Task). "),
+}
 
 DEVELOPER_MEMORY = {
     "episode": "Its memory carries head-camera images from earlier calls of this episode, not your own actions. ",
@@ -78,41 +112,82 @@ DEVELOPER_MEMORY = {
 }
 
 FIELD_HELP = {
-    "sub_task": ("Optional Sub Task (the step in progress): one short English command, 1..300 characters, naming the "
-                 "object(s) and the place by plain appearance, e.g. 'Put <object> on <target>'. Omit for no Sub Task."),
-    "left_arm_motion": ("Optional Atom Task for the left arm: one motion as a short English command, 1..300 characters, "
-                        "e.g. 'Move the left arm towards <object>' or 'Grasp <object>'. If only the right arm has a "
-                        "motion, the left arm is told 'Keep still'. Omit both arm fields for no Atom Task."),
-    "right_arm_motion": ("Optional Atom Task for the right arm: one motion as a short English command, 1..300 characters, "
-                         "e.g. 'Move the right arm towards <object>' or 'Release <object>'. If only the left arm has a "
-                         "motion, the right arm is told 'Keep still'. Omit both arm fields for no Atom Task."),
+    "sub_task": ("Optional Sub Task (the step in progress): one sentence, 1..300 characters, naming the object and where "
+                 "it goes by plain appearance, e.g. 'Place the <object> on the <place>.' Omit for no Sub Task."),
+    "left_arm_motion": ("Optional Atom Task for the left arm: its current motion as one sentence, 1..300 characters, "
+                        "without naming the arm, e.g. 'Grasp the <object> on the <place>.' or 'Move the empty gripper "
+                        "away from the <object>.' If only the right arm has a motion, the left arm is told 'Keep still'. "
+                        "Omit both arm fields for no Atom Task."),
+    "right_arm_motion": ("Optional Atom Task for the right arm: its current motion as one sentence, 1..300 characters, "
+                         "without naming the arm, e.g. 'Place the <object> in the <place>.' or 'Hold the <object> steady "
+                         "above the <place>.' If only the left arm has a motion, the right arm is told 'Keep still'. Omit "
+                         "both arm fields for no Atom Task."),
 }
 
 LEVEL_FIELDS = ("sub_task", "left_arm_motion", "right_arm_motion")
 MAX_LEVEL_CHARS = 300
 
 EXAMPLES = [dict(observation_id="obs_1", sub_task="<the step in progress>",
-                 left_arm_motion="<one motion of the left arm>",
+                 left_arm_motion="<the current motion of the left arm>",
                  subtask_note="<which step this is and the expected end state>")]
 
+# Camera supervisor, wall_oss.atom_level_updates = supervisor: appended to its question at the checks of a call that
+# sends a Sub Task and arm motions (runtime/policy/progress_monitor.py parses next_motion).
+SUPERVISOR_MOTIONS = """The policy is also told one current motion per arm (the sub-instruction above is the step it belongs to): {motions}
+Each motion was cut where that arm's gripper closes or opens and typically takes 30 to 75 policy steps. When an arm's motion is complete and the sub-instruction is not done, give the next motions with verdict normal by adding "next_motion": {{"left": "<sentence>" | null, "right": "<sentence>" | null}} to the JSON (null = that arm keeps still; repeat a motion that is still in progress). Write each like the policy's training labels, one motion per arm without naming the arm, objects by plain appearance: 'Grasp the <object> on the <place>.' (approach and close), 'Place the <object> in the <place>.' (carry, set down and open), 'Move the empty gripper away from the <object>.' (withdraw), 'Hold the <object> steady above the <place>.' Leave next_motion out while the current motions are still in progress, and with done or takeover."""
 
-def _render(template, steps, every, streak, fraction, every_l1):
+# ---------------------------------------------------------------- gate atom_l3l2_v1: one instruction as the Sub Task
+POLICY_L3L2 = (
+    _POLICY_HEAD + "two text levels: the episode's task instruction (always sent) and your instruction as the step in "
+    "progress. It was trained on demonstrations of whole tasks whose step text always described the step in progress: "
+    + _STEP + "; in training the step text was left out with probability 0.2. ")
+LEVELS_L3L2 = (
+    "Instruction: the step in progress as one sentence in that style, naming the object and where it goes by plain "
+    "appearance; it is sent with the task instruction (the task instruction itself sends the task alone) and stays fixed "
+    "until the call returns. ")
+DEVELOPER_L3L2 = """
+## Policy delegation (StellarVLA-Atom)
+robot_policy_delegate gives both arms to a learned policy trained on demonstrations whose text described the task (always sent) and the step in progress (your instruction: usually one object handled, typically 70 to 210 policy steps, one sentence naming the object and where it goes). {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the step looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps), keeping you a reserve; you do not choose a budget. Verify every result yourself before the next step.
+"""
+FIELD_HELP_L3L2 = {"instruction": (
+    "Required. The step in progress as one sentence, 1..2000 characters, naming the object and where it goes by plain "
+    "appearance, e.g. 'Place the <object> on the <place>.'; sent with the episode's task instruction (the task "
+    "instruction itself sends the task alone).")}
+EXAMPLES_L3L2 = [dict(observation_id="obs_1", instruction="<the step in progress>",
+                      subtask_note="<which step this is and the expected end state>")]
+
+
+def _render(template, steps, every, streak, fraction, every_l1=24):
     return template.replace("{fraction}", str(int(round(fraction * 100)))).format(
         steps=steps, every=every, streak=streak, every_l1=every_l1)
 
 
-def tool_description(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode"):
-    return _render(POLICY + LEVELS + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET.rstrip(),
-                   steps, every, streak, fraction, every_l1)
+def tool_description(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode", updates="fixed"):
+    return _render(POLICY + LEVELS[updates] + MEMORY[memory] + TASK_RULE + STOPPING + " "
+                   + SUPERVISOR_TARGET[updates].rstrip(), steps, every, streak, fraction, every_l1)
 
 
-def developer_text(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode"):
-    return _render(DEVELOPER.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction, every_l1)
+def developer_text(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode", updates="fixed"):
+    text = DEVELOPER.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{updates}", DEVELOPER_UPDATES[updates])
+    return _render(text, steps, every, streak, fraction, every_l1)
+
+
+def tool_description_l3l2(steps=2000, every=72, streak=1, fraction=0.8, memory="episode"):
+    return _render(POLICY_L3L2 + LEVELS_L3L2 + MEMORY[memory] + TASK_RULE + STOPPING, steps, every, streak, fraction)
+
+
+def developer_text_l3l2(steps=2000, every=72, streak=1, fraction=0.8, memory="episode"):
+    return _render(DEVELOPER_L3L2.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction)
+
+
+def supervisor_motions(motion_line):
+    """The supervisor's addendum at a check where it may advance the arm motions (``motion_line``: the Atom Task line)."""
+    return SUPERVISOR_MOTIONS.replace("{motions}", motion_line).replace("{{", "{").replace("}}", "}")
 
 
 def adjust_schema(schema):
-    """The robot_policy_delegate input schema at this gate: no instruction (the Global Task is the native task text), the
-    optional level fields instead."""
+    """The robot_policy_delegate input schema at atom_levels_v1: no instruction (the Global Task is the native task text),
+    the optional level fields instead."""
     schema["properties"].pop("instruction", None)
     for name in LEVEL_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)

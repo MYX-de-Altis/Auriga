@@ -79,11 +79,11 @@ PICKPLACE_V9_EXAMPLES = [dict(observation_id="obs_1",
                               instruction="<one plain command in the style of the native task instruction>",
                               subtask_note="<which step this is and the expected end state>")]
 
-GATES = ("none", "pickplace_v9", "atom_levels_v1")
+GATES = ("none", "pickplace_v9", "atom_levels_v1", "atom_l3l2_v1")
 # Gates with the camera supervisor (runtime/policy/progress_monitor.py) and a call budget fixed by the run
-# (max_policy_steps not published, a supplied value ignored). atom_levels_v1 (StellarVLA-Atom, actor-chosen task levels)
-# keeps all of its actor-facing text in atom_delegation_gate.py.
-SUPERVISED_GATES = ("pickplace_v9", "atom_levels_v1")
+# (max_policy_steps not published, a supplied value ignored). The StellarVLA-Atom gates atom_levels_v1 (actor-chosen task
+# levels) and atom_l3l2_v1 (one instruction as the Sub Task) keep all of their text in atom_delegation_gate.py.
+SUPERVISED_GATES = ("pickplace_v9", "atom_levels_v1", "atom_l3l2_v1")
 
 
 def _render(template, steps, every, streak, fraction):
@@ -104,13 +104,17 @@ def supervised(gate):
     return gate in SUPERVISED_GATES
 
 
-def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1, call_fraction=0.8, atom=(24, "episode")):
-    """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory); used by
-    atom_levels_v1 only."""
+def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1, call_fraction=0.8,
+                     atom=(24, "episode", "fixed")):
+    """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory,
+    wall_oss.atom_level_updates); used by the Atom gates only."""
     if gate == "pickplace_v9":
         return pickplace_v9(call_budget, monitor_every, monitor_streak, call_fraction)
     if gate == atom_delegation_gate.GATE:
         return atom_delegation_gate.tool_description(call_budget, monitor_every, monitor_streak, call_fraction, *atom)
+    if gate == atom_delegation_gate.GATE_L3L2:
+        return atom_delegation_gate.tool_description_l3l2(call_budget, monitor_every, monitor_streak, call_fraction,
+                                                          atom[1])
     return MECHANISM
 
 
@@ -137,7 +141,7 @@ def published_budget(settings):
 
 def requires_instruction(gate):
     """Gates at which the actor must write the policy instruction itself (atom_levels_v1 sends level fields instead)."""
-    return gate == "pickplace_v9"
+    return gate in ("pickplace_v9", atom_delegation_gate.GATE_L3L2)
 
 
 def level_fields(gate):
@@ -149,12 +153,16 @@ def field_help(gate):
     """Gate-specific overrides of robot_policy_delegate field help (empty for none)."""
     if gate == atom_delegation_gate.GATE:
         return dict(atom_delegation_gate.FIELD_HELP)
+    if gate == atom_delegation_gate.GATE_L3L2:
+        return dict(atom_delegation_gate.FIELD_HELP_L3L2)
     return dict(PICKPLACE_V9_FIELD_HELP) if gate == "pickplace_v9" else {}
 
 
 def examples(gate):
     if gate == atom_delegation_gate.GATE:
         return [dict(item) for item in atom_delegation_gate.EXAMPLES]
+    if gate == atom_delegation_gate.GATE_L3L2:
+        return [dict(item) for item in atom_delegation_gate.EXAMPLES_L3L2]
     return [dict(item) for item in PICKPLACE_V9_EXAMPLES] if gate == "pickplace_v9" else None
 
 
@@ -164,9 +172,10 @@ def monitor_steps(settings):
 
 
 def atom_settings(settings):
-    """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode) for atom_levels_v1."""
+    """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates) for the
+    Atom gates."""
     return (getattr(settings, "atom_l1_monitor_every_chunks", 1) * settings.replan_steps,
-            getattr(settings, "atom_memory", "delegation"))
+            getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"))
 
 
 def developer_instructions(config):
@@ -180,5 +189,9 @@ def developer_instructions(config):
         return atom_delegation_gate.developer_text(published_budget(settings), monitor_steps(settings),
                                                    settings.monitor_takeover_consecutive, settings.call_budget_fraction,
                                                    *atom_settings(settings))
+    if settings.gate == atom_delegation_gate.GATE_L3L2:
+        return atom_delegation_gate.developer_text_l3l2(published_budget(settings), monitor_steps(settings),
+                                                        settings.monitor_takeover_consecutive,
+                                                        settings.call_budget_fraction, atom_settings(settings)[1])
     return developer_pickplace_v9(published_budget(settings), monitor_steps(settings),
                                   settings.monitor_takeover_consecutive, settings.call_budget_fraction)

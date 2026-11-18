@@ -99,6 +99,11 @@ def parse_verdict(text):
     confidence = answer.get("confidence")
     result = dict(verdict=verdict, confidence=confidence if isinstance(confidence, (int, float)) else None,
                   reason=str(answer.get("reason", ""))[:500])
+    # Atom supervisor updates (wall_oss.atom_level_updates = supervisor): the next arm motions, validated by the loop.
+    proposal = answer.get("next_motion")
+    if isinstance(proposal, dict):
+        result["next_motion"] = {side: (None if proposal.get(side) is None else str(proposal.get(side))[:600])
+                                 for side in ("left", "right") if side in proposal}
     if answer.get("completed") is not None:
         result["completed"] = str(answer.get("completed"))[:500]
     return result
@@ -120,6 +125,8 @@ class GptProgressMonitor:
         """context: task_instruction, instruction, note, steps, budget, history_steps; images: {name: bytes} with the
         current cameras and 'history' (list of head images, oldest first, the first at the call start)."""
         text = sequence_prompt(dict(context, cameras=tuple(name for name in images if name != "history")))
+        if context.get("addendum"):
+            text += "\n" + context["addendum"]
         ordered = list(images.get("history") or []) + [images.get(camera) for camera, _ in CAMERAS]
         content = [dict(type="text", text=text)]
         for data in ordered:

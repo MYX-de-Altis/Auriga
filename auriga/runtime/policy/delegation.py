@@ -27,6 +27,7 @@ import time
 from ...core.contracts import canonical, digest
 from ...core.presentation.feedback_delivery import execution_unconfirmed
 from ...core.tool_output import StructuredText, ToolResponse, output_contract_error
+from ...cortex.context import atom_delegation_gate
 from ...cortex.context.delegation_gate import call_budget, fixed_budget, level_fields, requires_instruction, supervised
 from . import atom_levels
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
@@ -56,6 +57,8 @@ def _request(args, settings, native_remaining=None):
     if type(budget) is not int or not 1 <= budget <= bound:
         raise ValueError(f"invalid_max_policy_steps: expected integer 1..{settings.max_policy_steps}")
     if requires_instruction(settings.gate) and not (isinstance(args.get("instruction"), str) and args["instruction"].strip()):
+        if settings.gate == atom_delegation_gate.GATE_L3L2:
+            raise ValueError("instruction_required: write the step in progress as one sentence")
         raise ValueError("instruction_required: write the policy instruction (native task wording or one object's complete action)")
     request = dict(observation_id=args["observation_id"], instruction=args.get("instruction"),
                    subtask_note=args.get("subtask_note"), max_policy_steps=budget)
@@ -248,6 +251,11 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     every = (settings.atom_l1_monitor_every_chunks if wired is not None and wired.get("atom") is not None
              else settings.monitor_every_chunks)
     memory = getattr(settings, "atom_memory", "delegation") if atom else "delegation"
+    # wall_oss.atom_level_updates = supervisor: the supervisor may replace the Atom Task (next_motion); each replacement
+    # renews atom_key, which starts a new Atom atom in the policy client, and is logged and listed in the receipt.
+    advance = atom_levels.advances(wired, getattr(settings, "atom_level_updates", "fixed"))
+    current = dict(wired) if wired is not None else None
+    atom_updates = [] if advance else None
     budget, replan = public["max_policy_steps"], settings.replan_steps
     chunk_ids, inferences, observer_chunks = [], [], []
     steps, steps_known, last_row = 0, True, None
@@ -295,8 +303,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 break
             try:
                 paths = [capture_path(item) for item in pending]
-                if wired is not None:
-                    prediction = policy.infer(paths, public["instruction"], task_instruction, task_levels=wired)
+                if current is not None:
+                    prediction = policy.infer(paths, public["instruction"], task_instruction, task_levels=current)
                 elif atom:
                     prediction = policy.infer(paths, public["instruction"], task_instruction)
                 else:
@@ -362,10 +370,15 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             if supervisor is not None and chunks_since_check >= every and steps < budget:
                 chunks_since_check = 0
                 fired = _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation,
-                                   instruction=atom_levels.supervisor_instruction(wired) if wired is not None else None)
+                                   instruction=(atom_levels.supervisor_instruction(
+                                       current, "supervisor" if advance else "fixed") if current is not None else None),
+                                   motions=atom_levels.atom_line(current["atom"]) if advance else None)
+                proposal = monitor.pop("next_motion", None)
                 if fired is not None:
                     stop = fired
                     break
+                if proposal is not None:
+                    current = _atom_update(harness, public, current, proposal, steps, atom_updates, monitor, correlation)
             if not sink:
                 stop = ("policy_input_unavailable", "chunk_returned_no_policy_capture")
                 break
@@ -386,6 +399,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                    final_observation_id=final_observation, ik_failed_steps=ik, last_policy_action=_last_action(last_row))
     if monitor is not None:
         receipt["monitor"] = {key: value for key, value in monitor.items() if key != "streak"}
+    if atom_updates is not None:
+        receipt["atom_updates"] = atom_updates
     return receipt, dict(inferences=inferences, chunks=observer_chunks,
                          policy_client=getattr(policy, "metadata", None))
 
@@ -417,14 +432,38 @@ def _camera_bytes(harness, observation, cameras=CAMERA_IDS):
     return out
 
 
-def _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation, instruction=None):
+def _atom_update(harness, public, current, proposal, steps, atom_updates, monitor, correlation):
+    """Apply a supervisor's next_motion (verdict normal): the new Atom Task with a new atom_key, logged and listed in the
+    receipt; a malformed, all-still or unchanged proposal is logged and ignored. Returns the task levels sent next."""
+    try:
+        atom = atom_levels.next_atom(current["atom"], proposal)
+    except ValueError as error:
+        harness.store.event("policy_delegation.atom_update", dict(delegation_id=public["delegation_id"],
+            policy_steps=steps, applied=False, error=str(error), proposal=proposal), correlation,
+            source="policy_delegation")
+        return current
+    key = (current.get("atom_key") or 0) + 1
+    record = dict(policy_steps=steps, atom_key=key, atom_task=atom_levels.atom_line(atom),
+                  supervisor_reason=(monitor.get("last") or {}).get("reason"))
+    atom_updates.append(record)
+    harness.store.event("policy_delegation.atom_update", dict(delegation_id=public["delegation_id"], applied=True,
+                                                               atom=atom, **record), correlation, source="policy_delegation")
+    return dict(current, atom=atom, atom_key=key)
+
+
+def _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation, instruction=None,
+               motions=None):
     """One supervisor check after a chunk; returns (reason, detail) or None and appends the current head image to
     head_history (the start image, then one per check). ``instruction`` replaces the delegated instruction in the
-    supervisor's question (atom_levels_v1: the most specific level sent)."""
+    supervisor's question (atom_levels_v1: the level judged for done). ``motions`` (the current Atom Task line) also asks
+    the supervisor for the next motions (wall_oss.atom_level_updates = supervisor); a proposal given with verdict
+    normal is left in monitor['next_motion'] for the loop, any other is only logged."""
     images = _camera_bytes(harness, harness.latest)
     context = dict(task_instruction=(harness.latest or {}).get("task_instruction"),
                    instruction=instruction or public["instruction"],
                    note=public.get("subtask_note"), steps=steps)
+    if motions is not None:
+        context["addendum"] = atom_delegation_gate.supervisor_motions(motions)
     # The head camera at the call start and at up to SEQUENCE_HISTORY earlier checks, oldest first.
     shown = head_history[:1] + head_history[1:][-SEQUENCE_HISTORY:]
     if shown:
@@ -455,7 +494,10 @@ def _supervise(harness, supervisor, settings, public, steps, head_history, monit
         verdict=verdict, confidence=result.get("confidence"), reason=result.get("reason"), error=result.get("error"),
         usage=usage or None, latency_s=result.get("latency_s"), attempts=result.get("attempts"),
         model=result.get("model"), takeover_streak=monitor["streak"], completed=result.get("completed"),
-        history_steps=context.get("history_steps")), correlation, source="policy_delegation")
+        history_steps=context.get("history_steps"), next_motion=result.get("next_motion")), correlation,
+        source="policy_delegation")
+    if motions is not None and verdict == "normal" and result.get("next_motion") is not None:
+        monitor["next_motion"] = result["next_motion"]
     if images.get("cam_head"):
         head_history.append((steps, images["cam_head"]))
     if verdict == "done":

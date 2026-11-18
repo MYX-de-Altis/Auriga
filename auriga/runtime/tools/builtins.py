@@ -148,7 +148,7 @@ def create_registry(extra_specs=(), *, runtime=None):
                    config.wall_oss.call_budget_fraction)
         atom = atom_settings(config.wall_oss)
     else:
-        gate, budget, monitor, atom = 'none', 400, (64, 1, 0.8), (24, 'episode')
+        gate, budget, monitor, atom = 'none', 400, (64, 1, 0.8), (24, 'episode', 'fixed')
     definitions = {item['name']: item for item in (public_definitions(vggt_height=selected or False, object_table=object_table,
                                                                       scene3d=scene3d, observe3d=observe3d,
                                                                       pose_skill=pose_skill, wall_oss_gate=gate,

@@ -718,8 +718,10 @@ class WallOssConfig(Section):
     # Delegation gate (cortex/context/delegation_gate.py): 'none' = neutral description, actor-chosen budget, no
     # supervisor; 'pickplace_v9' = actor-written instruction, budget fixed by the run, camera supervisor;
     # 'atom_levels_v1' (adapter atom, instruction_levels model_choice; text in cortex/context/atom_delegation_gate.py) =
-    # the actor chooses Atom's Sub Task / per-arm Atom Task texts, budget and supervisor as pickplace_v9.
-    gate: str = option('none', choices=('none', 'pickplace_v9', 'atom_levels_v1'))
+    # the actor chooses Atom's Sub Task / per-arm Atom Task texts, budget and supervisor as pickplace_v9;
+    # 'atom_l3l2_v1' (adapter atom, instruction_levels l3_l2; same file) = the actor writes one instruction, sent as Atom's
+    # Sub Task under the native task instruction, budget and supervisor as pickplace_v9.
+    gate: str = option('none', choices=('none', 'pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1'))
     # pickplace_v9: a call may use at most call_budget_fraction of the episode's remaining native budget (the actor keeps
     # the rest as a reserve), and at most call_budget_max_steps steps.
     call_budget_max_steps: int = option(2000, minimum=1, maximum=20000)
@@ -748,6 +750,10 @@ class WallOssConfig(Section):
     atom_memory: str = option('delegation', choices=('delegation', 'episode'))
     # gate atom_levels_v1: supervisor cadence (chunks) of a call that sends an Atom Task (L1 describes one short motion).
     atom_l1_monitor_every_chunks: int = option(1, minimum=1, maximum=16)
+    # gate atom_levels_v1: 'fixed' = the actor's level texts stay fixed during a call; 'supervisor' = at its checks of a
+    # call with a Sub Task and an Atom Task the supervisor may replace the Atom Task with the next motions (next_motion),
+    # which starts a new Atom atom (runtime/policy/delegation.py).
+    atom_level_updates: str = option('fixed', choices=('fixed', 'supervisor'))
 
 
 @dataclass(frozen=True)
@@ -1549,10 +1555,14 @@ class Config(Section):
             raise ConfigError('wall_oss_default_policy_steps_exceeds_max_policy_steps')
         if (self.wall_oss.gate == 'atom_levels_v1') != (self.wall_oss.instruction_levels == 'model_choice'):
             raise ConfigError('wall_oss_gate_atom_levels_v1_requires_instruction_levels_model_choice_and_vice_versa')
-        if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate == 'atom_levels_v1'
+        if self.wall_oss.gate == 'atom_l3l2_v1' and self.wall_oss.instruction_levels != 'l3_l2':
+            raise ConfigError('wall_oss_gate_atom_l3l2_v1_requires_instruction_levels_l3_l2')
+        if self.wall_oss.atom_level_updates != 'fixed' and self.wall_oss.gate != 'atom_levels_v1':
+            raise ConfigError('wall_oss_atom_level_updates_requires_gate_atom_levels_v1')
+        if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate in ('atom_levels_v1', 'atom_l3l2_v1')
                                                 or self.wall_oss.atom_memory != 'delegation'):
             raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')
-        if self.wall_oss.gate in ('pickplace_v9', 'atom_levels_v1') and self.features.wall_oss:
+        if self.wall_oss.gate in ('pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1') and self.features.wall_oss:
             if not (self.wall_oss.monitor_base_url or '').startswith(('http://', 'https://')):
                 raise ConfigError('wall_oss_monitor_requires_http_base_url')
             if not self.wall_oss.monitor_key_file:

@@ -67,8 +67,41 @@ def render(wired):
     return "\n".join(lines)
 
 
-def supervisor_instruction(wired):
-    """The most specific level sent: the supervisor judges whether that is done."""
+def advances(wired, updates):
+    """Whether the supervisor may advance the Atom Task of this call (wall_oss.atom_level_updates = supervisor): only a
+    call with a Sub Task, which the arm motions belong to and which then decides when the call is done."""
+    return updates == "supervisor" and bool(wired) and wired.get("atom") is not None and bool(wired.get("sub_task"))
+
+
+def _same(a, b):
+    return (a is None and b is None) or (a is not None and b is not None and _clause(a).casefold() == _clause(b).casefold())
+
+
+def next_atom(current, proposal):
+    """The Atom Task a supervisor's ``next_motion`` {left, right} sets: ``{left, right}`` (None = Keep still).
+
+    Raises ValueError for a malformed proposal, for both arms still, and for the current motions unchanged."""
+    if not isinstance(proposal, dict) or not set(proposal) <= {"left", "right"}:
+        raise ValueError("next_motion_malformed")
+    texts = {}
+    for side in ("left", "right"):
+        value = proposal.get(side)
+        if value is not None and not isinstance(value, str):
+            raise ValueError("next_motion_malformed")
+        texts[f"{side}_arm_motion"] = value if value is not None and _clause(value) else None
+    atom = wire("-", normalize(texts))["atom"]
+    if atom is None or (atom["left"] is None and atom["right"] is None):
+        raise ValueError("next_motion_both_still")
+    if all(_same(atom[side], (current or {}).get(side)) for side in ("left", "right")):
+        raise ValueError("next_motion_unchanged")
+    return atom
+
+
+def supervisor_instruction(wired, updates="fixed"):
+    """The level the supervisor judges for done: the most specific one sent, or the Sub Task when it may advance the
+    arm motions (they then reach it in its own addendum)."""
+    if advances(wired, updates):
+        return _clause(wired["sub_task"]) + "."
     if wired.get("atom") is not None:
         text = "Arm motions: " + atom_line(wired["atom"])
         if wired.get("sub_task"):
