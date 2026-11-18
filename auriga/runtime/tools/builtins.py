@@ -142,21 +142,22 @@ def create_registry(extra_specs=(), *, runtime=None):
     # Under a compliance profile operation memory is the episode's own (no memory across episodes).
     episode_memory = compliance_profile(config) is not None
     if hasattr(config, 'wall_oss'):
-        from ...cortex.context.delegation_gate import monitor_steps, published_budget
+        from ...cortex.context.delegation_gate import atom_settings, monitor_steps, published_budget
         gate, budget = config.wall_oss.gate, published_budget(config.wall_oss)
         monitor = (monitor_steps(config.wall_oss), config.wall_oss.monitor_takeover_consecutive,
                    config.wall_oss.call_budget_fraction)
+        atom = atom_settings(config.wall_oss)
     else:
-        gate, budget, monitor = 'none', 400, (64, 1, 0.8)
+        gate, budget, monitor, atom = 'none', 400, (64, 1, 0.8), (24, 'episode')
     definitions = {item['name']: item for item in (public_definitions(vggt_height=selected or False, object_table=object_table,
                                                                       scene3d=scene3d, observe3d=observe3d,
                                                                       pose_skill=pose_skill, wall_oss_gate=gate,
                                                                       wall_oss_call_budget=budget, wall_oss_monitor=monitor,
-                                                                      episode_memory=episode_memory,
+                                                                      wall_oss_atom=atom, episode_memory=episode_memory,
                                                                       per_robot_frames=per_robot_frames)
                    if (selected or object_table or scene3d or any(observe3d))
                    else public_definitions(pose_skill=pose_skill, wall_oss_gate=gate, wall_oss_call_budget=budget,
-                                           wall_oss_monitor=monitor, episode_memory=episode_memory,
+                                           wall_oss_monitor=monitor, wall_oss_atom=atom, episode_memory=episode_memory,
                                            per_robot_frames=per_robot_frames))}
     effects = dict(robot_action=action_effect, robot_wait='physical', robot_policy_step='physical',
         robot_policy_delegate='physical',

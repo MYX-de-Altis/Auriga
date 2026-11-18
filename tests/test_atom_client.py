@@ -70,11 +70,13 @@ class AtomSessionCheck(unittest.TestCase):
         obs = server.observations
         self.assertEqual([o["sim_frame"] for o in obs], [0, 24, 72])
         self.assertEqual([o["atom_index"] for o in obs], [0, 0, 0])
-        self.assertEqual([o["atom_memory_v1"]["atom_index"] for o in obs], [None, 0, 0])
+        # The client keeps the atom starts itself: the current atom's start is always the last ``atoms`` entry and
+        # ``atom_memory_v1.atom_index`` equals ``atom_index``, so the server never appends one.
+        self.assertEqual([o["atom_memory_v1"]["atom_index"] for o in obs], [0, 0, 0])
         self.assertEqual([[f["sim_frame"] for f in o["atom_memory_v1"]["recent"]] for o in obs],
                          [[], [0, 4, 8, 12, 16, 20], list(range(12, 72, 4))])
         # The delegation start frame is the one atom: kept and sent back, never a long-term memory frame.
-        self.assertEqual([[f["sim_frame"] for f in o["atom_memory_v1"]["atoms"]] for o in obs], [[], [0], [0]])
+        self.assertEqual([[f["sim_frame"] for f in o["atom_memory_v1"]["atoms"]] for o in obs], [[0], [0], [0]])
         for o in obs:
             self.assertEqual((o["instruction"], o["sub_tasks"]), (NATIVE, [STEP]))
             self.assertNotIn("atom_task", o)

@@ -577,7 +577,7 @@ def _describe_public(item, vggt_height=False, object_table=False, scene3d=False,
 
 def public_definitions(*, vggt_height=False, object_table=False, scene3d=False, observe3d=(False, False), pose_skill=False,
                        wall_oss_gate="none", wall_oss_call_budget=2000, wall_oss_monitor=(64, 1, 0.8),
-                       episode_memory=False, per_robot_frames=False):
+                       wall_oss_atom=(24, "episode"), episode_memory=False, per_robot_frames=False):
     """Publish the same documented input contract to actor and program callers.
 
     ``episode_memory``: the run's operation memory is the episode's own (the compliance profile), and the
@@ -598,10 +598,15 @@ def public_definitions(*, vggt_height=False, object_table=False, scene3d=False, 
             item["description"] = DESCRIPTIONS[name]
         if name == "robot_policy_delegate":
             # wall_oss_monitor = (policy steps between supervisor checks, consecutive takeover verdicts, call budget
-            # fraction); used by pickplace_v9 only.
-            item["description"] = tool_description(wall_oss_gate, wall_oss_call_budget, *wall_oss_monitor)
+            # fraction); used by pickplace_v9 and atom_levels_v1. wall_oss_atom = (policy steps between supervisor checks
+            # of a call with an Atom Task, atom memory mode); used by atom_levels_v1 only.
+            item["description"] = tool_description(wall_oss_gate, wall_oss_call_budget, *wall_oss_monitor,
+                                                   atom=wall_oss_atom)
             if delegation_gate.requires_instruction(wall_oss_gate):
                 item["inputSchema"]["required"] = ["observation_id", "instruction"]
+            if delegation_gate.level_fields(wall_oss_gate):
+                from ...cortex.context.atom_delegation_gate import adjust_schema
+                adjust_schema(item["inputSchema"])
             if delegation_gate.fixed_budget(wall_oss_gate):
                 # The run fixes the call budget (wall_oss.call_budget_*); the actor does not choose one.
                 item["inputSchema"]["properties"].pop("max_policy_steps", None)

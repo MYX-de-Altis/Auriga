@@ -716,8 +716,10 @@ class WallOssConfig(Section):
     chunk_timeout_s: float = option(120.0, minimum=1.0, maximum=300.0)
     ik_failure_stop_steps: int | None = option(16, minimum=1, maximum=50)
     # Delegation gate (cortex/context/delegation_gate.py): 'none' = neutral description, actor-chosen budget, no
-    # supervisor; 'pickplace_v9' = actor-written instruction, budget fixed by the run, camera supervisor.
-    gate: str = option('none', choices=('none', 'pickplace_v9'))
+    # supervisor; 'pickplace_v9' = actor-written instruction, budget fixed by the run, camera supervisor;
+    # 'atom_levels_v1' (adapter atom, instruction_levels model_choice; text in cortex/context/atom_delegation_gate.py) =
+    # the actor chooses Atom's Sub Task / per-arm Atom Task texts, budget and supervisor as pickplace_v9.
+    gate: str = option('none', choices=('none', 'pickplace_v9', 'atom_levels_v1'))
     # pickplace_v9: a call may use at most call_budget_fraction of the episode's remaining native budget (the actor keeps
     # the rest as a reserve), and at most call_budget_max_steps steps.
     call_budget_max_steps: int = option(2000, minimum=1, maximum=20000)
@@ -734,10 +736,18 @@ class WallOssConfig(Section):
     # Policy behind the server: 'wallx' = XPolicyLab WallX adapter (WALL-OSS, ``call``/``infer`` with keyframe memory);
     # 'atom' = StellarVLA-Atom (wall_x serving/robodojo, v1 ``infer`` with client-held atom memory).
     adapter: str = option('wallx', choices=('wallx', 'atom'))
-    # adapter 'atom' only: how the delegated instruction maps onto Atom's task levels (L1 is never sent).
+    # adapter 'atom' only: how the delegated text maps onto Atom's task levels.
     # 'l3_l2' = native task instruction as L3 and the delegated instruction as the one L2 subtask (only L3 when the
-    # two are the same text); 'l3' = the delegated instruction alone as L3.
-    instruction_levels: str = option('l3_l2', choices=('l3', 'l3_l2'))
+    # two are the same text); 'l3' = the delegated instruction alone as L3 (neither sends L1);
+    # 'model_choice' (gate atom_levels_v1) = native task instruction as L3, and the optional sub_task (L2) and
+    # left_arm_motion / right_arm_motion (L1) the actor writes per call.
+    instruction_levels: str = option('l3_l2', choices=('l3', 'l3_l2', 'model_choice'))
+    # adapter 'atom' only: 'delegation' = a fresh Atom episode per call (empty memory, frames from 0); 'episode' =
+    # consecutive calls of one RoboDojo episode continue one Atom episode (atom_index increasing, earlier atom-start
+    # head frames kept as long-term memory; see AtomSession in policy_workers/xpolicylab_ws_client.py).
+    atom_memory: str = option('delegation', choices=('delegation', 'episode'))
+    # gate atom_levels_v1: supervisor cadence (chunks) of a call that sends an Atom Task (L1 describes one short motion).
+    atom_l1_monitor_every_chunks: int = option(1, minimum=1, maximum=16)
 
 
 @dataclass(frozen=True)
@@ -1537,7 +1547,12 @@ class Config(Section):
             raise ConfigError('wall_oss_python_requires_absolute_path')
         if self.wall_oss.default_policy_steps > self.wall_oss.max_policy_steps:
             raise ConfigError('wall_oss_default_policy_steps_exceeds_max_policy_steps')
-        if self.wall_oss.gate == 'pickplace_v9' and self.features.wall_oss:
+        if (self.wall_oss.gate == 'atom_levels_v1') != (self.wall_oss.instruction_levels == 'model_choice'):
+            raise ConfigError('wall_oss_gate_atom_levels_v1_requires_instruction_levels_model_choice_and_vice_versa')
+        if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate == 'atom_levels_v1'
+                                                or self.wall_oss.atom_memory != 'delegation'):
+            raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')
+        if self.wall_oss.gate in ('pickplace_v9', 'atom_levels_v1') and self.features.wall_oss:
             if not (self.wall_oss.monitor_base_url or '').startswith(('http://', 'https://')):
                 raise ConfigError('wall_oss_monitor_requires_http_base_url')
             if not self.wall_oss.monitor_key_file:

@@ -197,7 +197,9 @@
     "monitor_key_file": null,
     "monitor_timeout_s": 120.0,
     "adapter": "wallx",
-    "instruction_levels": "l3_l2"
+    "instruction_levels": "l3_l2",
+    "atom_memory": "delegation",
+    "atom_l1_monitor_every_chunks": 1
   },
   "images": {
     "feedback_policy": "all",

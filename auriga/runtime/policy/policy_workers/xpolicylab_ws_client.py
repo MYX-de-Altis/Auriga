@@ -23,9 +23,9 @@ chunk and the updated ``kfmem_state``.
 
 StellarVLA-Atom (``--adapter atom``; wall_x ``serving/robodojo/serve.py`` with an atom-memory checkpoint) is driven
 like its own evaluation worker: each request is an ``infer`` message whose ``observation`` carries the same
-``vision``/``state`` plus the task levels (``instruction`` = L3, optional ``sub_tasks`` = L2), ``sim_frame``,
-``atom_index`` and the client-held ``atom_memory_v1`` frames; the response returns the full action chunk and the
-``atom_memory_v1`` frames to send back next time.
+``vision``/``state`` plus the task levels (``instruction`` = L3, optional ``sub_tasks`` = L2, optional ``atom_task``
+= per-arm L1), ``sim_frame``, ``atom_index`` and the client-held ``atom_memory_v1`` frames; the response returns the
+full action chunk and the ``atom_memory_v1`` frames to send back next time. See ``AtomSession`` for the memory.
 """
 
 from __future__ import annotations
@@ -346,15 +346,17 @@ class WallXSession:
         self.memory.reset(self.client.reset())
         self.task_id, self.frame, self.inferences = task_id, -1, 0
 
-    def add_frames(self, heads):
+    def add_frames(self, heads, sim_steps=None):
+        """``sim_steps`` is accepted for a uniform bridge call and ignored."""
         if self.memory is None:
             raise RuntimeError("wallx_session_not_reset")
         for image in heads:
             self.frame += 1
             self.memory.record_frame(self.frame, image)
 
-    def infer(self, images, state, instruction, task_instruction=None):
-        """``task_instruction`` is accepted for a uniform bridge call and ignored: WallX reads one instruction."""
+    def infer(self, images, state, instruction, task_instruction=None, task_levels=None):
+        """``task_instruction`` / ``task_levels`` are accepted for a uniform bridge call and ignored: WallX reads one
+        instruction."""
         import numpy as np
 
         if self.memory is None or self.frame < 0:
@@ -380,9 +382,11 @@ class WallXSession:
 
 
 # --------------------------------------------------------------------------- StellarVLA-Atom (atom memory)
-#: Short-term memory before the first response names it (wall_x.model.core.atom_memory SHORT_TERM_MAX / _STRIDE).
-ATOM_SHORT_TERM, ATOM_STRIDE = 15, 4
-INSTRUCTION_LEVELS = ("l3", "l3_l2")
+#: Short-term memory before the first response names it (wall_x.model.core.atom_memory SHORT_TERM_MAX / _STRIDE), and
+#: the long-term capacity of the served checkpoint (LONG_TERM_MAX; the server shows the latest this many).
+ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM = 15, 4, 10
+INSTRUCTION_LEVELS = ("l3", "l3_l2", "model_choice")
+ATOM_MEMORY = ("delegation", "episode")
 
 
 def _same_text(a, b):
@@ -390,13 +394,13 @@ def _same_text(a, b):
 
 
 def atom_task_levels(instruction, task_instruction, levels):
-    """The Atom task levels for one delegation: ``(L3 text, [L2 texts])``; L1 is never sent.
+    """The Atom task levels of the fixed mappings: ``(L3 text, [L2 texts])``; L1 is never sent.
 
     ``l3``: the delegated instruction is the global task (L3) and nothing else is sent.
     ``l3_l2``: the episode's native task instruction is L3 and the delegated instruction is the one current
     subtask (L2); when the two are the same text (or the native text is unknown) only L3 is sent.
     """
-    if levels not in INSTRUCTION_LEVELS:
+    if levels not in ("l3", "l3_l2"):
         raise ValueError("unsupported_instruction_levels:" + str(levels))
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError("atom_requires_nonempty_instruction")
@@ -408,14 +412,49 @@ def atom_task_levels(instruction, task_instruction, levels):
     return task_instruction.strip(), [instruction]
 
 
-class AtomSession:
-    """One delegation's StellarVLA-Atom episode over the XPolicyLab v1 ``infer`` message (wall_x.serving.robodojo).
+def chosen_task_levels(task_levels):
+    """model_choice: ``(L3 text, [L2 text] or [], {left, right} or None)`` from the gateway's ``task_levels``."""
+    if not isinstance(task_levels, dict):
+        raise ValueError("model_choice_requires_task_levels")
+    global_task, sub_task, atom = task_levels.get("global_task"), task_levels.get("sub_task"), task_levels.get("atom")
+    if not isinstance(global_task, str) or not global_task.strip():
+        raise ValueError("atom_requires_nonempty_global_task")
+    if sub_task is not None and (not isinstance(sub_task, str) or not sub_task.strip()):
+        raise ValueError("invalid_sub_task")
+    if atom is not None:
+        if (not isinstance(atom, dict) or set(atom) != {"left", "right"}
+                or any(v is not None and (not isinstance(v, str) or not v.strip()) for v in atom.values())):
+            raise ValueError("invalid_atom_task")
+        atom = {"left": atom["left"], "right": atom["right"]}
+    return global_task.strip(), ([sub_task.strip()] if sub_task else []), atom
 
-    The Atom server (``AtomMemoryRoboDojoPolicy``) keeps no episode state: each request carries the head frames it
-    reads back as ``atom_memory_v1`` -- the short-term frames ``now - stride*k`` (k = 1..count, frame 0 on) and the
-    first frames of the atoms it was told to keep. A delegation is one atom (``atom_index`` 0), so the long-term memory
-    stays empty and only the short-term frames condition the policy. Frames are numbered from 0 at the delegation
-    start; every executed native step adds one head frame.
+
+class AtomSession:
+    """StellarVLA-Atom over the XPolicyLab v1 ``infer`` message (wall_x.serving.robodojo), client-held memory.
+
+    The Atom server (``AtomMemoryRoboDojoPolicy``) keeps no episode state. Each request carries head frames as
+    ``atom_memory_v1``: ``recent`` must hold every frame ``sim_frame - stride*k`` (k = 1..15, from frame 0 on), and
+    ``atoms`` lists atom first frames; the server shows as long-term memory the latest 10 of ``atoms[:-1]`` older than
+    the earliest recent frame (``atoms[-1]`` is the current atom's start). Frame numbers never reach the model's prompt
+    (``inject_memory(frame=None)``), so this client is free to number them; what matters is which images are shown.
+
+    The client keeps its own clock over the head frames the policy has seen (one per executed native step) and a list
+    of atom starts. A new atom starts at every call (``reset``) and whenever the gateway's ``atom_key`` changes.
+
+    ``memory`` (per reset):
+
+    * ``delegation``: every call is a fresh Atom episode (empty long-term memory, frames from 0) -- the earlier behaviour;
+    * ``episode``: consecutive calls with the same ``episode_key`` continue one Atom episode. A call that starts on the
+      native step where the previous one ended continues the same *segment*: the recent window keeps real frames and
+      the previous call's atoms become long-term memory, exactly as in training. When the native step jumped (the actor
+      moved the robot in between) a new segment starts: there are no real recent frames for the jump, so none are
+      shown, and the frame where the previous call ended is recorded as one more atom start (the start of the actor's
+      own motion). Each request then shows the ``R = min(15, frames since the segment start // 4)`` real recent frames
+      of the segment and the latest earlier atom starts. With ``R < 15`` the stock server demands every frame
+      ``now - 4k >= 0``, so the request is renumbered: ``now = 4R + 3``, recent frames at ``3..4R-1``, at most
+      ``3 - d`` earlier atom starts (``d`` = frames since the segment start mod 4) at ``0..``; with ``R = 15`` the
+      clock numbers are sent unchanged and up to 10 earlier atom starts are shown. Training draws 0..15 recent and
+      0..10 long-term frames independently (``atom_dataset``), so both cases are inside its distribution.
     """
 
     def __init__(self, client, *, replan_steps=24, instruction_levels="l3_l2"):
@@ -424,77 +463,156 @@ class AtomSession:
         if instruction_levels not in INSTRUCTION_LEVELS:
             raise ValueError("unsupported_instruction_levels:" + str(instruction_levels))
         self.client, self.replan_steps, self.instruction_levels = client, replan_steps, instruction_levels
-        self.frames, self.task_id, self.frame, self.inferences = None, None, -1, 0
-        self.atom_index, self.atom_frame_ids = None, []
-        self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+        self.task_id, self.episode_key, self.memory_mode, self.inferences = None, None, "delegation", 0
+        self.short_term, self.stride, self.capacity = ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM
+        self._fresh()
 
-    def reset(self, *, task_id, context_key=None):
+    def _fresh(self):
+        self.frames = {}            # clock -> head image (pruned to what a later request can show)
+        self.clock = -1             # clock of the latest head frame
+        self.last_sim = None        # native step of the latest head frame (None: unknown)
+        self.segment_start = None   # clock where the current contiguous segment began
+        self.atom_starts = []       # clocks of atom first frames, oldest first; the last is the current atom
+        self.atom_index = -1
+        self.atom_key = None
+        self.new_call = False
+        self.continued = False
+        self.call_frames = 0
+
+    def reset(self, *, task_id, context_key=None, memory="delegation", episode_key=None):
         if not isinstance(task_id, str) or not task_id:
             raise ValueError("atom_requires_task_id")
+        if memory not in ATOM_MEMORY:
+            raise ValueError("unsupported_atom_memory:" + str(memory))
         state = self.client.reset()
         if (not isinstance(state, dict) or state.get("version") != 1 or state.get("atom_index") is not None
                 or state.get("atoms") != [] or state.get("recent") != []):
             raise ValueError("invalid_atom_reset_state")
-        self.frames, self.task_id, self.frame, self.inferences = {}, task_id, -1, 0
-        self.atom_index, self.atom_frame_ids = None, []
-        self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+        keep = (memory == "episode" and isinstance(episode_key, str) and episode_key
+                and self.memory_mode == "episode" and episode_key == self.episode_key and task_id == self.task_id
+                and self.clock >= 0)
+        if not keep:
+            self._fresh()
+            self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+        self.task_id, self.episode_key, self.memory_mode, self.inferences = task_id, episode_key, memory, 0
+        self.new_call, self.atom_key, self.continued, self.call_frames = True, None, bool(keep), 0
 
-    def add_frames(self, heads):
+    def add_frames(self, heads, sim_steps=None):
+        """Head frames of consecutive executed steps; ``sim_steps`` (native step of each frame) when known."""
         import numpy as np
 
-        if self.frames is None:
+        if self.task_id is None:
             raise RuntimeError("atom_session_not_reset")
-        for image in heads:
+        if sim_steps is not None and len(sim_steps) != len(heads):
+            raise ValueError("capture_sim_steps_length_mismatch")
+        for index, image in enumerate(heads):
             image = np.asarray(image)
             if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
                 raise ValueError("frame_image_must_be_uint8_hwc3")
-            self.frame += 1
-            self.frames[self.frame] = np.ascontiguousarray(image).copy()
+            step = None if sim_steps is None else int(sim_steps[index])
+            first_of_continued_call = self.continued and self.call_frames == 0
+            self.call_frames += 1
+            if first_of_continued_call:
+                # Within a call the captures are consecutive executed steps; only where a continued call starts can
+                # the robot have moved without the policy. Compare native steps there (unknown counts as a jump).
+                known = step is not None and self.last_sim is not None
+                if known and step == self.last_sim:
+                    continue  # the call starts on the native step the previous one ended on: the same frame
+                if not (known and step == self.last_sim + 1):
+                    # A new segment; the last frame the policy saw starts the actor's own motion.
+                    if self.atom_starts and self.atom_starts[-1] != self.clock:
+                        self.atom_starts.append(self.clock)
+                    self.segment_start = self.clock + 1
+            self.clock += 1
+            if self.segment_start is None:
+                self.segment_start = self.clock
+            self.frames[self.clock] = np.ascontiguousarray(image).copy()
+            self.last_sim = step
 
-    def recent_ids(self, now):
-        return [now - self.stride * k for k in range(self.short_term, 0, -1) if now - self.stride * k >= 0]
+    def _levels(self, instruction, task_instruction, task_levels):
+        if self.instruction_levels == "model_choice":
+            return chosen_task_levels(task_levels)
+        global_task, sub_tasks = atom_task_levels(instruction, task_instruction, self.instruction_levels)
+        return global_task, sub_tasks, None
 
-    def infer(self, images, state, instruction, task_instruction=None):
+    def plan(self):
+        """``(sim_frame, recent [(id, clock)], long_term [(id, clock)], current (id, clock))`` for the next request."""
+        now, start = self.clock, self.segment_start
+        count = min(self.short_term, (now - start) // self.stride)
+        recent = [now - self.stride * k for k in range(count, 0, -1)]
+        boundary = recent[0] if recent else now
+        current = self.atom_starts[-1]
+        earlier = [c for c in self.atom_starts[:-1] if c < boundary]
+        if count == self.short_term or not earlier:
+            # Clock numbers already satisfy the server: every frame now - stride*k >= 0 it demands is in the segment
+            # (a full window, or a fresh episode whose segment starts at clock 0).
+            if count < self.short_term and start != 0:
+                offset = start  # no earlier atom to show: renumber the segment from 0
+            else:
+                offset = 0
+            shown = earlier[-self.capacity:] if offset == 0 else []
+            ids = {c: c - offset for c in shown}
+        else:
+            # Partial window after a segment start: now -> stride*count + (stride-1); room for stride-1-d older frames.
+            d = (now - start) - self.stride * count
+            offset = now - (self.stride * count + self.stride - 1)
+            slots = max(0, self.stride - 1 - d)
+            shown = earlier[-slots:] if slots else []
+            ids = {c: i for i, c in enumerate(shown)}
+        place = lambda c: c - offset  # noqa: E731
+        return (place(now), [(place(c), c) for c in recent], [(ids[c], c) for c in shown], (place(current), current))
+
+    def infer(self, images, state, instruction, task_instruction=None, task_levels=None):
         import numpy as np
 
-        if self.frames is None or self.frame < 0:
+        if self.task_id is None or self.clock < 0:
             raise RuntimeError("atom_infer_requires_recorded_frames")
-        now = self.frame
-        global_task, sub_tasks = atom_task_levels(instruction, task_instruction, self.instruction_levels)
-        recent = self.recent_ids(now)
-        if any(frame not in self.frames for frame in recent + self.atom_frame_ids):
+        global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
+        key = task_levels.get("atom_key") if isinstance(task_levels, dict) else None
+        if self.new_call or (key is not None and key != self.atom_key):
+            if not self.atom_starts or self.atom_starts[-1] != self.clock:
+                self.atom_starts.append(self.clock)
+            self.atom_index += 1
+            self.new_call, self.atom_key = False, key
+        now, recent, long_term, current = self.plan()
+        if any(clock not in self.frames for _, clock in recent + long_term + [current]):
             raise ValueError("atom_memory_frames_missing")
-        memory = {"version": 1, "atom_index": self.atom_index,
-                  "atoms": [{"sim_frame": f, "face_view": self.frames[f]} for f in self.atom_frame_ids],
-                  "recent": [{"sim_frame": f, "face_view": self.frames[f]} for f in recent]}
+        atoms = [{"sim_frame": i, "face_view": self.frames[c]} for i, c in long_term + [current]]
+        memory = {"version": 1, "atom_index": self.atom_index, "atoms": atoms,
+                  "recent": [{"sim_frame": i, "face_view": self.frames[c]} for i, c in recent]}
         observation = {
             "vision": {camera: {"color": np.ascontiguousarray(images[camera], dtype=np.uint8)} for camera in POLICY_CAMERAS},
             "state": {key: np.asarray(state[key], dtype=np.float64).reshape(-1) for key in STATE_KEYS},
-            "instruction": global_task, "task_id": self.task_id, "sim_frame": now, "atom_index": 0,
+            "instruction": global_task, "task_id": self.task_id, "sim_frame": now, "atom_index": self.atom_index,
             "atom_memory_v1": memory}
         if sub_tasks:
             observation["sub_tasks"] = list(sub_tasks)
+        if atom is not None:
+            observation["atom_task"] = dict(atom)
         started = time.perf_counter()
         result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
         elapsed = time.perf_counter() - started
         returned = result.get("atom_memory_v1")
-        if not isinstance(returned, dict) or returned.get("version") != 1 or returned.get("atom_index") != 0:
+        if not isinstance(returned, dict) or returned.get("version") != 1 or returned.get("atom_index") != self.atom_index:
             raise ValueError("atom_infer_must_return_actions_and_atom_memory_v1")
+        sent = {item["sim_frame"] for item in atoms}
         ids, count, stride = returned.get("atom_frame_ids"), returned.get("recent_frames"), returned.get("recent_stride")
-        if (not isinstance(ids, list) or len(set(ids)) != len(ids)
-                or any(type(f) is not int or f not in self.frames or f > now for f in ids)):
+        if not isinstance(ids, list) or len(set(ids)) != len(ids) or any(type(f) is not int or f not in sent for f in ids):
             raise ValueError("invalid_atom_frame_ids")
         if type(count) is not int or type(stride) is not int or not 0 <= count <= 64 or not 1 <= stride <= 16:
             raise ValueError("invalid_atom_recent_window")
         rows = validate_actions(result.get("actions"), minimum=self.replan_steps)
-        self.atom_index, self.atom_frame_ids, self.short_term, self.stride = 0, list(ids), count, stride
+        self.short_term, self.stride = count, stride
         self.inferences += 1
-        # Keep what a later request (frame > now) can still read: the atom frames and the short-term window.
-        oldest = now - count * stride
-        self.frames = {f: image for f, image in self.frames.items() if f in ids or f > oldest}
+        # Keep what a later request can still show: the latest atom starts and the recent window of the clock.
+        keep = set(self.atom_starts[-(self.capacity + 2):])
+        self.atom_starts = self.atom_starts[-(self.capacity + 2):]
+        oldest = self.clock - count * stride
+        self.frames = {c: image for c, image in self.frames.items() if c in keep or c >= oldest}
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
-                    memory_frame_ids=list(ids), recent_frame_ids=recent, task_levels=dict(
-                        l3=global_task, l2=list(sub_tasks), l1=None))
+                    memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
+                    long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
+                    task_levels=dict(l3=global_task, l2=list(sub_tasks), l1=atom))
 
 
 # --------------------------------------------------------------------------- stdio bridge
@@ -506,7 +624,8 @@ def load_capture(path):
         heads = list(data["head"])
         images = {camera: data["final_" + camera] for camera in POLICY_CAMERAS}
         state = {key: data["state_" + key] for key in STATE_KEYS}
-    return heads, images, state
+        sim_steps = [int(step) for step in data["sim_steps"]] if "sim_steps" in data.files else None
+    return heads, images, state, sim_steps
 
 
 def serve(session, client, lines, emit):
@@ -514,17 +633,19 @@ def serve(session, client, lines, emit):
         request = json.loads(line)
         operation = request.get("op")
         if operation == "reset":
-            session.reset(task_id=request["task_id"], context_key=request["context_key"])
+            extra = {key: request[key] for key in ("memory", "episode_key") if request.get(key) is not None}
+            session.reset(task_id=request["task_id"], context_key=request["context_key"], **extra)
             emit(dict(status="reset", server_instance_id=client.server_instance_id))
         elif operation == "infer":
             images = state = None
             for path in request["capture_paths"]:
-                heads, images, state = load_capture(path)
-                session.add_frames(heads)
+                heads, images, state, sim_steps = load_capture(path)
+                session.add_frames(heads, sim_steps)
             if images is None:
                 raise ValueError("wallx_infer_requires_a_capture")
             emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"],
-                                                                     request.get("task_instruction"))))
+                                                                     request.get("task_instruction"),
+                                                                     request.get("task_levels"))))
         elif operation == "close":
             emit(dict(status="closed"))
             return
@@ -542,7 +663,8 @@ def main(argv=None):
     parser.add_argument("--trial-id", default="auriga-delegation")
     parser.add_argument("--adapter", choices=("wallx", "atom"), default="wallx")
     parser.add_argument("--instruction-levels", choices=INSTRUCTION_LEVELS, default="l3_l2",
-                        help="atom adapter: how the delegated instruction maps onto the L3/L2 task levels")
+                        help="atom adapter: how the delegated text maps onto the task levels (model_choice: the "
+                             "gateway sends L3/L2/L1 with every request)")
     parser.add_argument("--stdio", action="store_true", required=True)
     args = parser.parse_args(argv)
     out = sys.stdout

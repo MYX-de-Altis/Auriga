@@ -27,7 +27,8 @@ import time
 from ...core.contracts import canonical, digest
 from ...core.presentation.feedback_delivery import execution_unconfirmed
 from ...core.tool_output import StructuredText, ToolResponse, output_contract_error
-from ...cortex.context.delegation_gate import call_budget, fixed_budget, requires_instruction, supervised
+from ...cortex.context.delegation_gate import call_budget, fixed_budget, level_fields, requires_instruction, supervised
+from . import atom_levels
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
 from .progress_monitor import GptProgressMonitor, SEQUENCE_HISTORY
 from .policy_capture import capture_path, capture_summary, discard_policy_capture
@@ -56,8 +57,17 @@ def _request(args, settings, native_remaining=None):
         raise ValueError(f"invalid_max_policy_steps: expected integer 1..{settings.max_policy_steps}")
     if requires_instruction(settings.gate) and not (isinstance(args.get("instruction"), str) and args["instruction"].strip()):
         raise ValueError("instruction_required: write the policy instruction (native task wording or one object's complete action)")
-    return dict(observation_id=args["observation_id"], instruction=args.get("instruction"),
-                subtask_note=args.get("subtask_note"), max_policy_steps=budget)
+    request = dict(observation_id=args["observation_id"], instruction=args.get("instruction"),
+                   subtask_note=args.get("subtask_note"), max_policy_steps=budget)
+    if level_fields(settings.gate):
+        # atom_levels_v1: the Global Task is the native task text; the actor writes only the optional level fields.
+        if args.get("instruction") is not None:
+            raise ValueError("instruction_not_used_at_this_gate: give sub_task / left_arm_motion / right_arm_motion")
+        atom_levels.normalize(args)  # validate before admission; scrubbed again when the call is admitted
+        request.update({name: args.get(name) for name in atom_levels.FIELDS})
+    elif any(args.get(name) is not None for name in atom_levels.FIELDS):
+        raise ValueError("task_level_fields_unavailable_at_this_gate")
+    return request
 
 
 def _stored(harness, delegation_id):
@@ -119,7 +129,17 @@ def run_delegation(harness, args, correlation):
                 raise ValueError("run_stopping_or_reconciliation_required")
             if harness.active_action:
                 raise ValueError("action_writer_busy")
-        if request["instruction"] is not None:
+        wired = None
+        if level_fields(settings.gate):
+            # Global Task = the episode's native task instruction (required non-empty by the Atom server).
+            native = harness.latest.get("task_instruction")
+            native = harness.actor_presentation.present_text(native).strip() if isinstance(native, str) else ""
+            if not native:
+                raise ValueError("native_task_instruction_unavailable: the Global Task is the native task instruction")
+            chosen = atom_levels.normalize(request, harness.actor_presentation.present_text)
+            wired = atom_levels.wire(native, chosen)
+            instruction, source = atom_levels.render(wired), "actor_levels"
+        elif request["instruction"] is not None:
             instruction, source = request["instruction"], "actor"
         else:
             instruction, source = harness.latest.get("task_instruction"), "native_task"
@@ -132,11 +152,16 @@ def run_delegation(harness, args, correlation):
                       replan_steps=settings.replan_steps, based_on_observation_id=request["observation_id"])
         levels = None
         if getattr(settings, "adapter", "wallx") == "atom":
-            # Atom reads task levels: the native task text (L3 under instruction_levels l3_l2) travels with every
-            # request of this delegation. Observer-only: the actor-facing request record stays unchanged.
+            # Atom reads task levels: the native task text (L3 under instruction_levels l3_l2 / model_choice) travels
+            # with every request of this delegation. Observer-only: the actor-facing request record stays unchanged
+            # (at model_choice its instruction is the rendered task block the policy reads).
             native = harness.latest.get("task_instruction")
             native = harness.actor_presentation.present_text(native).strip() if isinstance(native, str) else ""
             levels = dict(instruction_levels=settings.instruction_levels, task_instruction=native or None)
+            if wired is not None:
+                levels["wire"] = wired
+            if getattr(settings, "atom_memory", "delegation") != "delegation":
+                levels["atom_memory"] = settings.atom_memory
         task_id = harness.config.run.task
         started = time.monotonic()
         record = dict(request=request, public=public, policy=policy_identity(settings), task_id=task_id,
@@ -149,7 +174,8 @@ def run_delegation(harness, args, correlation):
             token_usage=store.read_state("runtime", "token_usage")), correlation, source="policy_delegation")
         tokens_before = store.read_state("runtime", "token_usage")
         receipt, observer = _closed_loop(harness, policy, settings, public, task_id, correlation,
-                                         task_instruction=(levels or {}).get("task_instruction"), atom=levels is not None)
+                                         task_instruction=(levels or {}).get("task_instruction"), atom=levels is not None,
+                                         wired=wired)
         receipt["action_budget"] = harness.action_budget()
         store.save("policy_delegation_receipt", delegation_id, receipt)
         elapsed = time.monotonic() - started
@@ -209,8 +235,19 @@ def _update_episode_summary(store, gate, call):
     store.set_state("runtime", "policy_delegation", summary)
 
 
-def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False):
+def episode_key(harness):
+    """One RoboDojo episode of this run (a reset renews episode_id / env_generation): wall_oss.atom_memory = episode
+    continues one Atom episode across the delegations that share this key."""
+    identity = getattr(harness, "identity", None) or {}
+    return "/".join(str(identity.get(key)) for key in ("run_id", "episode_id", "env_generation"))
+
+
+def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False, wired=None):
     delegation_id = public["delegation_id"]
+    # A call that sends an Atom Task (one short motion) is checked at its own cadence.
+    every = (settings.atom_l1_monitor_every_chunks if wired is not None and wired.get("atom") is not None
+             else settings.monitor_every_chunks)
+    memory = getattr(settings, "atom_memory", "delegation") if atom else "delegation"
     budget, replan = public["max_policy_steps"], settings.replan_steps
     chunk_ids, inferences, observer_chunks = [], [], []
     steps, steps_known, last_row = 0, True, None
@@ -226,7 +263,11 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     chunks_since_check = 0
     try:
         try:
-            policy.reset(task_id=task_id, context_key=("d" + digest(delegation_id)[:24]))
+            if memory == "delegation":
+                policy.reset(task_id=task_id, context_key=("d" + digest(delegation_id)[:24]))
+            else:
+                policy.reset(task_id=task_id, context_key=("d" + digest(delegation_id)[:24]), memory=memory,
+                             episode_key=episode_key(harness))
         except Exception as error:
             stop = _stop_from_bridge(error)
         if stop is None:
@@ -254,7 +295,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 break
             try:
                 paths = [capture_path(item) for item in pending]
-                if atom:
+                if wired is not None:
+                    prediction = policy.infer(paths, public["instruction"], task_instruction, task_levels=wired)
+                elif atom:
                     prediction = policy.infer(paths, public["instruction"], task_instruction)
                 else:
                     prediction = policy.infer(paths, public["instruction"])
@@ -270,7 +313,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             inferences.append(dict(index=index, sim_frame=prediction.get("sim_frame"),
                 chunk_length=prediction.get("chunk_length"), executed_rows=len(rows),
                 inference_seconds=prediction.get("inference_seconds"),
-                memory_frame_ids=prediction.get("memory_frame_ids")))
+                memory_frame_ids=prediction.get("memory_frame_ids"),
+                **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames")
+                   if key in prediction}))
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
                 inference_index=index, policy=policy_identity(settings), instruction=public["instruction"],
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
@@ -314,9 +359,10 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                               receipt.get("reason")))
                 break
             chunks_since_check += 1
-            if supervisor is not None and chunks_since_check >= settings.monitor_every_chunks and steps < budget:
+            if supervisor is not None and chunks_since_check >= every and steps < budget:
                 chunks_since_check = 0
-                fired = _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation)
+                fired = _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation,
+                                   instruction=atom_levels.supervisor_instruction(wired) if wired is not None else None)
                 if fired is not None:
                     stop = fired
                     break
@@ -371,11 +417,13 @@ def _camera_bytes(harness, observation, cameras=CAMERA_IDS):
     return out
 
 
-def _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation):
+def _supervise(harness, supervisor, settings, public, steps, head_history, monitor, correlation, instruction=None):
     """One supervisor check after a chunk; returns (reason, detail) or None and appends the current head image to
-    head_history (the start image, then one per check)."""
+    head_history (the start image, then one per check). ``instruction`` replaces the delegated instruction in the
+    supervisor's question (atom_levels_v1: the most specific level sent)."""
     images = _camera_bytes(harness, harness.latest)
-    context = dict(task_instruction=(harness.latest or {}).get("task_instruction"), instruction=public["instruction"],
+    context = dict(task_instruction=(harness.latest or {}).get("task_instruction"),
+                   instruction=instruction or public["instruction"],
                    note=public.get("subtask_note"), steps=steps)
     # The head camera at the call start and at up to SEQUENCE_HISTORY earlier checks, oldest first.
     shown = head_history[:1] + head_history[1:][-SEQUENCE_HISTORY:]

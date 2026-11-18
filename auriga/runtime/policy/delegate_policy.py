@@ -111,17 +111,25 @@ class XPolicyLabProcessPolicy:
                 raise PolicyBridgeError("policy_client_pipe_closed") from error
             return self._receive(timeout, expected=expected)
 
-    def reset(self, *, task_id, context_key):
-        """Start a new policy episode (fresh keyframe memory); reconnects a poisoned client first."""
+    def reset(self, *, task_id, context_key, memory=None, episode_key=None):
+        """Start a new policy episode (fresh memory); reconnects a poisoned client first. Atom only: ``memory`` =
+        'episode' with the same ``episode_key`` as the previous call continues the client's Atom episode instead (a
+        restarted client starts a fresh one)."""
         if not self.alive:
             self.start()
-        return self._exchange(dict(op="reset", task_id=task_id, context_key=context_key), "reset", self.timeout_s + 10)
+        request = dict(op="reset", task_id=task_id, context_key=context_key)
+        if memory is not None:
+            request.update(memory=memory, episode_key=episode_key)
+        return self._exchange(request, "reset", self.timeout_s + 10)
 
-    def infer(self, capture_paths, instruction, task_instruction=None):
-        """``task_instruction`` (the episode's native task text) is forwarded only when given (Atom L3)."""
+    def infer(self, capture_paths, instruction, task_instruction=None, task_levels=None):
+        """``task_instruction`` (the episode's native task text) is forwarded only when given (Atom L3);
+        ``task_levels`` (Atom model_choice: global_task, sub_task, atom) only when given."""
         request = dict(op="infer", capture_paths=[str(path) for path in capture_paths], instruction=instruction)
         if task_instruction is not None:
             request["task_instruction"] = task_instruction
+        if task_levels is not None:
+            request["task_levels"] = task_levels
         return self._exchange(request, "inference_completed", self.timeout_s + 10)
 
     def close(self):
