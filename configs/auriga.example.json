@@ -199,7 +199,8 @@
     "adapter": "wallx",
     "instruction_levels": "l3_l2",
     "atom_memory": "delegation",
-    "atom_l1_monitor_every_chunks": 1
+    "atom_l1_monitor_every_chunks": 1,
+    "atom_level_updates": "fixed"
   },
   "images": {
     "feedback_policy": "all",
