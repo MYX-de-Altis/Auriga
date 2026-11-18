@@ -429,7 +429,8 @@ class Workbench(WorkbenchRoutes):
                 self.harness.delegate_policy = await asyncio.to_thread(XPolicyLabProcessPolicy,
                     server_url, python=settings.python, timeout_s=settings.timeout_s,
                     replan_steps=settings.replan_steps, log_path=self.root / "private/wall_oss.log",
-                    evaluation_id=self.identity["run_id"], trial_id=f"{self.task}-{self.identity['run_id']}")
+                    evaluation_id=self.identity["run_id"], trial_id=f"{self.task}-{self.identity['run_id']}",
+                    adapter=settings.adapter, instruction_levels=settings.instruction_levels)
             rules_text = None                  # the public task rules the task prompt lists (benchmark runs only)
             if benchmark:
                 instruction = self.harness.latest.get("task_instruction")

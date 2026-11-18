@@ -195,7 +195,9 @@
     "monitor_model": "gpt-6.1-sol",
     "monitor_base_url": null,
     "monitor_key_file": null,
-    "monitor_timeout_s": 120.0
+    "monitor_timeout_s": 120.0,
+    "adapter": "wallx",
+    "instruction_levels": "l3_l2"
   },
   "images": {
     "feedback_policy": "all",

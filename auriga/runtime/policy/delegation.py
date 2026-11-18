@@ -38,6 +38,12 @@ CAMERA_IDS = ("cam_head", "cam_left_wrist", "cam_right_wrist")
 
 POLICY_IDENTITY = dict(policy="wall-oss-1.0-lite-robodojo", protocol="xpolicylab-ws", adapter="WallX",
                        action_space="native dual-arm EE pose (xyz + qwxyz, env_origin) and gripper opening")
+ATOM_POLICY_IDENTITY = dict(POLICY_IDENTITY, policy="stellarvla-atom-robodojo", adapter="Atom")
+
+
+def policy_identity(settings):
+    """Provenance of the policy behind wall_oss.server_url (wall_oss.adapter)."""
+    return ATOM_POLICY_IDENTITY if getattr(settings, "adapter", "wallx") == "atom" else POLICY_IDENTITY
 
 
 def _request(args, settings, native_remaining=None):
@@ -124,15 +130,26 @@ def run_delegation(harness, args, correlation):
             raise ValueError("policy_instruction_empty_after_scrubbing")
         public = dict(request, delegation_id=delegation_id, instruction=instruction, instruction_source=source,
                       replan_steps=settings.replan_steps, based_on_observation_id=request["observation_id"])
+        levels = None
+        if getattr(settings, "adapter", "wallx") == "atom":
+            # Atom reads task levels: the native task text (L3 under instruction_levels l3_l2) travels with every
+            # request of this delegation. Observer-only: the actor-facing request record stays unchanged.
+            native = harness.latest.get("task_instruction")
+            native = harness.actor_presentation.present_text(native).strip() if isinstance(native, str) else ""
+            levels = dict(instruction_levels=settings.instruction_levels, task_instruction=native or None)
         task_id = harness.config.run.task
         started = time.monotonic()
-        store.save("policy_delegation_request", delegation_id, dict(request=request, public=public,
-            policy=POLICY_IDENTITY, task_id=task_id, gate=settings.gate, correlation=correlation))
+        record = dict(request=request, public=public, policy=policy_identity(settings), task_id=task_id,
+                      gate=settings.gate, correlation=correlation)
+        if levels is not None:
+            record["policy_task_levels"] = levels
+        store.save("policy_delegation_request", delegation_id, record)
         store.event("policy_delegation.started", dict(delegation_id=delegation_id, arguments=args, request=public,
             gate=settings.gate, task_id=task_id, action_budget=harness.action_budget(),
             token_usage=store.read_state("runtime", "token_usage")), correlation, source="policy_delegation")
         tokens_before = store.read_state("runtime", "token_usage")
-        receipt, observer = _closed_loop(harness, policy, settings, public, task_id, correlation)
+        receipt, observer = _closed_loop(harness, policy, settings, public, task_id, correlation,
+                                         task_instruction=(levels or {}).get("task_instruction"), atom=levels is not None)
         receipt["action_budget"] = harness.action_budget()
         store.save("policy_delegation_receipt", delegation_id, receipt)
         elapsed = time.monotonic() - started
@@ -192,7 +209,7 @@ def _update_episode_summary(store, gate, call):
     store.set_state("runtime", "policy_delegation", summary)
 
 
-def _closed_loop(harness, policy, settings, public, task_id, correlation):
+def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False):
     delegation_id = public["delegation_id"]
     budget, replan = public["max_policy_steps"], settings.replan_steps
     chunk_ids, inferences, observer_chunks = [], [], []
@@ -236,7 +253,11 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation):
                 stop = ("policy_input_unavailable", "current_observation_unavailable")
                 break
             try:
-                prediction = policy.infer([capture_path(item) for item in pending], public["instruction"])
+                paths = [capture_path(item) for item in pending]
+                if atom:
+                    prediction = policy.infer(paths, public["instruction"], task_instruction)
+                else:
+                    prediction = policy.infer(paths, public["instruction"])
             except Exception as error:
                 stop = _stop_from_bridge(error)
                 break
@@ -251,7 +272,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation):
                 inference_seconds=prediction.get("inference_seconds"),
                 memory_frame_ids=prediction.get("memory_frame_ids")))
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
-                inference_index=index, policy=POLICY_IDENTITY, instruction=public["instruction"],
+                inference_index=index, policy=policy_identity(settings), instruction=public["instruction"],
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
             action = dict(schema_version="0.1", **harness.identity, world_kind="observed", type="EEChunkAction",
                 action_id=f"{delegation_id}-chunk-{index:03d}",
@@ -259,7 +280,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation):
                 pose_convention=EE_CHUNK_POSE_CONVENTION, actions=rows, timeout_s=settings.chunk_timeout_s,
                 policy_capture=True, ik_failure_stop_steps=settings.ik_failure_stop_steps,
                 policy_provenance=dict(prediction_ref=prediction_ref, delegation_id=delegation_id,
-                                       inference_index=index, executed_rows=len(rows), generator=POLICY_IDENTITY["policy"]))
+                                       inference_index=index, executed_rows=len(rows), generator=policy_identity(settings)["policy"]))
             sink = []
             result = harness.execute(action, correlation, policy_capture=sink)
             chunk_ids.append(action["action_id"])

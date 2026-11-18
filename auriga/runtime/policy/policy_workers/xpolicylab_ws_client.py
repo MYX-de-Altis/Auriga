@@ -20,6 +20,12 @@ returns the client-held keyframe-memory state; each request is a ``call`` of
 ``infer`` whose observation carries ``vision``/``state``/``instruction`` plus the
 ``kfmem_client_state_v1`` memory fields; the response returns the full action
 chunk and the updated ``kfmem_state``.
+
+StellarVLA-Atom (``--adapter atom``; wall_x ``serving/robodojo/serve.py`` with an atom-memory checkpoint) is driven
+like its own evaluation worker: each request is an ``infer`` message whose ``observation`` carries the same
+``vision``/``state`` plus the task levels (``instruction`` = L3, optional ``sub_tasks`` = L2), ``sim_frame``,
+``atom_index`` and the client-held ``atom_memory_v1`` frames; the response returns the full action chunk and the
+``atom_memory_v1`` frames to send back next time.
 """
 
 from __future__ import annotations
@@ -347,7 +353,8 @@ class WallXSession:
             self.frame += 1
             self.memory.record_frame(self.frame, image)
 
-    def infer(self, images, state, instruction):
+    def infer(self, images, state, instruction, task_instruction=None):
+        """``task_instruction`` is accepted for a uniform bridge call and ignored: WallX reads one instruction."""
         import numpy as np
 
         if self.memory is None or self.frame < 0:
@@ -370,6 +377,124 @@ class WallXSession:
         self.inferences += 1
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(self.memory.mem_frame_ids))
+
+
+# --------------------------------------------------------------------------- StellarVLA-Atom (atom memory)
+#: Short-term memory before the first response names it (wall_x.model.core.atom_memory SHORT_TERM_MAX / _STRIDE).
+ATOM_SHORT_TERM, ATOM_STRIDE = 15, 4
+INSTRUCTION_LEVELS = ("l3", "l3_l2")
+
+
+def _same_text(a, b):
+    return " ".join(str(a).split()).rstrip(".").casefold() == " ".join(str(b).split()).rstrip(".").casefold()
+
+
+def atom_task_levels(instruction, task_instruction, levels):
+    """The Atom task levels for one delegation: ``(L3 text, [L2 texts])``; L1 is never sent.
+
+    ``l3``: the delegated instruction is the global task (L3) and nothing else is sent.
+    ``l3_l2``: the episode's native task instruction is L3 and the delegated instruction is the one current
+    subtask (L2); when the two are the same text (or the native text is unknown) only L3 is sent.
+    """
+    if levels not in INSTRUCTION_LEVELS:
+        raise ValueError("unsupported_instruction_levels:" + str(levels))
+    if not isinstance(instruction, str) or not instruction.strip():
+        raise ValueError("atom_requires_nonempty_instruction")
+    instruction = instruction.strip()
+    if levels == "l3":
+        return instruction, []
+    if not isinstance(task_instruction, str) or not task_instruction.strip() or _same_text(instruction, task_instruction):
+        return instruction, []
+    return task_instruction.strip(), [instruction]
+
+
+class AtomSession:
+    """One delegation's StellarVLA-Atom episode over the XPolicyLab v1 ``infer`` message (wall_x.serving.robodojo).
+
+    The Atom server (``AtomMemoryRoboDojoPolicy``) keeps no episode state: each request carries the head frames it
+    reads back as ``atom_memory_v1`` -- the short-term frames ``now - stride*k`` (k = 1..count, frame 0 on) and the
+    first frames of the atoms it was told to keep. A delegation is one atom (``atom_index`` 0), so the long-term memory
+    stays empty and only the short-term frames condition the policy. Frames are numbered from 0 at the delegation
+    start; every executed native step adds one head frame.
+    """
+
+    def __init__(self, client, *, replan_steps=24, instruction_levels="l3_l2"):
+        if type(replan_steps) is not int or not 1 <= replan_steps <= MAX_ADVANCE:
+            raise ValueError("replan_steps_must_be_1_to_48")
+        if instruction_levels not in INSTRUCTION_LEVELS:
+            raise ValueError("unsupported_instruction_levels:" + str(instruction_levels))
+        self.client, self.replan_steps, self.instruction_levels = client, replan_steps, instruction_levels
+        self.frames, self.task_id, self.frame, self.inferences = None, None, -1, 0
+        self.atom_index, self.atom_frame_ids = None, []
+        self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+
+    def reset(self, *, task_id, context_key=None):
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("atom_requires_task_id")
+        state = self.client.reset()
+        if (not isinstance(state, dict) or state.get("version") != 1 or state.get("atom_index") is not None
+                or state.get("atoms") != [] or state.get("recent") != []):
+            raise ValueError("invalid_atom_reset_state")
+        self.frames, self.task_id, self.frame, self.inferences = {}, task_id, -1, 0
+        self.atom_index, self.atom_frame_ids = None, []
+        self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+
+    def add_frames(self, heads):
+        import numpy as np
+
+        if self.frames is None:
+            raise RuntimeError("atom_session_not_reset")
+        for image in heads:
+            image = np.asarray(image)
+            if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
+                raise ValueError("frame_image_must_be_uint8_hwc3")
+            self.frame += 1
+            self.frames[self.frame] = np.ascontiguousarray(image).copy()
+
+    def recent_ids(self, now):
+        return [now - self.stride * k for k in range(self.short_term, 0, -1) if now - self.stride * k >= 0]
+
+    def infer(self, images, state, instruction, task_instruction=None):
+        import numpy as np
+
+        if self.frames is None or self.frame < 0:
+            raise RuntimeError("atom_infer_requires_recorded_frames")
+        now = self.frame
+        global_task, sub_tasks = atom_task_levels(instruction, task_instruction, self.instruction_levels)
+        recent = self.recent_ids(now)
+        if any(frame not in self.frames for frame in recent + self.atom_frame_ids):
+            raise ValueError("atom_memory_frames_missing")
+        memory = {"version": 1, "atom_index": self.atom_index,
+                  "atoms": [{"sim_frame": f, "face_view": self.frames[f]} for f in self.atom_frame_ids],
+                  "recent": [{"sim_frame": f, "face_view": self.frames[f]} for f in recent]}
+        observation = {
+            "vision": {camera: {"color": np.ascontiguousarray(images[camera], dtype=np.uint8)} for camera in POLICY_CAMERAS},
+            "state": {key: np.asarray(state[key], dtype=np.float64).reshape(-1) for key in STATE_KEYS},
+            "instruction": global_task, "task_id": self.task_id, "sim_frame": now, "atom_index": 0,
+            "atom_memory_v1": memory}
+        if sub_tasks:
+            observation["sub_tasks"] = list(sub_tasks)
+        started = time.perf_counter()
+        result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
+        elapsed = time.perf_counter() - started
+        returned = result.get("atom_memory_v1")
+        if not isinstance(returned, dict) or returned.get("version") != 1 or returned.get("atom_index") != 0:
+            raise ValueError("atom_infer_must_return_actions_and_atom_memory_v1")
+        ids, count, stride = returned.get("atom_frame_ids"), returned.get("recent_frames"), returned.get("recent_stride")
+        if (not isinstance(ids, list) or len(set(ids)) != len(ids)
+                or any(type(f) is not int or f not in self.frames or f > now for f in ids)):
+            raise ValueError("invalid_atom_frame_ids")
+        if type(count) is not int or type(stride) is not int or not 0 <= count <= 64 or not 1 <= stride <= 16:
+            raise ValueError("invalid_atom_recent_window")
+        rows = validate_actions(result.get("actions"), minimum=self.replan_steps)
+        self.atom_index, self.atom_frame_ids, self.short_term, self.stride = 0, list(ids), count, stride
+        self.inferences += 1
+        # Keep what a later request (frame > now) can still read: the atom frames and the short-term window.
+        oldest = now - count * stride
+        self.frames = {f: image for f, image in self.frames.items() if f in ids or f > oldest}
+        return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
+                    memory_frame_ids=list(ids), recent_frame_ids=recent, task_levels=dict(
+                        l3=global_task, l2=list(sub_tasks), l1=None))
 
 
 # --------------------------------------------------------------------------- stdio bridge
@@ -398,7 +523,8 @@ def serve(session, client, lines, emit):
                 session.add_frames(heads)
             if images is None:
                 raise ValueError("wallx_infer_requires_a_capture")
-            emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"])))
+            emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"],
+                                                                     request.get("task_instruction"))))
         elif operation == "close":
             emit(dict(status="closed"))
             return
@@ -414,6 +540,9 @@ def main(argv=None):
     parser.add_argument("--memory-capacity", type=int, default=22)
     parser.add_argument("--evaluation-id", default="auriga")
     parser.add_argument("--trial-id", default="auriga-delegation")
+    parser.add_argument("--adapter", choices=("wallx", "atom"), default="wallx")
+    parser.add_argument("--instruction-levels", choices=INSTRUCTION_LEVELS, default="l3_l2",
+                        help="atom adapter: how the delegated instruction maps onto the L3/L2 task levels")
     parser.add_argument("--stdio", action="store_true", required=True)
     args = parser.parse_args(argv)
     out = sys.stdout
@@ -427,10 +556,15 @@ def main(argv=None):
         sys.stdout = sys.stderr  # third-party prints must never corrupt the JSON channel
         client = XPolicyLabClient(args.server_url, evaluation_id=args.evaluation_id, trial_id=args.trial_id,
                                   timeout_s=args.timeout)
-        session = WallXSession(client, replan_steps=args.replan_steps, memory_capacity=args.memory_capacity)
-        emit(dict(status="ready", protocol="xpolicylab-ws", policy_adapter="WallX",
+        if args.adapter == "atom":
+            session = AtomSession(client, replan_steps=args.replan_steps, instruction_levels=args.instruction_levels)
+            extra = dict(instruction_levels=args.instruction_levels)
+        else:
+            session = WallXSession(client, replan_steps=args.replan_steps, memory_capacity=args.memory_capacity)
+            extra = {}
+        emit(dict(status="ready", protocol="xpolicylab-ws", policy_adapter="Atom" if args.adapter == "atom" else "WallX",
                   server=client.hello.get("server"), server_instance_id=client.server_instance_id,
-                  replan_steps=args.replan_steps))
+                  replan_steps=args.replan_steps, **extra))
         serve(session, client, sys.stdin, emit)
     except Exception as error:
         traceback.print_exc(file=sys.stderr)

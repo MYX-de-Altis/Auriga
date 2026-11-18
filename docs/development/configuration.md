@@ -426,6 +426,8 @@ For Claude Code and OpenCode, `token_accounting.source` is `relay.<wire>.usage.s
 | `wall_oss.monitor_base_url` | `null` | http(s) base URL of that endpoint; required at `pickplace_v9` when `features.wall_oss=true`. |
 | `wall_oss.monitor_key_file` | `null` | File holding the supervisor's API key (JSON with `OPENAI_API_KEY`, `api_key` or `API_KEY`, or `KEY=VALUE` lines); the key is never logged. Required at `pickplace_v9` when `features.wall_oss=true`. |
 | `wall_oss.monitor_timeout_s` | `120.0` | Wall-clock bound of one supervisor request (`5`..`600`); a failed check counts as `normal`. |
+| `wall_oss.adapter` | `wallx` | Policy behind the server: `wallx` (XPolicyLab WallX adapter, WALL-OSS; `call`/`infer` with client-held keyframe memory) or `atom` (StellarVLA-Atom served by `wall_x.serving.robodojo.serve`; v1 `infer` with client-held `atom_memory_v1` frames). |
+| `wall_oss.instruction_levels` | `l3_l2` | `atom` only: `l3_l2` sends the native task instruction as L3 and the delegated instruction as the one L2 subtask (only L3 when both are the same text); `l3` sends the delegated instruction alone as L3. L1 (per-arm atoms) is never sent. |
 
 ## RoboCasa Kitchen Backend (`robocasa`)
 

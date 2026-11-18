@@ -29,9 +29,13 @@ class PolicyBridgeError(RuntimeError):
 
 class XPolicyLabProcessPolicy:
     def __init__(self, server_url, *, python=None, timeout_s=60.0, replan_steps=16, log_path,
-                 evaluation_id="auriga", trial_id="auriga-delegation", start=True):
+                 evaluation_id="auriga", trial_id="auriga-delegation", start=True, adapter="wallx",
+                 instruction_levels="l3_l2"):
         if not isinstance(server_url, str) or not server_url.startswith(("ws://", "wss://")):
             raise ValueError("wall_oss_server_url_requires_websocket_url")
+        if adapter not in ("wallx", "atom"):
+            raise ValueError("unsupported_policy_adapter")
+        self.adapter, self.instruction_levels = adapter, instruction_levels
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("policy_timeout_must_be_positive_and_finite")
         self.server_url, self.timeout_s, self.replan_steps = server_url, float(timeout_s), replan_steps
@@ -54,6 +58,8 @@ class XPolicyLabProcessPolicy:
         command = [self.python, str(CLIENT), "--stdio", "--server-url", self.server_url,
                    "--timeout", str(self.timeout_s), "--replan-steps", str(self.replan_steps),
                    "--evaluation-id", self.evaluation_id, "--trial-id", self.trial_id]
+        if self.adapter == "atom":
+            command += ["--adapter", "atom", "--instruction-levels", self.instruction_levels]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
                                         text=True, encoding="utf-8", env={**os.environ, "PYTHONUNBUFFERED": "1"})
         self.lines = queue.Queue()
@@ -111,10 +117,12 @@ class XPolicyLabProcessPolicy:
             self.start()
         return self._exchange(dict(op="reset", task_id=task_id, context_key=context_key), "reset", self.timeout_s + 10)
 
-    def infer(self, capture_paths, instruction):
-        result = self._exchange(dict(op="infer", capture_paths=[str(path) for path in capture_paths],
-                                     instruction=instruction), "inference_completed", self.timeout_s + 10)
-        return result
+    def infer(self, capture_paths, instruction, task_instruction=None):
+        """``task_instruction`` (the episode's native task text) is forwarded only when given (Atom L3)."""
+        request = dict(op="infer", capture_paths=[str(path) for path in capture_paths], instruction=instruction)
+        if task_instruction is not None:
+            request["task_instruction"] = task_instruction
+        return self._exchange(request, "inference_completed", self.timeout_s + 10)
 
     def close(self):
         process, self.process = self.process, None

@@ -731,6 +731,13 @@ class WallOssConfig(Section):
     monitor_base_url: str | None = None
     monitor_key_file: str | None = None
     monitor_timeout_s: float = option(120.0, minimum=5.0, maximum=600.0)
+    # Policy behind the server: 'wallx' = XPolicyLab WallX adapter (WALL-OSS, ``call``/``infer`` with keyframe memory);
+    # 'atom' = StellarVLA-Atom (wall_x serving/robodojo, v1 ``infer`` with client-held atom memory).
+    adapter: str = option('wallx', choices=('wallx', 'atom'))
+    # adapter 'atom' only: how the delegated instruction maps onto Atom's task levels (L1 is never sent).
+    # 'l3_l2' = native task instruction as L3 and the delegated instruction as the one L2 subtask (only L3 when the
+    # two are the same text); 'l3' = the delegated instruction alone as L3.
+    instruction_levels: str = option('l3_l2', choices=('l3', 'l3_l2'))
 
 
 @dataclass(frozen=True)
