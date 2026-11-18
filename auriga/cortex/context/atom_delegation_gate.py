@@ -42,10 +42,10 @@ LEVELS = (
     "returns. ")
 
 MEMORY = {
-    "episode": ("Memory: the head camera of the last 60 policy steps and, carried over from earlier calls of this "
-                "episode, head-camera images taken where calls started and ended (the latest 10 at most); what your own "
-                "actions did between calls is not in it. "),
-    "delegation": "Memory: the head camera of the last 60 policy steps of this call; it is empty at every call start. ",
+    "episode": ("Memory: the head camera over the last 60 steps the policy ran without interruption and, carried over "
+                "from earlier calls of this episode, head-camera images from where those calls started and ended (the "
+                "latest 10 at most); what your own actions did between calls is not in it. "),
+    "delegation": "Memory: the head camera over the last 60 steps of this call; it is empty at every call start. ",
 }
 
 # Verbatim from delegation_gate.PICKPLACE_V9 (tests/test_atom_levels.py checks they stay identical).
