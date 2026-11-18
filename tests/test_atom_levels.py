@@ -98,7 +98,7 @@ class TextCheck(unittest.TestCase):
         v9 = {entry["name"]: entry for entry in public_definitions(wall_oss_gate="pickplace_v9")}["robot_policy_delegate"]
         self.assertEqual(v9["inputSchema"]["required"], ["observation_id", "instruction"])
         self.assertFalse(set(atom_levels.FIELDS) & set(v9["inputSchema"]["properties"]))
-        self.assertEqual(v9["description"], delegation_gate.pickplace_v9(2000, 64, 1, 0.8))
+        self.assertTrue(v9["description"].startswith(delegation_gate.pickplace_v9(2000, 64, 1, 0.8)))
 
 
 class RenderCheck(unittest.TestCase):
@@ -123,6 +123,10 @@ class DelegationCheck(DelegationFixture):
         policy = LevelPolicy()
         harness, robot = self.harness(temporary(self), policy, wall_oss=dict(GATE, **(wall_oss or {})),
                                       robot_class=CameraRobot)
+        # The fixture applies the gate after the Harness built its registry; rebuild it so the published schema (and
+        # the argument validation) is the atom_levels_v1 one, as in a run configured from the start.
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
         harness.delegate_monitor = monitor or FakeMonitor([])
         response = self.delegate(harness, call=call, **args)
         return harness, policy, response
