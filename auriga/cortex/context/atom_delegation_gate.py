@@ -4,6 +4,9 @@
   Task texts; with ``wall_oss.atom_level_updates = supervisor`` the supervisor may advance the arm motions in a call.
 * ``atom_l3l2_v1`` (``wall_oss.instruction_levels = l3_l2``): the actor writes one instruction, sent as the Sub Task
   under the native task instruction (no Atom Task, no level choice).
+* ``atom_l1_v1`` (``wall_oss.instruction_levels = model_choice``): the actor works with its own tools and calls the
+  policy for one arm motion at a time, only where a motion needs it; a call sends the per-arm Atom Task under the native
+  task instruction (no Sub Task).
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -34,6 +37,7 @@ No benchmark task or object is named and no rule is derived from earlier results
 
 GATE = "atom_levels_v1"
 GATE_L3L2 = "atom_l3l2_v1"
+GATE_L1 = "atom_l1_v1"
 
 # Shared by both gates: what the policy reads and how its demonstrations were cut into steps.
 _POLICY_HEAD = ("Hand both arms to a learned visuomotor policy (StellarVLA-Atom). It runs closed-loop from the current "
@@ -156,6 +160,45 @@ FIELD_HELP_L3L2 = {"instruction": (
 EXAMPLES_L3L2 = [dict(observation_id="obs_1", instruction="<the step in progress>",
                       subtask_note="<which step this is and the expected end state>")]
 
+# ---------------------------------------------------------------- gate atom_l1_v1: single arm motions, only where needed
+_MOTION = ("an arm's motion is cut where its gripper closes or opens, typically 30 to 75 policy steps, and written without "
+           "naming the arm, like 'Grasp the <object> on the <place>.' (approach and close), 'Place the <object> in the "
+           "<place>.' (carry, set down and open), 'Move the empty gripper away from the <object>.' (withdraw) or 'Hold "
+           "the <object> steady above the <place>.'; an arm without a motion of its own is told 'Keep still', as one of "
+           "the two arms is in most training motions")
+POLICY_L1 = (
+    "Hand both arms to a learned visuomotor policy (StellarVLA-Atom) for one arm motion. It runs closed-loop from the "
+    "current camera images, the gripper poses, recent head-camera images and two text levels: the episode's task "
+    "instruction (always sent) and each arm's current motion (your text). It was trained on demonstrations of whole "
+    "tasks whose motion text always described the current moment: " + _MOTION + ". ")
+USE_L1 = (
+    "You carry out the task with your own tools and decide the objects, the places and the order yourself; a motion you "
+    "can plan and verify yourself needs no call. Call the policy only for a single motion your own tools are not enough "
+    "for: closing on or setting down an object whose contact you cannot plan from the geometry you have (for example a "
+    "deformable, thin, irregular or partly hidden object), or a motion your own attempt has just failed at. After the "
+    "call you continue yourself. ")
+LEVELS_L1 = (
+    "In a call you give left_arm_motion and/or right_arm_motion, each as one sentence in the style above, naming objects "
+    "by plain appearance; an arm you leave out is told 'Keep still'. One call is one motion per arm, and your texts stay "
+    "fixed until the call returns. ")
+SUPERVISOR_TARGET_L1 = "The supervisor judges the arm motions you gave."
+DEVELOPER_L1 = """
+## Single arm motions by a learned policy (StellarVLA-Atom)
+Carry out the task with your own tools. robot_policy_delegate hands both arms to a learned policy for one arm motion (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'); the task instruction is always sent with it. Call it only where a motion needs it: closing on or setting down an object whose contact you cannot plan from the geometry you have, or a motion your own attempt has just failed at. A motion you can plan and verify yourself needs no call. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
+"""
+FIELD_HELP_L1 = {
+    "left_arm_motion": ("The left arm's motion as one sentence, 1..300 characters, without naming the arm, e.g. 'Grasp "
+                        "the <object> on the <place>.' or 'Move the empty gripper away from the <object>.' If only the "
+                        "right arm has a motion, the left arm is told 'Keep still'. Give at least one of the two arm "
+                        "fields."),
+    "right_arm_motion": ("The right arm's motion as one sentence, 1..300 characters, without naming the arm, e.g. 'Place "
+                         "the <object> in the <place>.' or 'Hold the <object> steady above the <place>.' If only the left "
+                         "arm has a motion, the right arm is told 'Keep still'. Give at least one of the two arm fields."),
+}
+L1_FIELDS = ("left_arm_motion", "right_arm_motion")
+EXAMPLES_L1 = [dict(observation_id="obs_1", left_arm_motion="<the motion of the left arm>",
+                    subtask_note="<why this motion needs the policy and the expected end state>")]
+
 
 def _render(template, steps, every, streak, fraction, every_l1=24):
     return template.replace("{fraction}", str(int(round(fraction * 100)))).format(
@@ -180,6 +223,16 @@ def developer_text_l3l2(steps=2000, every=72, streak=1, fraction=0.8, memory="ep
     return _render(DEVELOPER_L3L2.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction)
 
 
+def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode"):
+    """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate)."""
+    return _render(POLICY_L1 + USE_L1 + LEVELS_L1 + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET_L1,
+                   steps, every, streak, fraction)
+
+
+def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode"):
+    return _render(DEVELOPER_L1.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction)
+
+
 def supervisor_motions(motion_line):
     """The supervisor's addendum at a check where it may advance the arm motions (``motion_line``: the Atom Task line)."""
     return SUPERVISOR_MOTIONS.replace("{motions}", motion_line).replace("{{", "{").replace("}}", "}")
@@ -190,6 +243,16 @@ def adjust_schema(schema):
     the optional level fields instead."""
     schema["properties"].pop("instruction", None)
     for name in LEVEL_FIELDS:
+        schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
+    schema["required"] = ["observation_id"]
+    return schema
+
+
+def adjust_schema_l1(schema):
+    """The robot_policy_delegate input schema at atom_l1_v1: the two arm motion fields only (at least one is required,
+    checked at admission); no instruction and no Sub Task."""
+    schema["properties"].pop("instruction", None)
+    for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
     schema["required"] = ["observation_id"]
     return schema

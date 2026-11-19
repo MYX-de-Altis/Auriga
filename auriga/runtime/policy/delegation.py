@@ -28,7 +28,8 @@ from ...core.contracts import canonical, digest
 from ...core.presentation.feedback_delivery import execution_unconfirmed
 from ...core.tool_output import StructuredText, ToolResponse, output_contract_error
 from ...cortex.context import atom_delegation_gate
-from ...cortex.context.delegation_gate import call_budget, fixed_budget, level_fields, requires_instruction, supervised
+from ...cortex.context.delegation_gate import (call_budget, fixed_budget, level_fields, motions_only,
+                                                   requires_instruction, supervised)
 from . import atom_levels
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
 from .progress_monitor import GptProgressMonitor, SEQUENCE_HISTORY
@@ -65,7 +66,15 @@ def _request(args, settings, native_remaining=None):
     if level_fields(settings.gate):
         # atom_levels_v1: the Global Task is the native task text; the actor writes only the optional level fields.
         if args.get("instruction") is not None:
-            raise ValueError("instruction_not_used_at_this_gate: give sub_task / left_arm_motion / right_arm_motion")
+            raise ValueError("instruction_not_used_at_this_gate: give left_arm_motion / right_arm_motion"
+                             if motions_only(settings.gate) else
+                             "instruction_not_used_at_this_gate: give sub_task / left_arm_motion / right_arm_motion")
+        if motions_only(settings.gate):
+            # atom_l1_v1: one arm motion per call under the native task text; no Sub Task.
+            if args.get("sub_task") is not None:
+                raise ValueError("sub_task_unavailable_at_this_gate: give left_arm_motion / right_arm_motion")
+            if args.get("left_arm_motion") is None and args.get("right_arm_motion") is None:
+                raise ValueError("arm_motion_required: give left_arm_motion and/or right_arm_motion")
         atom_levels.normalize(args)  # validate before admission; scrubbed again when the call is admitted
         request.update({name: args.get(name) for name in atom_levels.FIELDS})
     elif any(args.get(name) is not None for name in atom_levels.FIELDS):

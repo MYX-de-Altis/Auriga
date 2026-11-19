@@ -79,11 +79,12 @@ PICKPLACE_V9_EXAMPLES = [dict(observation_id="obs_1",
                               instruction="<one plain command in the style of the native task instruction>",
                               subtask_note="<which step this is and the expected end state>")]
 
-GATES = ("none", "pickplace_v9", "atom_levels_v1", "atom_l3l2_v1")
+GATES = ("none", "pickplace_v9", "atom_levels_v1", "atom_l3l2_v1", "atom_l1_v1")
 # Gates with the camera supervisor (runtime/policy/progress_monitor.py) and a call budget fixed by the run
 # (max_policy_steps not published, a supplied value ignored). The StellarVLA-Atom gates atom_levels_v1 (actor-chosen task
-# levels) and atom_l3l2_v1 (one instruction as the Sub Task) keep all of their text in atom_delegation_gate.py.
-SUPERVISED_GATES = ("pickplace_v9", "atom_levels_v1", "atom_l3l2_v1")
+# levels), atom_l3l2_v1 (one instruction as the Sub Task) and atom_l1_v1 (single arm motions, only where needed) keep all
+# of their text in atom_delegation_gate.py.
+SUPERVISED_GATES = ("pickplace_v9", "atom_levels_v1", "atom_l3l2_v1", "atom_l1_v1")
 
 
 def _render(template, steps, every, streak, fraction):
@@ -115,6 +116,9 @@ def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1,
     if gate == atom_delegation_gate.GATE_L3L2:
         return atom_delegation_gate.tool_description_l3l2(call_budget, monitor_every, monitor_streak, call_fraction,
                                                           atom[1])
+    if gate == atom_delegation_gate.GATE_L1:
+        # Every call at this gate sends an Atom Task, so the supervisor cadence is the Atom Task cadence.
+        return atom_delegation_gate.tool_description_l1(call_budget, atom[0], monitor_streak, call_fraction, atom[1])
     return MECHANISM
 
 
@@ -145,8 +149,14 @@ def requires_instruction(gate):
 
 
 def level_fields(gate):
-    """Whether the actor writes Atom task levels (sub_task, left_arm_motion, right_arm_motion) instead of instruction."""
-    return gate == atom_delegation_gate.GATE
+    """Whether the actor writes Atom task levels (sub_task, left_arm_motion, right_arm_motion; at atom_l1_v1 the two arm
+    motions only) instead of instruction."""
+    return gate in (atom_delegation_gate.GATE, atom_delegation_gate.GATE_L1)
+
+
+def motions_only(gate):
+    """Whether a call must give an arm motion and may not give a Sub Task (atom_l1_v1)."""
+    return gate == atom_delegation_gate.GATE_L1
 
 
 def field_help(gate):
@@ -155,6 +165,8 @@ def field_help(gate):
         return dict(atom_delegation_gate.FIELD_HELP)
     if gate == atom_delegation_gate.GATE_L3L2:
         return dict(atom_delegation_gate.FIELD_HELP_L3L2)
+    if gate == atom_delegation_gate.GATE_L1:
+        return dict(atom_delegation_gate.FIELD_HELP_L1)
     return dict(PICKPLACE_V9_FIELD_HELP) if gate == "pickplace_v9" else {}
 
 
@@ -163,6 +175,8 @@ def examples(gate):
         return [dict(item) for item in atom_delegation_gate.EXAMPLES]
     if gate == atom_delegation_gate.GATE_L3L2:
         return [dict(item) for item in atom_delegation_gate.EXAMPLES_L3L2]
+    if gate == atom_delegation_gate.GATE_L1:
+        return [dict(item) for item in atom_delegation_gate.EXAMPLES_L1]
     return [dict(item) for item in PICKPLACE_V9_EXAMPLES] if gate == "pickplace_v9" else None
 
 
@@ -193,5 +207,10 @@ def developer_instructions(config):
         return atom_delegation_gate.developer_text_l3l2(published_budget(settings), monitor_steps(settings),
                                                         settings.monitor_takeover_consecutive,
                                                         settings.call_budget_fraction, atom_settings(settings)[1])
+    if settings.gate == atom_delegation_gate.GATE_L1:
+        every, memory, _ = atom_settings(settings)
+        return atom_delegation_gate.developer_text_l1(published_budget(settings), every,
+                                                      settings.monitor_takeover_consecutive,
+                                                      settings.call_budget_fraction, memory)
     return developer_pickplace_v9(published_budget(settings), monitor_steps(settings),
                                   settings.monitor_takeover_consecutive, settings.call_budget_fraction)
