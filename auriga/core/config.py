@@ -721,8 +721,8 @@ class WallOssConfig(Section):
     # the actor chooses Atom's Sub Task / per-arm Atom Task texts, budget and supervisor as pickplace_v9;
     # 'atom_l3l2_v1' (adapter atom, instruction_levels l3_l2; same file) = the actor writes one instruction, sent as Atom's
     # Sub Task under the native task instruction, budget and supervisor as pickplace_v9;
-    # 'atom_l1_v1' (adapter atom, instruction_levels model_choice; same file) = the actor works with its own tools and
-    # calls the policy for one arm motion at a time (per-arm Atom Task under the native task instruction, no Sub Task).
+    # 'atom_l1_v1' (adapter atom, instruction_levels model_choice; same file) = the actor plans and hands every simple
+    # arm motion to the policy, one motion per call (per-arm Atom Task under the native task instruction, no Sub Task).
     gate: str = option('none', choices=('none', 'pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1'))
     # pickplace_v9: a call may use at most call_budget_fraction of the episode's remaining native budget (the actor keeps
     # the rest as a reserve), and at most call_budget_max_steps steps.

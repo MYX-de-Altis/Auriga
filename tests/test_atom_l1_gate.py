@@ -1,4 +1,4 @@
-"""Gate atom_l1_v1: the actor works with its own tools and calls StellarVLA-Atom for one arm motion at a time.
+"""Gate atom_l1_v1: the actor plans and hands every simple arm motion to StellarVLA-Atom, one motion per call.
 
 CPU only: config validation, the published tool contract and text, and the delegation loop with a fake policy bridge.
 """
@@ -51,15 +51,17 @@ class TextCheck(unittest.TestCase):
         text = item["description"]
         for phrase in ("StellarVLA-Atom", "for one arm motion", "the episode's task instruction (always sent)",
                        "typically 30 to 75 policy steps", "'Grasp the <object> on the <place>.' (approach and close)",
-                       "'Keep still'", "You carry out the task with your own tools",
-                       "a motion you can plan and verify yourself needs no call",
-                       "Call the policy only for a single motion your own tools are not enough for",
-                       "a motion your own attempt has just failed at", "After the call you continue yourself",
+                       "'Keep still'", "You plan and the policy executes",
+                       "Hand over every motion that is simple or clearly defined",
+                       "a single trajectory that needs no reasoning once you have named the object and the place",
+                       "one whose target must be computed or given as exact numbers",
+                       "you may re-issue the same motion once in the same wording",
                        "One call is one motion per arm", "carried over from earlier calls",
                        "every 24 policy steps", "(and at most 144 steps)", "monitor_done", "monitor_takeover",
                        "you do not choose a budget", "The supervisor judges the arm motions you gave."):
             self.assertIn(phrase, text)
-        for phrase in ("Sub Task", "sub_task", "Global Task", "probability 0.2", "WALL-OSS", "does not read text"):
+        for phrase in ("Sub Task", "sub_task", "Global Task", "probability 0.2", "WALL-OSS", "does not read text",
+                       "only for a single motion your own tools are not enough for", "needs no call"):
             self.assertNotIn(phrase, text)
         self.assertEqual(delegation_gate.examples("atom_l1_v1")[0]["left_arm_motion"], "<the motion of the left arm>")
 
@@ -76,8 +78,9 @@ class TextCheck(unittest.TestCase):
         config = Config.from_dict(dict(features=dict(wall_oss=True), wall_oss=dict(L1, server_url="ws://h:1",
                                                                                    atom_memory="episode")))
         guidance = delegation_gate.developer_instructions(config)
-        for phrase in ("## Single arm motions by a learned policy (StellarVLA-Atom)",
-                       "Carry out the task with your own tools", "Call it only where a motion needs it",
+        for phrase in ("## Arm motions by a learned policy (StellarVLA-Atom)",
+                       "You plan and the policy executes", "Hand over every motion that is simple or clearly defined",
+                       "after one retry in the same wording",
                        "carries head-camera images from earlier calls", "(at most 144 steps)"):
             self.assertIn(phrase, guidance)
         blob = " ".join((self.definition()["description"], guidance, json.dumps(delegation_gate.field_help("atom_l1_v1")),
