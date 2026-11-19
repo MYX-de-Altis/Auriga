@@ -155,7 +155,7 @@ def level_fields(gate):
 
 
 def motions_only(gate):
-    """Whether a call must give an arm motion and may not give a Sub Task (atom_l1_v1)."""
+    """Whether every call must give all levels: a Sub Task and an arm motion (atom_l1_v1)."""
     return gate == atom_delegation_gate.GATE_L1
 
 

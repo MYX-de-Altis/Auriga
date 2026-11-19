@@ -6,8 +6,8 @@
   under the native task instruction (no Atom Task, no level choice).
 * ``atom_l1_v1`` (``wall_oss.instruction_levels = model_choice``): the actor plans and the policy executes: the actor
   decides objects, places and order and hands every simple or clearly defined arm motion to the policy, one motion per
-  call, keeping for its own tools only motions that need reasoning or exact numbers; a call sends the per-arm Atom Task
-  under the native task instruction (no Sub Task).
+  call, keeping for its own tools only motions that need reasoning or exact numbers; every call sends all three levels:
+  the native task instruction, the actor's Sub Task (the step the motion belongs to) and the per-arm Atom Task.
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -169,9 +169,10 @@ _MOTION = ("an arm's motion is cut where its gripper closes or opens, typically 
            "the two arms is in most training motions")
 POLICY_L1 = (
     "Hand both arms to a learned visuomotor policy (StellarVLA-Atom) for one arm motion. It runs closed-loop from the "
-    "current camera images, the gripper poses, recent head-camera images and two text levels: the episode's task "
-    "instruction (always sent) and each arm's current motion (your text). It was trained on demonstrations of whole "
-    "tasks whose motion text always described the current moment: " + _MOTION + ". ")
+    "current camera images, the gripper poses, recent head-camera images and three text levels. It was trained on "
+    "demonstrations of whole tasks whose text always described the current moment on all three: the episode's task "
+    "instruction; the step in progress (" + _STEP + "); and each arm's current motion (" + _MOTION + "). A step spans "
+    "about 3 motions of the two arms. ")
 USE_L1 = (
     "You plan and the policy executes. You decide the objects, the places and the order, read, count and reason where "
     "the task needs it, and check every result; the arm motions themselves go to the policy, one motion per call. Hand "
@@ -181,15 +182,20 @@ USE_L1 = (
     "numbers. After a call that failed (monitor_takeover, a safety stop, or a result you find wrong), you may re-issue "
     "the same motion once in the same wording; otherwise finish that motion yourself and hand over the next one. ")
 LEVELS_L1 = (
-    "In a call you give left_arm_motion and/or right_arm_motion, each as one sentence in the style above, naming objects "
-    "by plain appearance; an arm you leave out is told 'Keep still'. One call is one motion per arm, and your texts stay "
-    "fixed until the call returns. ")
-SUPERVISOR_TARGET_L1 = "The supervisor judges the arm motions you gave."
+    "Every call sends all three levels. The task instruction is added for you; you give sub_task, the step this motion "
+    "belongs to, and left_arm_motion and/or right_arm_motion, the motion itself, each as one sentence in the styles "
+    "above, naming objects by plain appearance; an arm you leave out is told 'Keep still'. Keep the sub_task wording "
+    "unchanged across the calls of one step. One call is one motion per arm, and your texts stay fixed until the call "
+    "returns. ")
+SUPERVISOR_TARGET_L1 = "The supervisor judges the arm motions you gave, not the whole step."
 DEVELOPER_L1 = """
 ## Arm motions by a learned policy (StellarVLA-Atom)
-You plan and the policy executes. Decide the objects, the places and the order yourself, then hand each arm motion to robot_policy_delegate, one motion per call (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'); the task instruction is always sent with it. Hand over every motion that is simple or clearly defined: a single trajectory that needs no reasoning once the object and the place are named. Use your own tools only for a motion whose target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
+You plan and the policy executes. Decide the objects, the places and the order yourself, then hand each arm motion to robot_policy_delegate, one motion per call. Every call gives the step the motion belongs to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its wording across the calls of one step) and the motion itself (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'); the task instruction is always sent with them, so the policy reads all three levels it was trained on. Hand over every motion that is simple or clearly defined: a single trajectory that needs no reasoning once the object and the place are named. Use your own tools only for a motion whose target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
 """
 FIELD_HELP_L1 = {
+    "sub_task": ("Required. The step in progress this motion belongs to: one sentence, 1..300 characters, naming the "
+                 "object and where it goes by plain appearance, e.g. 'Place the <object> on the <place>.' Keep the same "
+                 "wording across the calls of one step."),
     "left_arm_motion": ("The left arm's motion as one sentence, 1..300 characters, without naming the arm, e.g. 'Grasp "
                         "the <object> on the <place>.' or 'Move the empty gripper away from the <object>.' If only the "
                         "right arm has a motion, the left arm is told 'Keep still'. Give at least one of the two arm "
@@ -198,8 +204,9 @@ FIELD_HELP_L1 = {
                          "the <object> in the <place>.' or 'Hold the <object> steady above the <place>.' If only the left "
                          "arm has a motion, the right arm is told 'Keep still'. Give at least one of the two arm fields."),
 }
-L1_FIELDS = ("left_arm_motion", "right_arm_motion")
-EXAMPLES_L1 = [dict(observation_id="obs_1", left_arm_motion="<the motion of the left arm>",
+L1_FIELDS = ("sub_task", "left_arm_motion", "right_arm_motion")
+EXAMPLES_L1 = [dict(observation_id="obs_1", sub_task="<the step in progress>",
+                    left_arm_motion="<the motion of the left arm>",
                     subtask_note="<which motion this is and the expected end state>")]
 
 
@@ -252,10 +259,10 @@ def adjust_schema(schema):
 
 
 def adjust_schema_l1(schema):
-    """The robot_policy_delegate input schema at atom_l1_v1: the two arm motion fields only (at least one is required,
-    checked at admission); no instruction and no Sub Task."""
+    """The robot_policy_delegate input schema at atom_l1_v1: sub_task (required) and the two arm motion fields (at least
+    one is required, checked at admission); no instruction."""
     schema["properties"].pop("instruction", None)
     for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
-    schema["required"] = ["observation_id"]
+    schema["required"] = ["observation_id", "sub_task"]
     return schema

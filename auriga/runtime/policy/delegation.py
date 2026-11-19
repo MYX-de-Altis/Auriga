@@ -66,13 +66,13 @@ def _request(args, settings, native_remaining=None):
     if level_fields(settings.gate):
         # atom_levels_v1: the Global Task is the native task text; the actor writes only the optional level fields.
         if args.get("instruction") is not None:
-            raise ValueError("instruction_not_used_at_this_gate: give left_arm_motion / right_arm_motion"
+            raise ValueError("instruction_not_used_at_this_gate: give sub_task and left_arm_motion / right_arm_motion"
                              if motions_only(settings.gate) else
                              "instruction_not_used_at_this_gate: give sub_task / left_arm_motion / right_arm_motion")
         if motions_only(settings.gate):
-            # atom_l1_v1: one arm motion per call under the native task text; no Sub Task.
-            if args.get("sub_task") is not None:
-                raise ValueError("sub_task_unavailable_at_this_gate: give left_arm_motion / right_arm_motion")
+            # atom_l1_v1: one arm motion per call, sent with its step and the native task text (all three levels).
+            if args.get("sub_task") is None:
+                raise ValueError("sub_task_required: give the step this motion belongs to")
             if args.get("left_arm_motion") is None and args.get("right_arm_motion") is None:
                 raise ValueError("arm_motion_required: give left_arm_motion and/or right_arm_motion")
         atom_levels.normalize(args)  # validate before admission; scrubbed again when the call is admitted
