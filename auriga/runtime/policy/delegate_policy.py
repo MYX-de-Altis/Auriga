@@ -30,12 +30,14 @@ class PolicyBridgeError(RuntimeError):
 class XPolicyLabProcessPolicy:
     def __init__(self, server_url, *, python=None, timeout_s=60.0, replan_steps=16, log_path,
                  evaluation_id="auriga", trial_id="auriga-delegation", start=True, adapter="wallx",
-                 instruction_levels="l3_l2"):
+                 instruction_levels="l3_l2", atom_global_task="send"):
         if not isinstance(server_url, str) or not server_url.startswith(("ws://", "wss://")):
             raise ValueError("wall_oss_server_url_requires_websocket_url")
         if adapter not in ("wallx", "atom"):
             raise ValueError("unsupported_policy_adapter")
-        self.adapter, self.instruction_levels = adapter, instruction_levels
+        if atom_global_task not in ("send", "omit") or (atom_global_task == "omit" and adapter != "atom"):
+            raise ValueError("atom_global_task_omit_requires_adapter_atom")
+        self.adapter, self.instruction_levels, self.atom_global_task = adapter, instruction_levels, atom_global_task
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("policy_timeout_must_be_positive_and_finite")
         self.server_url, self.timeout_s, self.replan_steps = server_url, float(timeout_s), replan_steps
@@ -60,6 +62,9 @@ class XPolicyLabProcessPolicy:
                    "--evaluation-id", self.evaluation_id, "--trial-id", self.trial_id]
         if self.adapter == "atom":
             command += ["--adapter", "atom", "--instruction-levels", self.instruction_levels]
+            if self.atom_global_task == "omit":
+                # Only when omitting, so the default command line stays unchanged.
+                command += ["--atom-global-task", "omit"]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
                                         text=True, encoding="utf-8", env={**os.environ, "PYTHONUNBUFFERED": "1"})
         self.lines = queue.Queue()

@@ -430,7 +430,8 @@ class Workbench(WorkbenchRoutes):
                     server_url, python=settings.python, timeout_s=settings.timeout_s,
                     replan_steps=settings.replan_steps, log_path=self.root / "private/wall_oss.log",
                     evaluation_id=self.identity["run_id"], trial_id=f"{self.task}-{self.identity['run_id']}",
-                    adapter=settings.adapter, instruction_levels=settings.instruction_levels)
+                    adapter=settings.adapter, instruction_levels=settings.instruction_levels,
+                    atom_global_task=settings.atom_global_task)
             rules_text = None                  # the public task rules the task prompt lists (benchmark runs only)
             if benchmark:
                 instruction = self.harness.latest.get("task_instruction")

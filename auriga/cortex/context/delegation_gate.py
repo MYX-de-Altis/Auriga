@@ -106,19 +106,21 @@ def supervised(gate):
 
 
 def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1, call_fraction=0.8,
-                     atom=(24, "episode", "fixed")):
+                     atom=(24, "episode", "fixed", "send")):
     """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory,
-    wall_oss.atom_level_updates); used by the Atom gates only."""
+    wall_oss.atom_level_updates[, wall_oss.atom_global_task]); used by the Atom gates only."""
     if gate == "pickplace_v9":
         return pickplace_v9(call_budget, monitor_every, monitor_streak, call_fraction)
     if gate == atom_delegation_gate.GATE:
-        return atom_delegation_gate.tool_description(call_budget, monitor_every, monitor_streak, call_fraction, *atom)
+        return atom_delegation_gate.tool_description(call_budget, monitor_every, monitor_streak, call_fraction,
+                                                     *atom[:3])
     if gate == atom_delegation_gate.GATE_L3L2:
         return atom_delegation_gate.tool_description_l3l2(call_budget, monitor_every, monitor_streak, call_fraction,
                                                           atom[1])
     if gate == atom_delegation_gate.GATE_L1:
         # Every call at this gate sends an Atom Task, so the supervisor cadence is the Atom Task cadence.
-        return atom_delegation_gate.tool_description_l1(call_budget, atom[0], monitor_streak, call_fraction, atom[1])
+        return atom_delegation_gate.tool_description_l1(call_budget, atom[0], monitor_streak, call_fraction, atom[1],
+                                                        atom[3] if len(atom) > 3 else "send")
     return MECHANISM
 
 
@@ -186,10 +188,11 @@ def monitor_steps(settings):
 
 
 def atom_settings(settings):
-    """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates) for the
-    Atom gates."""
+    """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates,
+    atom global task) for the Atom gates."""
     return (getattr(settings, "atom_l1_monitor_every_chunks", 1) * settings.replan_steps,
-            getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"))
+            getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"),
+            getattr(settings, "atom_global_task", "send"))
 
 
 def developer_instructions(config):
@@ -202,15 +205,15 @@ def developer_instructions(config):
     if settings.gate == atom_delegation_gate.GATE:
         return atom_delegation_gate.developer_text(published_budget(settings), monitor_steps(settings),
                                                    settings.monitor_takeover_consecutive, settings.call_budget_fraction,
-                                                   *atom_settings(settings))
+                                                   *atom_settings(settings)[:3])
     if settings.gate == atom_delegation_gate.GATE_L3L2:
         return atom_delegation_gate.developer_text_l3l2(published_budget(settings), monitor_steps(settings),
                                                         settings.monitor_takeover_consecutive,
                                                         settings.call_budget_fraction, atom_settings(settings)[1])
     if settings.gate == atom_delegation_gate.GATE_L1:
-        every, memory, _ = atom_settings(settings)
+        every, memory, _, global_task = atom_settings(settings)
         return atom_delegation_gate.developer_text_l1(published_budget(settings), every,
                                                       settings.monitor_takeover_consecutive,
-                                                      settings.call_budget_fraction, memory)
+                                                      settings.call_budget_fraction, memory, global_task)
     return developer_pickplace_v9(published_budget(settings), monitor_steps(settings),
                                   settings.monitor_takeover_consecutive, settings.call_budget_fraction)

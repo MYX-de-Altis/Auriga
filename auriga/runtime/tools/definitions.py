@@ -599,7 +599,7 @@ def public_definitions(*, vggt_height=False, object_table=False, scene3d=False, 
         if name == "robot_policy_delegate":
             # wall_oss_monitor = (policy steps between supervisor checks, consecutive takeover verdicts, call budget
             # fraction); used by the supervised gates. wall_oss_atom = (policy steps between supervisor checks of a call
-            # with an Atom Task, atom memory mode, atom level updates); used by the Atom gates only.
+            # with an Atom Task, atom memory mode, atom level updates[, atom global task]); used by the Atom gates only.
             item["description"] = tool_description(wall_oss_gate, wall_oss_call_budget, *wall_oss_monitor,
                                                    atom=wall_oss_atom)
             if delegation_gate.requires_instruction(wall_oss_gate):

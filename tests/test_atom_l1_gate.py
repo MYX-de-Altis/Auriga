@@ -131,6 +131,43 @@ class DelegationCheck(DelegationFixture):
         self.assertTrue(judged.startswith("Arm motions: Left arm: " + LEFT[:-1]))
         self.assertIn("(within the step: Put the red apple into the basket.)", judged)
 
+    def test_omit_global_task_sends_the_same_levels_and_records_the_omission(self):
+        policy = LevelPolicy()
+        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(L1, atom_global_task="omit"),
+                                      robot_class=CameraRobot)
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        description = harness.tool_registry.spec("robot_policy_delegate", role="actor").definition["description"]
+        self.assertIn("Every call sends two levels.", description)
+        self.assertNotIn("Every call sends all three levels.", description)
+        harness.delegate_monitor = FakeMonitor(["normal", "done"])
+        response = self.delegate(harness, call="l1", sub_task=SUB, left_arm_motion=LEFT)
+        self.assertTrue(response.success, response.data)
+        native = harness.actor_presentation.present_text(harness.latest["task_instruction"]).strip()
+        wired = dict(global_task=native, sub_task=SUB, atom=dict(left=LEFT, right=None))
+        # The bridge still gets the native text (the client sends it as the request's instruction).
+        self.assertEqual(policy.levels, [wired, wired])
+        receipt = response.data["receipt"]
+        self.assertEqual(receipt["instruction"].splitlines(),
+                         ["Sub Task: Put the red apple into the basket.",
+                          "Atom Task: Left arm: Grasp the red apple on the table; right arm: Keep still."])
+        record = harness.store.read("policy_delegation_request", receipt["delegation_id"])
+        self.assertEqual(record["policy_task_levels"], dict(instruction_levels="model_choice", task_instruction=native,
+                                                            wire=wired, atom_global_task="omit"))
+        finished = [e["payload"]["gate_log"] for e in harness.store.events(limit=1000)
+                    if e["type"] == "policy_delegation.finished"]
+        self.assertEqual(finished[-1]["atom_global_task"], "omit")
+
+    def test_send_records_are_unchanged(self):
+        harness, policy, response = self.run_l1(FakeMonitor(["normal", "done"]), sub_task=SUB, left_arm_motion=LEFT)
+        receipt = response.data["receipt"]
+        record = harness.store.read("policy_delegation_request", receipt["delegation_id"])
+        self.assertEqual(set(record["policy_task_levels"]), {"instruction_levels", "task_instruction", "wire"})
+        finished = [e["payload"]["gate_log"] for e in harness.store.events(limit=1000)
+                    if e["type"] == "policy_delegation.finished"]
+        self.assertNotIn("atom_global_task", finished[-1])
+        self.assertTrue(receipt["instruction"].startswith("Global Task: "))
+
     def test_budget_is_capped_by_the_run(self):
         harness, policy, response = self.run_l1(FakeMonitor(["normal"] * 20), sub_task=SUB, left_arm_motion=LEFT)
         self.assertLessEqual(response.data["receipt"]["policy_steps_used"], 144)

@@ -7,7 +7,9 @@
 * ``atom_l1_v1`` (``wall_oss.instruction_levels = model_choice``): the actor plans and the policy executes: the actor
   decides objects, places and order and hands every simple or clearly defined arm motion to the policy, one motion per
   call, keeping for its own tools only motions that need reasoning or exact numbers; every call sends all three levels:
-  the native task instruction, the actor's Sub Task (the step the motion belongs to) and the per-arm Atom Task.
+  the native task instruction, the actor's Sub Task (the step the motion belongs to) and the per-arm Atom Task. With
+  ``wall_oss.atom_global_task = omit`` the native task instruction is not sent as the Global Task, and only the
+  sentences that say what a call sends change (``POLICY_L1_OMIT``, ``LEVELS_L1_OMIT``, ``DEVELOPER_L1_SENT``).
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -167,12 +169,16 @@ _MOTION = ("an arm's motion is cut where its gripper closes or opens, typically 
            "<place>.' (carry, set down and open), 'Move the empty gripper away from the <object>.' (withdraw) or 'Hold "
            "the <object> steady above the <place>.'; an arm without a motion of its own is told 'Keep still', as one of "
            "the two arms is in most training motions")
-POLICY_L1 = (
-    "Hand both arms to a learned visuomotor policy (StellarVLA-Atom) for one arm motion. It runs closed-loop from the "
-    "current camera images, the gripper poses, recent head-camera images and three text levels. It was trained on "
-    "demonstrations of whole tasks whose text always described the current moment on all three: the episode's task "
-    "instruction; the step in progress (" + _STEP + "); and each arm's current motion (" + _MOTION + "). A step spans "
-    "about 3 motions of the two arms. ")
+# wall_oss.atom_global_task: 'send' = the native task instruction travels as the Global Task; 'omit' = the policy reads
+# only the actor's Sub Task and arm motions. Only the sentences about what a call sends differ between the two.
+_POLICY_L1_HEAD = ("Hand both arms to a learned visuomotor policy (StellarVLA-Atom) for one arm motion. It runs "
+                   "closed-loop from the current camera images, the gripper poses, recent head-camera images and ")
+_POLICY_L1_BODY = (
+    " text levels. It was trained on demonstrations of whole tasks whose text always described the current moment on "
+    "all three: the episode's task instruction; the step in progress (" + _STEP + "); and each arm's current motion ("
+    + _MOTION + "). A step spans about 3 motions of the two arms. ")
+POLICY_L1 = _POLICY_L1_HEAD + "three" + _POLICY_L1_BODY
+POLICY_L1_OMIT = _POLICY_L1_HEAD + "two" + _POLICY_L1_BODY
 USE_L1 = (
     "You plan and the policy executes. You decide the objects, the places and the order, read, count and reason where "
     "the task needs it, and check every result; the arm motions themselves go to the policy, one motion per call. Hand "
@@ -181,17 +187,24 @@ USE_L1 = (
     "tools only a motion that cannot be told in one such sentence: one whose target must be computed or given as exact "
     "numbers. After a call that failed (monitor_takeover, a safety stop, or a result you find wrong), you may re-issue "
     "the same motion once in the same wording; otherwise finish that motion yourself and hand over the next one. ")
-LEVELS_L1 = (
-    "Every call sends all three levels. The task instruction is added for you; you give sub_task, the step this motion "
-    "belongs to, and left_arm_motion and/or right_arm_motion, the motion itself, each as one sentence in the styles "
-    "above, naming objects by plain appearance; an arm you leave out is told 'Keep still'. Keep the sub_task wording "
-    "unchanged across the calls of one step. One call is one motion per arm, and your texts stay fixed until the call "
-    "returns. ")
+_LEVELS_L1_BODY = (
+    "sub_task, the step this motion belongs to, and left_arm_motion and/or right_arm_motion, the motion itself, each as "
+    "one sentence in the styles above, naming objects by plain appearance; an arm you leave out is told 'Keep still'. "
+    "Keep the sub_task wording unchanged across the calls of one step. One call is one motion per arm, and your texts "
+    "stay fixed until the call returns. ")
+LEVELS_L1 = "Every call sends all three levels. The task instruction is added for you; you give " + _LEVELS_L1_BODY
+LEVELS_L1_OMIT = ("Every call sends two levels. The policy does not receive the task instruction, so the sub_task has to "
+                  "name the object and the destination by itself; you give " + _LEVELS_L1_BODY)
 SUPERVISOR_TARGET_L1 = "The supervisor judges the arm motions you gave, not the whole step."
 DEVELOPER_L1 = """
 ## Arm motions by a learned policy (StellarVLA-Atom)
-You plan and the policy executes. Decide the objects, the places and the order yourself, then hand each arm motion to robot_policy_delegate, one motion per call. Every call gives the step the motion belongs to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its wording across the calls of one step) and the motion itself (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'); the task instruction is always sent with them, so the policy reads all three levels it was trained on. Hand over every motion that is simple or clearly defined: a single trajectory that needs no reasoning once the object and the place are named. Use your own tools only for a motion whose target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
+You plan and the policy executes. Decide the objects, the places and the order yourself, then hand each arm motion to robot_policy_delegate, one motion per call. Every call gives the step the motion belongs to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its wording across the calls of one step) and the motion itself (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'){sent} Hand over every motion that is simple or clearly defined: a single trajectory that needs no reasoning once the object and the place are named. Use your own tools only for a motion whose target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
 """
+DEVELOPER_L1_SENT = {
+    "send": "; the task instruction is always sent with them, so the policy reads all three levels it was trained on.",
+    "omit": ("; the task instruction is not sent, so the policy reads only these two levels and the sub_task has to name "
+             "the object and the destination by itself."),
+}
 FIELD_HELP_L1 = {
     "sub_task": ("Required. The step in progress this motion belongs to: one sentence, 1..300 characters, naming the "
                  "object and where it goes by plain appearance, e.g. 'Place the <object> on the <place>.' Keep the same "
@@ -233,14 +246,27 @@ def developer_text_l3l2(steps=2000, every=72, streak=1, fraction=0.8, memory="ep
     return _render(DEVELOPER_L3L2.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction)
 
 
-def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode"):
-    """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate)."""
-    return _render(POLICY_L1 + USE_L1 + LEVELS_L1 + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET_L1,
+GLOBAL_TASK_MODES = ("send", "omit")
+
+
+def _l1_texts(global_task):
+    if global_task not in GLOBAL_TASK_MODES:
+        raise ValueError("unsupported_atom_global_task:" + str(global_task))
+    return (POLICY_L1, LEVELS_L1) if global_task == "send" else (POLICY_L1_OMIT, LEVELS_L1_OMIT)
+
+
+def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send"):
+    """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate);
+    ``global_task``: wall_oss.atom_global_task."""
+    policy, levels = _l1_texts(global_task)
+    return _render(policy + USE_L1 + levels + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET_L1,
                    steps, every, streak, fraction)
 
 
-def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode"):
-    return _render(DEVELOPER_L1.replace("{memory}", DEVELOPER_MEMORY[memory]), steps, every, streak, fraction)
+def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send"):
+    _l1_texts(global_task)
+    text = DEVELOPER_L1.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{sent}", DEVELOPER_L1_SENT[global_task])
+    return _render(text, steps, every, streak, fraction)
 
 
 def supervisor_motions(motion_line):

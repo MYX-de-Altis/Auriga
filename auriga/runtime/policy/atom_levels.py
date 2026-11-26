@@ -57,9 +57,10 @@ def atom_line(atom):
     return f"Left arm: {_clause(atom.get('left') or STILL)}; right arm: {_clause(atom.get('right') or STILL)}."
 
 
-def render(wired):
-    """The task block the Atom prompt contains for ``wire(...)`` (Global Task / Sub Task / Atom Task lines)."""
-    lines = ["Global Task: " + wired["global_task"]]
+def render(wired, omit_global_task=False):
+    """The task block the Atom prompt contains for ``wire(...)`` (Global Task / Sub Task / Atom Task lines).
+    ``omit_global_task`` (wall_oss.atom_global_task = omit): the server leaves the Global Task line out."""
+    lines = [] if omit_global_task else ["Global Task: " + wired["global_task"]]
     if wired.get("sub_task"):
         lines.append("Sub Task: " + _clause(wired["sub_task"]) + ".")
     if wired.get("atom") is not None:

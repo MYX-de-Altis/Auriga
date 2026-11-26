@@ -723,7 +723,7 @@ class WallOssConfig(Section):
     # Sub Task under the native task instruction, budget and supervisor as pickplace_v9;
     # 'atom_l1_v1' (adapter atom, instruction_levels model_choice; same file) = the actor plans and hands every simple
     # arm motion to the policy, one motion per call, each sent with all three levels (native task instruction, the
-    # actor's Sub Task, per-arm Atom Task).
+    # actor's Sub Task, per-arm Atom Task; without the native task instruction under atom_global_task omit).
     gate: str = option('none', choices=('none', 'pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1'))
     # pickplace_v9: a call may use at most call_budget_fraction of the episode's remaining native budget (the actor keeps
     # the rest as a reserve), and at most call_budget_max_steps steps.
@@ -757,6 +757,10 @@ class WallOssConfig(Section):
     # call with a Sub Task and an Atom Task the supervisor may replace the Atom Task with the next motions (next_motion),
     # which starts a new Atom atom (runtime/policy/delegation.py).
     atom_level_updates: str = option('fixed', choices=('fixed', 'supervisor'))
+    # gate atom_l1_v1: 'send' = the native task instruction is Atom's Global Task (L3); 'omit' = the policy reads only
+    # the Sub Task (L2) and the Atom Task (L1): every request still carries the native text as its instruction (the
+    # server requires one) plus omit_global_task, and the server leaves the Global Task line out of the prompt.
+    atom_global_task: str = option('send', choices=('send', 'omit'))
 
 
 @dataclass(frozen=True)
@@ -1562,6 +1566,10 @@ class Config(Section):
             raise ConfigError('wall_oss_gate_atom_l3l2_v1_requires_instruction_levels_l3_l2')
         if self.wall_oss.atom_level_updates != 'fixed' and self.wall_oss.gate != 'atom_levels_v1':
             raise ConfigError('wall_oss_atom_level_updates_requires_gate_atom_levels_v1')
+        if self.wall_oss.atom_global_task != 'send' and (self.wall_oss.adapter != 'atom'
+                                                         or self.wall_oss.gate != 'atom_l1_v1'):
+            # Only atom_l1_v1 requires a Sub Task in every call, so the policy always keeps at least one text level.
+            raise ConfigError('wall_oss_atom_global_task_omit_requires_adapter_atom_and_gate_atom_l1_v1')
         if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate in ('atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1')
                                                 or self.wall_oss.atom_memory != 'delegation'):
             raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')

@@ -44,6 +44,11 @@ POLICY_IDENTITY = dict(policy="wall-oss-1.0-lite-robodojo", protocol="xpolicylab
 ATOM_POLICY_IDENTITY = dict(POLICY_IDENTITY, policy="stellarvla-atom-robodojo", adapter="Atom")
 
 
+def _omits_global_task(settings):
+    """wall_oss.atom_global_task = omit (gate atom_l1_v1): the policy reads the Sub Task and Atom Task only."""
+    return getattr(settings, "atom_global_task", "send") == "omit"
+
+
 def policy_identity(settings):
     """Provenance of the policy behind wall_oss.server_url (wall_oss.adapter)."""
     return ATOM_POLICY_IDENTITY if getattr(settings, "adapter", "wallx") == "atom" else POLICY_IDENTITY
@@ -70,7 +75,8 @@ def _request(args, settings, native_remaining=None):
                              if motions_only(settings.gate) else
                              "instruction_not_used_at_this_gate: give sub_task / left_arm_motion / right_arm_motion")
         if motions_only(settings.gate):
-            # atom_l1_v1: one arm motion per call, sent with its step and the native task text (all three levels).
+            # atom_l1_v1: one arm motion per call, sent with its step and the native task text (all three levels;
+            # L2 + L1 only under wall_oss.atom_global_task = omit).
             if args.get("sub_task") is None:
                 raise ValueError("sub_task_required: give the step this motion belongs to")
             if args.get("left_arm_motion") is None and args.get("right_arm_motion") is None:
@@ -150,7 +156,10 @@ def run_delegation(harness, args, correlation):
                 raise ValueError("native_task_instruction_unavailable: the Global Task is the native task instruction")
             chosen = atom_levels.normalize(request, harness.actor_presentation.present_text)
             wired = atom_levels.wire(native, chosen)
-            instruction, source = atom_levels.render(wired), "actor_levels"
+            # wall_oss.atom_global_task = omit: the policy client still sends the native text (as the request's
+            # instruction) but the server leaves the Global Task line out, so the rendered block leaves it out too.
+            instruction = atom_levels.render(wired, omit_global_task=_omits_global_task(settings))
+            source = "actor_levels"
         elif request["instruction"] is not None:
             instruction, source = request["instruction"], "actor"
         else:
@@ -174,6 +183,9 @@ def run_delegation(harness, args, correlation):
                 levels["wire"] = wired
             if getattr(settings, "atom_memory", "delegation") != "delegation":
                 levels["atom_memory"] = settings.atom_memory
+            if _omits_global_task(settings):
+                # The policy reads only L2 + L1; task_instruction above is still what the request carries.
+                levels["atom_global_task"] = "omit"
         task_id = harness.config.run.task
         started = time.monotonic()
         record = dict(request=request, public=public, policy=policy_identity(settings), task_id=task_id,
@@ -195,6 +207,8 @@ def run_delegation(harness, args, correlation):
         call = gate_log(settings.gate, public, receipt, tokens_before, tokens_after, elapsed, correlation)
         call["monitor"] = monitor_mode(settings)
         call["monitor_summary"] = receipt.get("monitor")
+        if levels is not None and _omits_global_task(settings):
+            call["atom_global_task"] = "omit"
         store.event("policy_delegation.finished", dict(delegation_id=delegation_id, receipt=receipt, **observer,
             elapsed_s=elapsed, token_usage=tokens_after, gate_log=call), correlation, source="policy_delegation")
         _update_episode_summary(store, settings.gate, call)

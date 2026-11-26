@@ -387,6 +387,7 @@ class WallXSession:
 ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM = 15, 4, 10
 INSTRUCTION_LEVELS = ("l3", "l3_l2", "model_choice")
 ATOM_MEMORY = ("delegation", "episode")
+GLOBAL_TASK = ("send", "omit")
 
 
 def _same_text(a, b):
@@ -457,12 +458,17 @@ class AtomSession:
       0..10 long-term frames independently (``atom_dataset``), so both cases are inside its distribution.
     """
 
-    def __init__(self, client, *, replan_steps=24, instruction_levels="l3_l2"):
+    def __init__(self, client, *, replan_steps=24, instruction_levels="l3_l2", global_task="send"):
         if type(replan_steps) is not int or not 1 <= replan_steps <= MAX_ADVANCE:
             raise ValueError("replan_steps_must_be_1_to_48")
         if instruction_levels not in INSTRUCTION_LEVELS:
             raise ValueError("unsupported_instruction_levels:" + str(instruction_levels))
+        if global_task not in GLOBAL_TASK or (global_task == "omit" and instruction_levels != "model_choice"):
+            raise ValueError("atom_global_task_omit_requires_instruction_levels_model_choice:" + str(global_task))
         self.client, self.replan_steps, self.instruction_levels = client, replan_steps, instruction_levels
+        # 'omit': the request still carries the native text as its instruction (the server rejects an empty one) and
+        # adds omit_global_task, so the server leaves the Global Task line out of the model's prompt.
+        self.omit_global_task = global_task == "omit"
         self.task_id, self.episode_key, self.memory_mode, self.inferences = None, None, "delegation", 0
         self.short_term, self.stride, self.capacity = ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM
         self._fresh()
@@ -568,6 +574,8 @@ class AtomSession:
         if self.task_id is None or self.clock < 0:
             raise RuntimeError("atom_infer_requires_recorded_frames")
         global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
+        if self.omit_global_task and not sub_tasks and atom is None:
+            raise ValueError("atom_omit_global_task_requires_a_sub_task_or_atom_task")
         key = task_levels.get("atom_key") if isinstance(task_levels, dict) else None
         if self.new_call or (key is not None and key != self.atom_key):
             if not self.atom_starts or self.atom_starts[-1] != self.clock:
@@ -589,6 +597,8 @@ class AtomSession:
             observation["sub_tasks"] = list(sub_tasks)
         if atom is not None:
             observation["atom_task"] = dict(atom)
+        if self.omit_global_task:
+            observation["omit_global_task"] = True
         started = time.perf_counter()
         result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
         elapsed = time.perf_counter() - started
@@ -609,10 +619,14 @@ class AtomSession:
         self.atom_starts = self.atom_starts[-(self.capacity + 2):]
         oldest = self.clock - count * stride
         self.frames = {c: image for c, image in self.frames.items() if c in keep or c > oldest}
+        levels = dict(l3=global_task, l2=list(sub_tasks), l1=atom)
+        if self.omit_global_task:
+            # What the model read: no L3 (the native text travelled only as the request's instruction).
+            levels.update(l3=None, global_task_omitted=True, instruction_sent=global_task)
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
                     long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
-                    task_levels=dict(l3=global_task, l2=list(sub_tasks), l1=atom))
+                    task_levels=levels)
 
 
 # --------------------------------------------------------------------------- stdio bridge
@@ -665,6 +679,10 @@ def main(argv=None):
     parser.add_argument("--instruction-levels", choices=INSTRUCTION_LEVELS, default="l3_l2",
                         help="atom adapter: how the delegated text maps onto the task levels (model_choice: the "
                              "gateway sends L3/L2/L1 with every request)")
+    parser.add_argument("--atom-global-task", choices=GLOBAL_TASK, default="send",
+                        help="atom adapter, model_choice only: 'omit' marks every infer request omit_global_task, so "
+                             "the server leaves the Global Task (L3) out of the prompt; the native text is still sent "
+                             "as the request's instruction")
     parser.add_argument("--stdio", action="store_true", required=True)
     args = parser.parse_args(argv)
     out = sys.stdout
@@ -679,8 +697,11 @@ def main(argv=None):
         client = XPolicyLabClient(args.server_url, evaluation_id=args.evaluation_id, trial_id=args.trial_id,
                                   timeout_s=args.timeout)
         if args.adapter == "atom":
-            session = AtomSession(client, replan_steps=args.replan_steps, instruction_levels=args.instruction_levels)
+            session = AtomSession(client, replan_steps=args.replan_steps, instruction_levels=args.instruction_levels,
+                                  global_task=args.atom_global_task)
             extra = dict(instruction_levels=args.instruction_levels)
+            if args.atom_global_task != "send":
+                extra["atom_global_task"] = args.atom_global_task
         else:
             session = WallXSession(client, replan_steps=args.replan_steps, memory_capacity=args.memory_capacity)
             extra = {}
