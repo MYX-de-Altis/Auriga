@@ -201,7 +201,8 @@
     "atom_memory": "delegation",
     "atom_l1_monitor_every_chunks": 1,
     "atom_level_updates": "fixed",
-    "atom_global_task": "send"
+    "atom_global_task": "send",
+    "atom_l1_use": "every"
   },
   "images": {
     "feedback_policy": "all",

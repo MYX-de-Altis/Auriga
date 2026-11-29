@@ -10,6 +10,9 @@
   the native task instruction, the actor's Sub Task (the step the motion belongs to) and the per-arm Atom Task. With
   ``wall_oss.atom_global_task = omit`` the native task instruction is not sent as the Global Task, and only the
   sentences that say what a call sends change (``POLICY_L1_OMIT``, ``LEVELS_L1_OMIT``, ``DEVELOPER_L1_SENT``).
+  With ``wall_oss.atom_l1_use = suited`` the actor works with its own tools and hands over only the motions the
+  policy is suited to (``USE_L1_SUITED``, ``DEVELOPER_L1_SUITED``); the call format and everything else stay the
+  same.
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -33,7 +36,10 @@ sha256 equal to ``scripts/refiner/manifests/patch.sha256``):
 * memory: head camera every 4 steps over the last 60 steps, plus first frames of earlier atoms
   (``atom_memory.recent_frames`` / ``long_term_pool``); one policy step is one 25 Hz native step and one label frame.
 
-No benchmark task or object is named and no rule is derived from earlier results. Procedural sentences shared with
+No benchmark task or object is named and no rule is derived from earlier results, with one exception: the statement
+of which motions the policy is suited to under ``wall_oss.atom_l1_use = suited`` (loose end tolerance against a fit
+or an alignment) summarises measured single-object results of the checkpoint "55k pretrain, RoboDojo 50k finetune"
+(2026-11-28), written at the level of the motion and not of a task. Procedural sentences shared with
 ``pickplace_v9`` are copied verbatim (a test keeps them identical); the supervisor, budget and stop reasons are the
 ``pickplace_v9`` mechanism.
 """
@@ -187,6 +193,18 @@ USE_L1 = (
     "tools only a motion that cannot be told in one such sentence: one whose target must be computed or given as exact "
     "numbers. After a call that failed (monitor_takeover, a safety stop, or a result you find wrong), you may re-issue "
     "the same motion once in the same wording; otherwise finish that motion yourself and hand over the next one. ")
+# wall_oss.atom_l1_use = suited: the actor keeps working with its own tools and hands over the motions the policy is
+# suited to. Only this paragraph (and DEVELOPER_L1_SUITED) differs from the 'every' text.
+USE_L1_SUITED = (
+    "You plan and work with your own tools, and you hand single arm motions to the policy where it is suited, one motion "
+    "per call. You decide the objects, the places and the order, read, count and reason where the task needs it, and "
+    "check every result. The policy is suited to a motion with a loose end tolerance: a grasp of an object that lies or "
+    "stands free, a carry and set-down in or on a place clearly larger than the object, a withdrawal or a hold; hand "
+    "these over. It is less reliable the tighter the end state is, and unreliable where the end state needs a fit or an "
+    "alignment: an insertion into an opening about the size of the object, or a set-down that needs a particular "
+    "orientation of the object; do these yourself, as well as a motion whose target must be computed or given as exact "
+    "numbers. After a call that failed (monitor_takeover, a safety stop, or a result you find wrong), you may re-issue "
+    "the same motion once in the same wording; otherwise finish that motion yourself. ")
 _LEVELS_L1_BODY = (
     "sub_task, the step this motion belongs to, and left_arm_motion and/or right_arm_motion, the motion itself, each as "
     "one sentence in the styles above, naming objects by plain appearance; an arm you leave out is told 'Keep still'. "
@@ -199,6 +217,10 @@ SUPERVISOR_TARGET_L1 = "The supervisor judges the arm motions you gave, not the 
 DEVELOPER_L1 = """
 ## Arm motions by a learned policy (StellarVLA-Atom)
 You plan and the policy executes. Decide the objects, the places and the order yourself, then hand each arm motion to robot_policy_delegate, one motion per call. Every call gives the step the motion belongs to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its wording across the calls of one step) and the motion itself (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'){sent} Hand over every motion that is simple or clearly defined: a single trajectory that needs no reasoning once the object and the place are named. Use your own tools only for a motion whose target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
+"""
+DEVELOPER_L1_SUITED = """
+## Arm motions by a learned policy (StellarVLA-Atom)
+You plan and work with your own tools, and you hand single arm motions to robot_policy_delegate where the policy is suited, one motion per call. Every call gives the step the motion belongs to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its wording across the calls of one step) and the motion itself (left_arm_motion / right_arm_motion: cut where the gripper closes or opens, typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.'; an arm left out is told 'Keep still'){sent} Hand over a motion with a loose end tolerance: a grasp of an object that lies or stands free, a carry and set-down in or on a place clearly larger than the object, a withdrawal or a hold. Do a motion yourself when its end state needs a fit or an alignment (an insertion into an opening about the size of the object, a set-down that needs a particular orientation of the object) or when its target must be computed or given as exact numbers, and to finish a motion the policy failed at after one retry in the same wording. {memory}Do a step under an instant-fail task rule yourself. A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step budget (at most {steps} steps); you do not choose a budget. Verify every result yourself before the next step.
 """
 DEVELOPER_L1_SENT = {
     "send": "; the task instruction is always sent with them, so the policy reads all three levels it was trained on.",
@@ -247,6 +269,7 @@ def developer_text_l3l2(steps=2000, every=72, streak=1, fraction=0.8, memory="ep
 
 
 GLOBAL_TASK_MODES = ("send", "omit")
+L1_USE_MODES = ("every", "suited")
 
 
 def _l1_texts(global_task):
@@ -255,17 +278,27 @@ def _l1_texts(global_task):
     return (POLICY_L1, LEVELS_L1) if global_task == "send" else (POLICY_L1_OMIT, LEVELS_L1_OMIT)
 
 
-def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send"):
+def _l1_use(use):
+    if use not in L1_USE_MODES:
+        raise ValueError("unsupported_atom_l1_use:" + str(use))
+    return use
+
+
+def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
+                        use="every"):
     """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate);
-    ``global_task``: wall_oss.atom_global_task."""
+    ``global_task``: wall_oss.atom_global_task; ``use``: wall_oss.atom_l1_use."""
     policy, levels = _l1_texts(global_task)
-    return _render(policy + USE_L1 + levels + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET_L1,
+    use_text = USE_L1 if _l1_use(use) == "every" else USE_L1_SUITED
+    return _render(policy + use_text + levels + MEMORY[memory] + TASK_RULE + STOPPING + " " + SUPERVISOR_TARGET_L1,
                    steps, every, streak, fraction)
 
 
-def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send"):
+def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
+                      use="every"):
     _l1_texts(global_task)
-    text = DEVELOPER_L1.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{sent}", DEVELOPER_L1_SENT[global_task])
+    template = DEVELOPER_L1 if _l1_use(use) == "every" else DEVELOPER_L1_SUITED
+    text = template.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{sent}", DEVELOPER_L1_SENT[global_task])
     return _render(text, steps, every, streak, fraction)
 
 
