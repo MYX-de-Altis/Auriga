@@ -1,0 +1,6872 @@
+{
+ "receipts": {
+  "carry": {
+   "accept_insecure_grasp": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 2,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.046,
+      "grip": {
+       "finger_opening_m": 0.046,
+       "grasp_width_m": 0.046,
+       "grip_shifts": 1,
+       "loss_reports": 0,
+       "narrowing_m": 0.004,
+       "opening_ratio": 0.92,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.046,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "base_xy": [
+         0.2978,
+         -0.0001
+        ],
+        "base_yaw_rad": 0.0,
+        "carry_gate": {
+         "failed": [
+          "grip_shift"
+         ],
+         "finger_opening_m": 0.046,
+         "grip_shift_warnings": 1,
+         "loss_reports": [],
+         "opening_ratio": 0.92,
+         "overridden_by": "accept_insecure_grasp",
+         "ratio_limit": 0.9,
+         "re_closes_in_air": 0,
+         "reference_width_m": 0.05,
+         "refused": false
+        },
+        "effective_params": {
+         "accept_insecure_grasp": true
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "index": 1,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "motion": 27,
+         "post_motion_hold": 3
+        },
+        "native_steps": 30,
+        "ok": true,
+        "peak_speed_mps": 0.3,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.0022,
+        "reason": null,
+        "safety_overrides": [
+         {
+          "default": false,
+          "effect": "the base drives although the carry gate found the grasp insecure (carry_gate.failed)",
+          "field": "accept_insecure_grasp",
+          "used": true
+         },
+         {
+          "default": true,
+          "effect": "no lift-and-hold grip check before the drive; a grasp that would fail it is first noticed while the base moves",
+          "field": "carry_check.enabled",
+          "used": false
+         }
+        ],
+        "steps": 27,
+        "tuck": {
+         "applied": false,
+         "enabled": false,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "disabled"
+        },
+        "yaw_error_rad": 0.0
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5452,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 38
+    }
+   },
+   "carry_check_fails_on_a_grip_shift": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.046,
+       "grasp_width_m": 0.046,
+       "grip_shifts": 1,
+       "loss_reports": 0,
+       "narrowing_m": 0.004,
+       "opening_ratio": 0.92,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "carry_check": {
+         "finger_opening_m": 0.046,
+         "grip_lost": false,
+         "grip_shifted": true,
+         "lifted_m": 0.024,
+         "ok": false,
+         "settings": {
+          "fail_on_grip_shift": true,
+          "hold_steps": 10,
+          "lift_m": 0.025
+         }
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.046,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "base",
+        "native_step_parts": {
+         "carry_check": 13
+        },
+        "native_steps": 13,
+        "ok": false,
+        "reason": "insecure_grasp_for_carry"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 18
+    }
+   },
+   "drive_brakes_after_a_loss": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.02,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 0,
+       "loss_reports": 1,
+       "narrowing_m": 0.03,
+       "opening_ratio": 0.4,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "base_xy": [
+         0.511,
+         0.0039
+        ],
+        "base_yaw_rad": 0.0,
+        "braking_steps": 16,
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "finger_opening_m": 0.02,
+        "grip": {
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 1,
+         "narrowing_m": 0.03,
+         "opening_ratio": 0.4,
+         "reference_width_m": 0.05
+        },
+        "grip_loss_check": {
+         "armed_thresholds": {
+          "drop_below_m": 0.008,
+          "drop_consecutive_steps": 3,
+          "empty_below_m": 0.005,
+          "grasp_width_m": 0.02,
+          "grip_target": "object",
+          "shift_warn_m": 0.003
+         },
+         "detected_in": "motion",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.02,
+         "outcome": "partial_loss",
+         "settle_steps": 3,
+         "settled": true
+        },
+        "index": 0,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "braking": 16,
+         "grip_loss_settle": 3,
+         "motion": 28,
+         "post_motion_hold": 3
+        },
+        "native_steps": 50,
+        "ok": false,
+        "peak_speed_mps": 0.3,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.489,
+        "reason": "partial_loss_during_base",
+        "safety_overrides": [
+         {
+          "default": true,
+          "effect": "no lift-and-hold grip check before the drive; a grasp that would fail it is first noticed while the base moves",
+          "field": "carry_check.enabled",
+          "used": false
+         }
+        ],
+        "steps": 28,
+        "tuck": {
+         "applied": false,
+         "enabled": false,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "disabled"
+        },
+        "yaw_error_rad": 0.0
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 55
+    }
+   },
+   "falling_object": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 2,
+      "finger_opening_m": 0.003,
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "finger_opening_m": 0.003,
+        "grip_loss": "object_dropped",
+        "grip_loss_check": {
+         "detected_in": "post_motion_hold",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.003,
+         "grasp_width_m": 0.03,
+         "opening_at_decision_m": 0.01,
+         "outcome": "lost",
+         "settle_steps": 1,
+         "settled": false
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.03,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "grip_loss_settle": 1,
+         "motion": 3,
+         "post_motion_hold": 2
+        },
+        "native_steps": 6,
+        "ok": false,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": "grip_lost_during_move_relative",
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       }
+      ],
+      "status": "failed",
+      "tcp_position_m": [
+       0.5452,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 11
+    }
+   },
+   "gate_after_a_grip_shift": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "failed_stage": 1,
+      "final_hold_steps": 2,
+      "grip": {
+       "finger_opening_m": 0.046,
+       "grasp_width_m": 0.046,
+       "grip_shifts": 1,
+       "loss_reports": 0,
+       "narrowing_m": 0.004,
+       "opening_ratio": 0.92,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.046,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "carry_gate": {
+         "failed": [
+          "grip_shift"
+         ],
+         "finger_opening_m": 0.046,
+         "grip_shift_warnings": 1,
+         "loss_reports": [],
+         "opening_ratio": 0.92,
+         "ratio_limit": 0.9,
+         "re_closes_in_air": 0,
+         "reference_width_m": 0.05,
+         "refused": true
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "index": 1,
+        "kind": "base",
+        "native_step_parts": {
+         "post_motion_hold": 2
+        },
+        "native_steps": 2,
+        "ok": false,
+        "reason": "insecure_grasp_for_carry"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 10
+    }
+   },
+   "gate_on_a_narrowing": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.02,
+      "grip": {
+       "finger_opening_m": 0.02,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.02
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.008,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.02,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.02,
+        "grip": {
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.02
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "failed_stage": 1,
+      "final_hold_steps": 2,
+      "grip": {
+       "finger_opening_m": 0.0175,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0025,
+       "opening_ratio": 0.875,
+       "reference_width_m": 0.02
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.0175,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0025,
+         "opening_ratio": 0.875,
+         "reference_width_m": 0.02
+        },
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "carry_gate": {
+         "failed": [
+          "narrowed"
+         ],
+         "finger_opening_m": 0.0175,
+         "grip_shift_warnings": 0,
+         "loss_reports": [],
+         "opening_ratio": 0.875,
+         "ratio_limit": 0.9,
+         "re_closes_in_air": 0,
+         "reference_width_m": 0.02,
+         "refused": true
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.0175,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0025,
+         "opening_ratio": 0.875,
+         "reference_width_m": 0.02
+        },
+        "index": 1,
+        "kind": "base",
+        "native_step_parts": {
+         "post_motion_hold": 2
+        },
+        "native_steps": 2,
+        "ok": false,
+        "reason": "insecure_grasp_for_carry"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 10
+    }
+   },
+   "grasp_lift_then_drive": {
+    "grasp": {
+     "grippers": [
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.009,
+      "grip": {
+       "finger_opening_m": 0.009,
+       "grasp_width_m": 0.009,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.009
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.0045,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.009,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "effective_params": {
+         "backoff_m": 0.03,
+         "grip_target": "object",
+         "lift_m": 0.08,
+         "max_approach_shortfall_m": 0.02,
+         "pregrasp_m": 0.08
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "lift_position_m": 0.024,
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "grasp_width_m": 0.009,
+        "grip": {
+         "finger_opening_m": 0.009,
+         "grasp_width_m": 0.009,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.009
+        },
+        "holding_likely": true,
+        "index": 0,
+        "kind": "grasp",
+        "native_step_parts": {
+         "gripper": 5,
+         "motion": 22,
+         "rerecord_hold": 5
+        },
+        "native_steps": 32,
+        "ok": true,
+        "reason": null,
+        "steps": [
+         {
+          "command": "open",
+          "finger_opening_m": 0.078,
+          "gripper_steps": 0,
+          "holding_likely": false,
+          "ok": true,
+          "open_end": "already_open",
+          "step": "open"
+         },
+         {
+          "effective_tolerances": {
+           "position_m": 0.012,
+           "rotation_rad": 0.12
+          },
+          "final_position_m": [
+           0.547,
+           0.0,
+           1.0282
+          ],
+          "ok": true,
+          "path_kind": "cartesian",
+          "position_error_m": 0.0035,
+          "reason": null,
+          "rotation_error_rad": 0.0,
+          "step": "pregrasp",
+          "steps": 5,
+          "travelled_m": 0.0548
+         },
+         {
+          "effective_tolerances": {
+           "position_m": 0.012,
+           "rotation_rad": 0.12
+          },
+          "final_position_m": [
+           0.5498,
+           0.0,
+           0.9554
+          ],
+          "ok": true,
+          "path_kind": "cartesian",
+          "position_error_m": 0.0054,
+          "reason": null,
+          "rotation_error_rad": 0.0,
+          "step": "approach",
+          "steps": 10,
+          "travelled_m": 0.0729
+         },
+         {
+          "command": "close",
+          "finger_opening_m": 0.0116,
+          "grip_target_used": "object",
+          "gripper_steps": 5,
+          "holding_likely": true,
+          "ok": true,
+          "step": "close"
+         },
+         {
+          "effective_tolerances": {
+           "position_m": 0.024,
+           "rotation_rad": 0.12
+          },
+          "final_position_m": [
+           0.5498,
+           0.0,
+           1.0301
+          ],
+          "ok": true,
+          "path_kind": "cartesian",
+          "position_error_m": 0.0053,
+          "reason": null,
+          "rotation_error_rad": 0.0,
+          "setpoint_bias_m": [
+           0.0,
+           0.0,
+           0.0072
+          ],
+          "step": "lift",
+          "steps": 7,
+          "travelled_m": 0.0747
+         }
+        ],
+        "transit": {
+         "mode": "direct",
+         "via_m": []
+        }
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5498,
+       0.0,
+       1.0301
+      ],
+      "tcp_quaternion_xyzw": [
+       1.0,
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "steps": 32
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 2,
+      "final_hold_steps": 2,
+      "finger_opening_m": 0.009,
+      "grip": {
+       "finger_opening_m": 0.009,
+       "grasp_width_m": 0.009,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.009
+      },
+      "stages": [
+       {
+        "base_xy": [
+         0.2978,
+         -0.0001
+        ],
+        "base_yaw_rad": 0.0,
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.009,
+         "grasp_width_m": 0.009,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.009
+        },
+        "index": 0,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "motion": 27,
+         "post_motion_hold": 3
+        },
+        "native_steps": 30,
+        "ok": true,
+        "peak_speed_mps": 0.3,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.0022,
+        "reason": null,
+        "safety_overrides": [
+         {
+          "default": true,
+          "effect": "no lift-and-hold grip check before the drive; a grasp that would fail it is first noticed while the base moves",
+          "field": "carry_check.enabled",
+          "used": false
+         }
+        ],
+        "steps": 27,
+        "tuck": {
+         "applied": false,
+         "enabled": false,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "disabled"
+        },
+        "yaw_error_rad": 0.0
+       },
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5498,
+         0.0268,
+         1.0301
+        ],
+        "grip": {
+         "finger_opening_m": 0.009,
+         "grasp_width_m": 0.009,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.009
+        },
+        "index": 1,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 2,
+         "post_motion_hold": 2
+        },
+        "native_steps": 4,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0032,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0,
+         0.0064,
+         0.0
+        ],
+        "steps": 2,
+        "travelled_m": 0.0268
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5498,
+       0.0268,
+       1.0301
+      ],
+      "tcp_quaternion_xyzw": [
+       1.0,
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "steps": 66
+    }
+   },
+   "grip_shift_stops_the_drive": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.046,
+       "grasp_width_m": 0.046,
+       "grip_shifts": 1,
+       "loss_reports": 0,
+       "narrowing_m": 0.004,
+       "opening_ratio": 0.92,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "base_xy": [
+         0.4813,
+         0.004
+        ],
+        "base_yaw_rad": 0.0,
+        "braking_steps": 16,
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.046,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "grip_slipping": {
+         "base_xy": [
+          0.4813,
+          0.004
+         ],
+         "base_yaw_rad": 0.0,
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shift_stop_after": 1,
+         "grip_shift_warnings": 1,
+         "grip_site_m": [
+          0.5,
+          0.0,
+          1.0
+         ],
+         "gripper": "closed",
+         "hold_steps": 5
+        },
+        "index": 0,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "braking": 16,
+         "grip_shift_stop_hold": 5,
+         "motion": 26,
+         "post_motion_hold": 3
+        },
+        "native_steps": 50,
+        "ok": false,
+        "peak_speed_mps": 0.3,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.5187,
+        "reason": "grip_slipping",
+        "safety_overrides": [
+         {
+          "default": true,
+          "effect": "no lift-and-hold grip check before the drive; a grasp that would fail it is first noticed while the base moves",
+          "field": "carry_check.enabled",
+          "used": false
+         }
+        ],
+        "steps": 26,
+        "tuck": {
+         "applied": false,
+         "enabled": false,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "disabled"
+        },
+        "yaw_error_rad": 0.0
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 55
+    }
+   },
+   "handle_twist_ratchets": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.007,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "fixture_handle",
+         "shift_warn_m": 0.0
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "fixture_handle",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 2,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "chunk_deg": 60.0,
+         "min_progress_fraction": 0.6,
+         "regrasp_backoff_m": 0.05
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0,
+         "sweep_step_deg": 4.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 0,
+        "kind": "twist",
+        "native_step_parts": {
+         "backoff": 18,
+         "gripper": 20,
+         "motion": 67,
+         "post_motion_hold": 2
+        },
+        "native_steps": 107,
+        "ok": true,
+        "reason": null,
+        "requested_deg": 120.0,
+        "rounds_deg": [
+         56.6,
+         56.6,
+         3.4
+        ],
+        "swept_deg": 116.6
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       0.9944
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0069,
+       1.0
+      ]
+     },
+     "steps": 112
+    }
+   },
+   "held_twist_preview": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "preview": {
+     "assumed_body_pose": {
+      "base_xy": [
+       0.3,
+       0.0
+      ],
+      "base_yaw_rad": 0.0,
+      "grip_site_m": [
+       0.8,
+       0.0,
+       1.0
+      ],
+      "source": "predicted after the program's base/torso stages",
+      "torso_height_m": 0.1
+     },
+     "collision_scope": "kinematic reachability only; fixtures and objects are not modelled",
+     "estimated_native_steps": 593,
+     "estimated_native_steps_range": [
+      466,
+      1414
+     ],
+     "ik_accept": {
+      "position_m": 0.03,
+      "rotation_rad": 0.2
+     },
+     "physics_advanced": false,
+     "stages": [
+      {
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "twist_64deg"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "angle_deg": 120.0,
+         "model": "twist",
+         "steps": 120,
+         "term": "twist"
+        }
+       ],
+       "estimated_native_steps": 120,
+       "estimated_native_steps_range": [
+        96,
+        480
+       ],
+       "index": 0,
+       "kind": "twist",
+       "ratchet": {
+        "applied": false,
+        "predicted": true,
+        "reason": "object_held",
+        "turn": "continuous"
+       },
+       "reachable": true
+      },
+      {
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "twist_64deg"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "angle_deg": 120.0,
+         "chunk_deg": 60.0,
+         "chunks": 2,
+         "model": "twist_ratchet",
+         "steps": 292,
+         "term": "twist"
+        }
+       ],
+       "estimated_native_steps": 292,
+       "estimated_native_steps_range": [
+        248,
+        688
+       ],
+       "index": 1,
+       "kind": "twist",
+       "ratchet": {
+        "applied": false,
+        "predicted": true,
+        "reason": "object_held",
+        "turn": "refused"
+       },
+       "reachable": true
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.3,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.8,
+         0.0,
+         1.0
+        ],
+        "predicted": true,
+        "torso_height_m": 0.1
+       },
+       "checks": [],
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "estimate_terms": [
+        {
+         "model": "carry_check",
+         "steps": 18,
+         "term": "carry_check"
+        },
+        {
+         "distance_m": 0.3,
+         "model": "base_carry",
+         "steps": 47,
+         "term": "drive",
+         "turn_rad": 0.0
+        }
+       ],
+       "estimated_native_steps": 65,
+       "estimated_native_steps_range": [
+        47,
+        81
+       ],
+       "index": 2,
+       "kind": "base",
+       "reachable": null
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.3,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.8,
+         0.0,
+         1.0
+        ],
+        "predicted": true,
+        "torso_height_m": 0.1
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "preplace"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "lower"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "retreat"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.301,
+         "model": "free_cartesian",
+         "steps": 45,
+         "term": "preplace"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "lower",
+         "steps": 37,
+         "term": "lower"
+        },
+        {
+         "model": "open_settle",
+         "steps": 15,
+         "term": "release"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "free_cartesian",
+         "steps": 17,
+         "term": "retreat"
+        },
+        {
+         "steps": 2,
+         "term": "final_hold"
+        }
+       ],
+       "estimated_native_steps": 116,
+       "estimated_native_steps_range": [
+        75,
+        165
+       ],
+       "index": 3,
+       "kind": "place",
+       "reachable": true,
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      }
+     ],
+     "status": "planned"
+    }
+   },
+   "held_twist_ratchet_refused": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "chunk_deg": 60.0,
+         "min_progress_fraction": 0.6,
+         "regrasp_backoff_m": 0.05
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0,
+         "sweep_step_deg": 4.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 0,
+        "kind": "twist",
+        "native_step_parts": {},
+        "native_steps": 0,
+        "ok": false,
+        "ratchet": {
+         "applied": false,
+         "chunk_deg": 60.0,
+         "chunk_deg_given": true,
+         "finger_opening_m": 0.05,
+         "reason": "object_held",
+         "turn": "refused"
+        },
+        "reason": "ratchet_would_open_held_object"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 5
+    }
+   },
+   "held_twist_turns_continuously": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 2,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "chunk_deg": 0.0,
+         "min_progress_fraction": 0.6,
+         "regrasp_backoff_m": 0.05
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0,
+         "sweep_step_deg": 4.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5,
+         0.0,
+         1.0
+        ],
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 0,
+        "kind": "twist",
+        "native_step_parts": {
+         "motion": 41,
+         "post_motion_hold": 2
+        },
+        "native_steps": 43,
+        "ok": true,
+        "ratchet": {
+         "applied": false,
+         "chunk_deg": 60.0,
+         "chunk_deg_given": false,
+         "finger_opening_m": 0.05,
+         "reason": "object_held",
+         "turn": "continuous"
+        },
+        "reason": null,
+        "requested_deg": 120.0,
+        "swept_deg": 116.6
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.8507,
+       0.5257
+      ]
+     },
+     "steps": 48
+    }
+   },
+   "loss_during_a_wait": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "stages": [
+       {
+        "finger_opening_m": 0.001,
+        "grip_loss": "object_dropped",
+        "grip_loss_check": {
+         "detected_in": "wait",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.001,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.001,
+         "outcome": "lost",
+         "settle_steps": 0,
+         "settled": false
+        },
+        "index": 0,
+        "kind": "wait",
+        "native_step_parts": {
+         "wait": 20
+        },
+        "native_steps": 20,
+        "ok": false,
+        "reason": "grip_lost_during_wait"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 25
+    }
+   },
+   "loss_during_the_calibration_probe": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "stages": [
+       {
+        "base_command_map": "constant",
+        "base_xy": [
+         0.0494,
+         0.001
+        ],
+        "base_yaw_rad": 0.0,
+        "braking_steps": 5,
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "finger_opening_m": 0.001,
+        "grip_loss": "object_dropped",
+        "grip_loss_check": {
+         "detected_in": "motion",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.001,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.001,
+         "outcome": "lost",
+         "settle_steps": 0,
+         "settled": false
+        },
+        "index": 0,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "braking": 5,
+         "motion": 4,
+         "post_motion_hold": 3
+        },
+        "native_steps": 12,
+        "ok": false,
+        "peak_speed_mps": 0.164,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.2506,
+        "reason": "grip_lost_during_base",
+        "safety_overrides": [
+         {
+          "default": true,
+          "effect": "no lift-and-hold grip check before the drive; a grasp that would fail it is first noticed while the base moves",
+          "field": "carry_check.enabled",
+          "used": false
+         }
+        ],
+        "steps": 4,
+        "tuck": {
+         "applied": false,
+         "enabled": false,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "disabled"
+        },
+        "yaw_error_rad": 0.0
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 17
+    }
+   },
+   "loss_in_the_carry_check": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.02,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 0,
+       "loss_reports": 1,
+       "narrowing_m": 0.03,
+       "opening_ratio": 0.4,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "carry_check": {
+         "finger_opening_m": 0.02,
+         "grip_lost": true,
+         "grip_shifted": false,
+         "lifted_m": 0.024,
+         "ok": false,
+         "settings": {
+          "fail_on_grip_shift": true,
+          "hold_steps": 10,
+          "lift_m": 0.025
+         }
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "finger_opening_m": 0.02,
+        "grip": {
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 1,
+         "narrowing_m": 0.03,
+         "opening_ratio": 0.4,
+         "reference_width_m": 0.05
+        },
+        "grip_loss_check": {
+         "armed_thresholds": {
+          "drop_below_m": 0.008,
+          "drop_consecutive_steps": 3,
+          "empty_below_m": 0.005,
+          "grasp_width_m": 0.02,
+          "grip_target": "object",
+          "shift_warn_m": 0.003
+         },
+         "detected_in": "carry_check",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.02,
+         "outcome": "partial_loss",
+         "settle_steps": 3,
+         "settled": true
+        },
+        "index": 0,
+        "kind": "base",
+        "native_step_parts": {
+         "carry_check": 7,
+         "grip_loss_settle": 3
+        },
+        "native_steps": 10,
+        "ok": false,
+        "reason": "partial_loss_during_base",
+        "reason_before_loss": "insecure_grasp_for_carry"
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 15
+    }
+   },
+   "loss_in_the_hold_of_a_place": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03,
+         "preplace_m": 0.08,
+         "probe_axis": "world_down",
+         "probe_m": 0.05,
+         "release_without_contact": false,
+         "retreat_m": 0.08
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "finger_opening_m": 0.001,
+        "grip_loss": "object_dropped",
+        "grip_loss_check": {
+         "detected_in": "motion",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.001,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.001,
+         "outcome": "lost",
+         "settle_steps": 0,
+         "settled": false
+        },
+        "index": 0,
+        "kind": "place",
+        "native_step_parts": {
+         "motion": 4,
+         "post_motion_hold": 2
+        },
+        "native_steps": 6,
+        "ok": false,
+        "reason": "grip_lost_during_place",
+        "steps": [
+         {
+          "effective_tolerances": {
+           "position_m": 0.012,
+           "rotation_rad": 0.12
+          },
+          "final_position_m": [
+           0.5,
+           0.0,
+           0.9821
+          ],
+          "ok": true,
+          "path_kind": "cartesian",
+          "position_error_m": 0.0021,
+          "reason": null,
+          "rotation_error_rad": 0.0,
+          "setpoint_bias_m": [
+           0.0,
+           0.0,
+           -0.0043
+          ],
+          "step": "preplace",
+          "steps": 2,
+          "travelled_m": 0.0179
+         },
+         {
+          "effective_tolerances": {
+           "position_m": 0.012,
+           "rotation_rad": 0.12
+          },
+          "final_position_m": [
+           0.5,
+           0.0,
+           0.9671
+          ],
+          "finger_opening_m": 0.001,
+          "ok": false,
+          "path_kind": "cartesian",
+          "reason": "grip_lost",
+          "step": "lower",
+          "steps": 2,
+          "travelled_m": 0.015
+         }
+        ],
+        "transit": {
+         "mode": "direct",
+         "via_m": []
+        }
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 11
+    }
+   },
+   "partial_loss": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "grip": {
+       "finger_opening_m": 0.02,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 0,
+       "loss_reports": 1,
+       "narrowing_m": 0.03,
+       "opening_ratio": 0.4,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "finger_opening_m": 0.02,
+        "grip": {
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 0,
+         "loss_reports": 1,
+         "narrowing_m": 0.03,
+         "opening_ratio": 0.4,
+         "reference_width_m": 0.05
+        },
+        "grip_loss_check": {
+         "armed_thresholds": {
+          "drop_below_m": 0.008,
+          "drop_consecutive_steps": 3,
+          "empty_below_m": 0.005,
+          "grasp_width_m": 0.02,
+          "grip_target": "object",
+          "shift_warn_m": 0.003
+         },
+         "detected_in": "motion",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.02,
+         "outcome": "partial_loss",
+         "settle_steps": 3,
+         "settled": true
+        },
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "grip_loss_settle": 3,
+         "motion": 3,
+         "post_motion_hold": 2
+        },
+        "native_steps": 8,
+        "ok": false,
+        "path_kind": "cartesian",
+        "reason": "partial_loss_during_move_relative",
+        "steps": 3,
+        "travelled_m": 0.0452
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 13
+    }
+   },
+   "program_end_reports_the_grasp": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 2,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.046,
+      "grip": {
+       "finger_opening_m": 0.046,
+       "grasp_width_m": 0.046,
+       "grip_shifts": 1,
+       "loss_reports": 0,
+       "narrowing_m": 0.004,
+       "opening_ratio": 0.92,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.046,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "grip": {
+         "finger_opening_m": 0.046,
+         "grasp_width_m": 0.046,
+         "grip_shifts": 1,
+         "loss_reports": 0,
+         "narrowing_m": 0.004,
+         "opening_ratio": 0.92,
+         "reference_width_m": 0.05
+        },
+        "index": 1,
+        "kind": "wait",
+        "native_step_parts": {
+         "wait": 2
+        },
+        "native_steps": 2,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5452,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 10
+    }
+   },
+   "settle_steps": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 2,
+      "finger_opening_m": 0.02,
+      "grip": {
+       "finger_opening_m": 0.02,
+       "grasp_width_m": 0.02,
+       "grip_shifts": 1,
+       "loss_reports": 1,
+       "narrowing_m": 0.03,
+       "opening_ratio": 0.4,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.5,
+         "joint_path_settle_steps": 6,
+         "joint_path_step_rad": 0.08,
+         "post_motion_hold_steps": 2,
+         "speed_preset": "normal",
+         "speed_scale": 1.0,
+         "stall_window_factor": 1.0
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "finger_opening_m": 0.02,
+        "grip": {
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.02,
+         "grip_shifts": 1,
+         "loss_reports": 1,
+         "narrowing_m": 0.03,
+         "opening_ratio": 0.4,
+         "reference_width_m": 0.05
+        },
+        "grip_loss_check": {
+         "detected_in": "post_motion_hold",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.02,
+         "grasp_width_m": 0.03,
+         "opening_at_decision_m": 0.021,
+         "outcome": "partial_loss",
+         "settle_steps": 3,
+         "settled": true
+        },
+        "grip_shift": [
+         {
+          "finger_opening_m": 0.03,
+          "grasp_width_m": 0.05
+         }
+        ],
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "grip_loss_settle": 3,
+         "motion": 3,
+         "post_motion_hold": 2
+        },
+        "native_steps": 8,
+        "ok": false,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": "partial_loss_during_move_relative",
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       }
+      ],
+      "status": "failed",
+      "tcp_position_m": [
+       0.5452,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 13
+    }
+   },
+   "speed_presets_while_holding": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 3,
+      "final_hold_steps": 3,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.4,
+         "joint_path_settle_steps": 8,
+         "joint_path_step_rad": 0.064,
+         "post_motion_hold_steps": 3,
+         "speed_preset": "slow",
+         "speed_scale": 0.8,
+         "stall_window_factor": 1.25
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5452,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 0,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "effective_params": {
+         "backoff_m": 0.03
+        },
+        "effective_speed": {
+         "converge_fraction": 0.75,
+         "joint_path_settle_steps": 4,
+         "joint_path_step_rad": 0.12,
+         "post_motion_hold_steps": 1,
+         "speed_preset": "faster",
+         "speed_scale": 1.5,
+         "stall_window_factor": 0.6667
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5905,
+         0.0,
+         1.0
+        ],
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 1,
+        "kind": "move_relative",
+        "native_step_parts": {
+         "motion": 3
+        },
+        "native_steps": 3,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0048,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "setpoint_bias_m": [
+         0.0079,
+         0.0,
+         0.0
+        ],
+        "steps": 3,
+        "travelled_m": 0.0452
+       },
+       {
+        "effective_params": {
+         "backoff_m": 0.03,
+         "min_progress_fraction": 0.5
+        },
+        "effective_speed": {
+         "converge_fraction": 0.4,
+         "joint_path_settle_steps": 8,
+         "joint_path_step_rad": 0.064,
+         "post_motion_hold_steps": 3,
+         "speed_preset": null,
+         "speed_scale": 0.8,
+         "stall_window_factor": 1.25
+        },
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "final_position_m": [
+         0.5905,
+         0.0,
+         1.0469
+        ],
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 2,
+        "kind": "line",
+        "native_step_parts": {
+         "motion": 7,
+         "post_motion_hold": 3
+        },
+        "native_steps": 10,
+        "ok": true,
+        "path_kind": "cartesian",
+        "position_error_m": 0.0031,
+        "reason": null,
+        "rotation_error_rad": 0.0,
+        "steps": 7,
+        "travelled_m": 0.0469
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5905,
+       0.0,
+       1.0469
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 21
+    }
+   },
+   "torso_reads_the_guard": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 0,
+      "failed_stage": 0,
+      "final_hold_steps": 0,
+      "stages": [
+       {
+        "effective_tolerances": {
+         "position_m": 0.01
+        },
+        "finger_opening_m": 0.001,
+        "grip_loss": "object_dropped",
+        "grip_loss_check": {
+         "detected_in": "motion",
+         "drop_below_m": 0.025,
+         "empty_below_m": 0.005,
+         "finger_opening_m": 0.001,
+         "grasp_width_m": 0.05,
+         "opening_at_decision_m": 0.001,
+         "outcome": "lost",
+         "settle_steps": 0,
+         "settled": false
+        },
+        "height_m": 0.16,
+        "index": 0,
+        "kind": "torso",
+        "native_step_parts": {
+         "motion": 6,
+         "post_motion_hold": 2
+        },
+        "native_steps": 8,
+        "ok": false,
+        "reason": "grip_lost_during_torso",
+        "steps": 6
+       }
+      ],
+      "status": "failed"
+     },
+     "steps": 13
+    }
+   },
+   "tuck_then_drive": {
+    "close": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "armed_thresholds": {
+         "drop_below_m": 0.025,
+         "drop_consecutive_steps": 3,
+         "empty_below_m": 0.005,
+         "grasp_width_m": 0.05,
+         "grip_target": "object",
+         "shift_warn_m": 0.003
+        },
+        "command": "close",
+        "finger_opening_m": 0.05,
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "grip_target_used": "object",
+        "gripper_steps": 5,
+        "holding_likely": true,
+        "index": 0,
+        "kind": "gripper",
+        "native_step_parts": {
+         "gripper": 5
+        },
+        "native_steps": 5,
+        "ok": true
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.0
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 5
+    },
+    "program": {
+     "grippers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "result": {
+      "completed_stages": 1,
+      "final_hold_steps": 0,
+      "finger_opening_m": 0.05,
+      "grip": {
+       "finger_opening_m": 0.05,
+       "grasp_width_m": 0.05,
+       "grip_shifts": 0,
+       "loss_reports": 0,
+       "narrowing_m": 0.0,
+       "opening_ratio": 1.0,
+       "reference_width_m": 0.05
+      },
+      "stages": [
+       {
+        "base_xy": [
+         0.4994,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "carry_check": {
+         "finger_opening_m": 0.05,
+         "grip_lost": false,
+         "grip_shifted": false,
+         "lifted_m": 0.024,
+         "ok": true,
+         "settings": {
+          "fail_on_grip_shift": true,
+          "hold_steps": 10,
+          "lift_m": 0.025
+         }
+        },
+        "effective_tolerances": {
+         "position_m": 0.06,
+         "yaw_rad": 0.1
+        },
+        "grip": {
+         "finger_opening_m": 0.05,
+         "grasp_width_m": 0.05,
+         "grip_shifts": 0,
+         "loss_reports": 0,
+         "narrowing_m": 0.0,
+         "opening_ratio": 1.0,
+         "reference_width_m": 0.05
+        },
+        "index": 0,
+        "kind": "base",
+        "motion_profile": {
+         "accel_mps2": 0.25,
+         "mode": "carry",
+         "reason": "holding",
+         "speed_mps": 0.2,
+         "yaw_accel_rps2": 0.4,
+         "yaw_rate_rps": 0.5
+        },
+        "native_step_parts": {
+         "carry_check": 13,
+         "motion": 41,
+         "post_motion_hold": 3
+        },
+        "native_steps": 57,
+        "ok": true,
+        "peak_speed_mps": 0.3,
+        "peak_yaw_rate_rps": 0.0,
+        "position_error_m": 0.0006,
+        "reason": null,
+        "steps": 41,
+        "tuck": {
+         "applied": true,
+         "enabled": true,
+         "ok": true,
+         "radius_m": 0.38,
+         "raise_m": 0.04,
+         "skipped": "already_tucked"
+        },
+        "yaw_error_rad": 0.0
+       }
+      ],
+      "status": "completed",
+      "tcp_position_m": [
+       0.5,
+       0.0,
+       1.024
+      ],
+      "tcp_quaternion_xyzw": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "steps": 62
+    }
+   }
+  },
+  "point": {
+   "contradicted_constant_map": {
+    "result": {
+     "completed_stages": 2,
+     "final_hold_steps": 0,
+     "finger_opening_m": 0.08,
+     "stages": [
+      {
+       "base_command_map": "constant_contradicted",
+       "base_command_map_check": {
+        "along_desired_m": -1.1591,
+        "commanded_turn_rad": 0.0,
+        "desired_direction": [
+         0.0,
+         1.0
+        ],
+        "displacement_m": [
+         0.0,
+         -1.1591
+        ],
+        "goal_distance_m": [
+         0.25,
+         1.4091
+        ],
+        "turn_rad": 0.0
+       },
+       "base_xy": [
+        0.0,
+        -1.1591
+       ],
+       "base_yaw_rad": 0.0,
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "index": 0,
+       "kind": "base",
+       "motion_profile": {
+        "accel_mps2": 1.5,
+        "mode": "free",
+        "reason": "gripper_open",
+        "speed_mps": 0.7,
+        "yaw_accel_rps2": 3.0,
+        "yaw_rate_rps": 1.2
+       },
+       "native_step_parts": {
+        "motion": 40,
+        "post_motion_hold": 3
+       },
+       "native_steps": 43,
+       "ok": false,
+       "peak_speed_mps": 0.6,
+       "peak_yaw_rate_rps": 0.0,
+       "position_error_m": 1.4091,
+       "reason": "blocked_or_stalled",
+       "stall_guard": {
+        "fired_by": "no_progress",
+        "min_progress_m": 0.003,
+        "pushing_window_steps": 30,
+        "window_steps": 40
+       },
+       "steps": 40,
+       "tuck": {
+        "applied": false,
+        "enabled": true,
+        "radius_m": 0.38,
+        "raise_m": 0.04,
+        "skipped": "short_move"
+       },
+       "yaw_error_rad": 0.0
+      },
+      {
+       "base_command_map": "calibrated",
+       "base_xy": [
+        -0.0001,
+        -0.9108
+       ],
+       "base_yaw_rad": 0.0013,
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "index": 1,
+       "kind": "base",
+       "motion_profile": {
+        "accel_mps2": 1.5,
+        "mode": "free",
+        "reason": "gripper_open",
+        "speed_mps": 0.7,
+        "yaw_accel_rps2": 3.0,
+        "yaw_rate_rps": 1.2
+       },
+       "native_step_parts": {
+        "base_calibration": 21,
+        "motion": 22,
+        "post_motion_hold": 3
+       },
+       "native_steps": 46,
+       "ok": true,
+       "peak_speed_mps": 0.544,
+       "peak_yaw_rate_rps": 0.304,
+       "position_error_m": 0.0017,
+       "reason": null,
+       "steps": 22,
+       "tuck": {
+        "applied": false,
+        "enabled": true,
+        "radius_m": 0.38,
+        "raise_m": 0.04,
+        "skipped": "short_move"
+       },
+       "yaw_error_rad": 0.0013
+      }
+     ],
+     "status": "failed",
+     "tcp_position_m": [
+      1.0,
+      0.0,
+      1.0
+     ],
+     "tcp_quaternion_xyzw": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "steps": 89
+   },
+   "preview": {
+    "result": {
+     "assumed_body_pose": {
+      "base_xy": [
+       0.4,
+       0.1
+      ],
+      "base_yaw_rad": 0.0,
+      "grip_site_m": [
+       0.9,
+       0.1,
+       1.2
+      ],
+      "source": "predicted after the program's base/torso stages",
+      "torso_height_m": 0.2
+     },
+     "collision_scope": "kinematic reachability only; fixtures and objects are not modelled",
+     "estimated_native_steps": 787,
+     "estimated_native_steps_range": [
+      507,
+      1412
+     ],
+     "ik_accept": {
+      "position_m": 0.03,
+      "rotation_rad": 0.2
+     },
+     "physics_advanced": false,
+     "stages": [
+      {
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "move"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.625,
+        "joint_path_settle_steps": 5,
+        "joint_path_step_rad": 0.1,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "fast",
+        "speed_scale": 1.25,
+        "stall_window_factor": 0.8
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.1,
+         "model": "free_cartesian",
+         "steps": 20,
+         "term": "move"
+        }
+       ],
+       "estimated_native_steps": 20,
+       "estimated_native_steps_range": [
+        13,
+        33
+       ],
+       "index": 0,
+       "kind": "move",
+       "reachable": true
+      },
+      {
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "move_relative"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.3,
+         "model": "free_cartesian",
+         "steps": 45,
+         "term": "move_relative"
+        }
+       ],
+       "estimated_native_steps": 45,
+       "estimated_native_steps_range": [
+        38,
+        58
+       ],
+       "index": 1,
+       "kind": "move_relative",
+       "reachable": true
+      },
+      {
+       "checks": [],
+       "estimate_terms": [
+        {
+         "model": "open_skip",
+         "steps": 0,
+         "term": "open"
+        }
+       ],
+       "estimated_native_steps": 0,
+       "estimated_native_steps_range": [
+        0,
+        15
+       ],
+       "index": 2,
+       "kind": "gripper",
+       "reachable": null
+      },
+      {
+       "checks": [],
+       "estimate_terms": [
+        {
+         "steps": 4,
+         "term": "wait"
+        }
+       ],
+       "estimated_native_steps": 4,
+       "estimated_native_steps_range": [
+        4,
+        4
+       ],
+       "index": 3,
+       "kind": "wait",
+       "reachable": null
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.0,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.5,
+         0.0,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [],
+       "effective_tolerances": {
+        "position_m": 0.01
+       },
+       "estimate_terms": [
+        {
+         "height_change_m": 0.1,
+         "model": "torso",
+         "steps": 19,
+         "term": "torso"
+        }
+       ],
+       "estimated_native_steps": 19,
+       "estimated_native_steps_range": [
+        16,
+        20
+       ],
+       "index": 4,
+       "kind": "torso",
+       "reachable": null
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.2,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.7,
+         0.0,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [],
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.2,
+         "model": "base_free",
+         "steps": 24,
+         "term": "drive",
+         "turn_rad": 0.0
+        }
+       ],
+       "estimated_native_steps": 24,
+       "estimated_native_steps_range": [
+        20,
+        27
+       ],
+       "index": 5,
+       "kind": "base",
+       "reachable": null
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.2,
+         0.0
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.7,
+         0.0,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "pregrasp"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "approach"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "lift"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "lift_position_m": 0.024,
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "model": "open_skip",
+         "steps": 0,
+         "term": "open"
+        },
+        {
+         "distance_m": 0.372,
+         "model": "free_joint",
+         "steps": 113,
+         "term": "pregrasp"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "approach",
+         "steps": 28,
+         "term": "approach"
+        },
+        {
+         "model": "grasp_close",
+         "steps": 13,
+         "term": "close"
+        },
+        {
+         "distance_m": 0.05,
+         "model": "lift",
+         "steps": 10,
+         "term": "lift"
+        },
+        {
+         "steps": 5,
+         "term": "rerecord_hold"
+        }
+       ],
+       "estimated_native_steps": 169,
+       "estimated_native_steps_range": [
+        116,
+        272
+       ],
+       "index": 6,
+       "kind": "grasp",
+       "reachable": true,
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [],
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "estimate_terms": [
+        {
+         "model": "carry_check",
+         "steps": 18,
+         "term": "carry_check"
+        },
+        {
+         "distance_m": 0.224,
+         "model": "base_carry",
+         "steps": 42,
+         "term": "drive",
+         "turn_rad": 0.0
+        }
+       ],
+       "estimated_native_steps": 60,
+       "estimated_native_steps_range": [
+        42,
+        76
+       ],
+       "index": 7,
+       "kind": "base",
+       "reachable": null
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "line"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.4,
+        "joint_path_settle_steps": 8,
+        "joint_path_step_rad": 0.064,
+        "post_motion_hold_steps": 3,
+        "speed_preset": "slow",
+        "speed_scale": 0.8,
+        "stall_window_factor": 1.25
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.05,
+         "model": "line",
+         "steps": 42,
+         "term": "line"
+        }
+       ],
+       "estimated_native_steps": 42,
+       "estimated_native_steps_range": [
+        16,
+        77
+       ],
+       "index": 8,
+       "kind": "line",
+       "reachable": true
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "twist_32deg"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "twist_60deg"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "angle_deg": 60.0,
+         "model": "twist",
+         "steps": 60,
+         "term": "twist"
+        }
+       ],
+       "estimated_native_steps": 60,
+       "estimated_native_steps_range": [
+        48,
+        240
+       ],
+       "index": 9,
+       "kind": "twist",
+       "reachable": true
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "preplace"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "lower"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "retreat"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.271,
+         "model": "free_cartesian",
+         "steps": 41,
+         "term": "preplace"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "lower",
+         "steps": 37,
+         "term": "lower"
+        },
+        {
+         "model": "open_settle",
+         "steps": 15,
+         "term": "release"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "free_cartesian",
+         "steps": 17,
+         "term": "retreat"
+        }
+       ],
+       "estimated_native_steps": 110,
+       "estimated_native_steps_range": [
+        69,
+        160
+       ],
+       "index": 10,
+       "kind": "place",
+       "reachable": true,
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "standoff"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "press"
+        },
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "withdraw"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "model": "press_close",
+         "steps": 5,
+         "term": "close"
+        },
+        {
+         "distance_m": 0.073,
+         "model": "free_joint",
+         "steps": 59,
+         "term": "standoff"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "press",
+         "steps": 45,
+         "term": "press"
+        },
+        {
+         "distance_m": 0.08,
+         "model": "free_cartesian",
+         "steps": 17,
+         "term": "withdraw"
+        }
+       ],
+       "estimated_native_steps": 126,
+       "estimated_native_steps_range": [
+        75,
+        225
+       ],
+       "index": 11,
+       "kind": "press",
+       "reachable": true,
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "arc_19deg"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "angle_deg": 30.0,
+         "model": "arc",
+         "steps": 87,
+         "term": "arc"
+        }
+       ],
+       "estimated_native_steps": 87,
+       "estimated_native_steps_range": [
+        36,
+        171
+       ],
+       "index": 12,
+       "kind": "arc",
+       "reachable": true
+      },
+      {
+       "body_pose": {
+        "base_xy": [
+         0.4,
+         0.1
+        ],
+        "base_yaw_rad": 0.0,
+        "grip_site_m": [
+         0.9,
+         0.1,
+         1.2
+        ],
+        "predicted": true,
+        "torso_height_m": 0.2
+       },
+       "checks": [
+        {
+         "ik_position_error_m": 0.0,
+         "ik_rotation_error_rad": 0.0,
+         "reachable": true,
+         "target": "move_relative"
+        }
+       ],
+       "effective_speed": {
+        "converge_fraction": 0.75,
+        "joint_path_settle_steps": 4,
+        "joint_path_step_rad": 0.12,
+        "post_motion_hold_steps": 1,
+        "speed_preset": "faster",
+        "speed_scale": 1.5,
+        "stall_window_factor": 0.6667
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "estimate_terms": [
+        {
+         "distance_m": 0.1,
+         "model": "free_cartesian",
+         "steps": 20,
+         "term": "move_relative"
+        },
+        {
+         "steps": 1,
+         "term": "final_hold"
+        }
+       ],
+       "estimated_native_steps": 21,
+       "estimated_native_steps_range": [
+        14,
+        34
+       ],
+       "index": 13,
+       "kind": "move_relative",
+       "reachable": true
+      }
+     ],
+     "status": "planned"
+    },
+    "steps": 0
+   },
+   "program": {
+    "result": {
+     "completed_stages": 14,
+     "final_hold_steps": 1,
+     "finger_opening_m": 0.04,
+     "grip": {
+      "finger_opening_m": 0.04,
+      "grasp_width_m": 0.04,
+      "grip_shifts": 0,
+      "loss_reports": 0,
+      "narrowing_m": 0.0,
+      "opening_ratio": 1.0,
+      "reference_width_m": 0.04
+     },
+     "stages": [
+      {
+       "effective_params": {
+        "backoff_m": 0.03
+       },
+       "effective_speed": {
+        "converge_fraction": 0.625,
+        "joint_path_settle_steps": 5,
+        "joint_path_step_rad": 0.1,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "fast",
+        "speed_scale": 1.25,
+        "stall_window_factor": 0.8
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.1,
+        0.0,
+        1.0
+       ],
+       "index": 0,
+       "kind": "move",
+       "native_step_parts": {
+        "motion": 4
+       },
+       "native_steps": 4,
+       "ok": true,
+       "path_kind": "cartesian",
+       "position_error_m": 0.0,
+       "reason": null,
+       "rotation_error_rad": 0.0,
+       "steps": 4,
+       "travelled_m": 0.1
+      },
+      {
+       "backoff": {
+        "distance_m": 0.03,
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "ok": true,
+        "travelled_m": 0.03
+       },
+       "effective_params": {
+        "backoff_m": 0.03
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.2,
+        0.0,
+        1.0
+       ],
+       "index": 1,
+       "kind": "move_relative",
+       "native_step_parts": {
+        "backoff": 3,
+        "motion": 29
+       },
+       "native_steps": 32,
+       "ok": false,
+       "path_kind": "cartesian",
+       "position_error_m": 0.2,
+       "reason": "blocked_or_stalled",
+       "rotation_error_rad": 0.0,
+       "stall_guard": {
+        "min_progress_m": 0.002,
+        "window_steps": 25
+       },
+       "steps": 29,
+       "travelled_m": 0.1
+      },
+      {
+       "command": "open",
+       "finger_opening_m": 0.08,
+       "gripper_steps": 0,
+       "holding_likely": false,
+       "index": 2,
+       "kind": "gripper",
+       "native_step_parts": {},
+       "native_steps": 0,
+       "ok": true,
+       "open_end": "already_open"
+      },
+      {
+       "index": 3,
+       "kind": "wait",
+       "native_step_parts": {
+        "wait": 4
+       },
+       "native_steps": 4,
+       "ok": true
+      },
+      {
+       "effective_tolerances": {
+        "position_m": 0.01
+       },
+       "height_m": 0.195,
+       "index": 4,
+       "kind": "torso",
+       "native_step_parts": {
+        "motion": 65,
+        "post_motion_hold": 2
+       },
+       "native_steps": 67,
+       "ok": true,
+       "steps": 65
+      },
+      {
+       "base_command_map": "constant",
+       "base_xy": [
+        0.1984,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "index": 5,
+       "kind": "base",
+       "motion_profile": {
+        "accel_mps2": 1.5,
+        "mode": "free",
+        "reason": "gripper_open",
+        "speed_mps": 0.7,
+        "yaw_accel_rps2": 3.0,
+        "yaw_rate_rps": 1.2
+       },
+       "native_step_parts": {
+        "motion": 17,
+        "post_motion_hold": 3
+       },
+       "native_steps": 20,
+       "ok": true,
+       "peak_speed_mps": 0.388,
+       "peak_yaw_rate_rps": 0.0,
+       "position_error_m": 0.0016,
+       "reason": null,
+       "steps": 17,
+       "tuck": {
+        "applied": false,
+        "enabled": true,
+        "radius_m": 0.38,
+        "raise_m": 0.04,
+        "skipped": "short_move"
+       },
+       "yaw_error_rad": 0.0
+      },
+      {
+       "armed_thresholds": {
+        "drop_below_m": 0.02,
+        "drop_consecutive_steps": 3,
+        "empty_below_m": 0.005,
+        "grasp_width_m": 0.04,
+        "grip_target": "object",
+        "shift_warn_m": 0.003
+       },
+       "effective_params": {
+        "backoff_m": 0.03,
+        "grip_target": "object",
+        "lift_m": 0.05,
+        "max_approach_shortfall_m": 0.02,
+        "pregrasp_m": 0.08
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "lift_position_m": 0.024,
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "grasp_width_m": 0.04,
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "holding_likely": true,
+       "index": 6,
+       "kind": "grasp",
+       "native_step_parts": {
+        "gripper": 8,
+        "motion": 13,
+        "rerecord_hold": 5
+       },
+       "native_steps": 26,
+       "ok": true,
+       "reason": null,
+       "steps": [
+        {
+         "command": "open",
+         "finger_opening_m": 0.08,
+         "gripper_steps": 0,
+         "holding_likely": false,
+         "ok": true,
+         "open_end": "already_open",
+         "step": "open"
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0,
+          0.0,
+          0.98
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.0,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "step": "pregrasp",
+         "steps": 6,
+         "travelled_m": 0.1712
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0,
+          0.0,
+          0.905
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.005,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "step": "approach",
+         "steps": 5,
+         "travelled_m": 0.075
+        },
+        {
+         "command": "close",
+         "finger_opening_m": 0.04,
+         "grip_target_used": "object",
+         "gripper_steps": 8,
+         "holding_likely": true,
+         "ok": true,
+         "step": "close"
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.024,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0,
+          0.0,
+          0.9495
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.0055,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "setpoint_bias_m": [
+          0.0,
+          0.0,
+          0.0045
+         ],
+         "step": "lift",
+         "steps": 2,
+         "travelled_m": 0.0445
+        }
+       ],
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "base_xy": [
+        0.397,
+        0.0998
+       ],
+       "base_yaw_rad": 0.0,
+       "carry_check": {
+        "finger_opening_m": 0.04,
+        "grip_lost": false,
+        "grip_shifted": false,
+        "lifted_m": 0.0292,
+        "ok": true,
+        "settings": {
+         "fail_on_grip_shift": true,
+         "hold_steps": 10,
+         "lift_m": 0.025
+        }
+       },
+       "effective_tolerances": {
+        "position_m": 0.06,
+        "yaw_rad": 0.1
+       },
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 7,
+       "kind": "base",
+       "motion_profile": {
+        "accel_mps2": 0.25,
+        "mode": "carry",
+        "reason": "holding",
+        "speed_mps": 0.2,
+        "yaw_accel_rps2": 0.4,
+        "yaw_rate_rps": 0.5
+       },
+       "native_step_parts": {
+        "carry_check": 12,
+        "motion": 23,
+        "post_motion_hold": 3
+       },
+       "native_steps": 38,
+       "ok": true,
+       "peak_speed_mps": 0.278,
+       "peak_yaw_rate_rps": 0.0,
+       "position_error_m": 0.0015,
+       "reason": null,
+       "steps": 23,
+       "tuck": {
+        "applied": false,
+        "enabled": true,
+        "radius_m": 0.38,
+        "raise_m": 0.04,
+        "skipped": "short_move"
+       },
+       "yaw_error_rad": 0.0
+      },
+      {
+       "effective_params": {
+        "backoff_m": 0.03,
+        "min_progress_fraction": 0.5
+       },
+       "effective_speed": {
+        "converge_fraction": 0.4,
+        "joint_path_settle_steps": 8,
+        "joint_path_step_rad": 0.064,
+        "post_motion_hold_steps": 3,
+        "speed_preset": "slow",
+        "speed_scale": 0.8,
+        "stall_window_factor": 1.25
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.0,
+        0.0,
+        1.0287
+       ],
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 8,
+       "kind": "line",
+       "native_step_parts": {
+        "motion": 4
+       },
+       "native_steps": 4,
+       "ok": true,
+       "path_kind": "cartesian",
+       "position_error_m": 0.0,
+       "reason": null,
+       "rotation_error_rad": 0.0,
+       "steps": 4,
+       "travelled_m": 0.05
+      },
+      {
+       "effective_params": {
+        "chunk_deg": 60.0,
+        "min_progress_fraction": 0.6,
+        "regrasp_backoff_m": 0.05
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.0,
+        0.0,
+        1.0287
+       ],
+       "finger_opening_m": 0.04,
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 9,
+       "kind": "twist",
+       "native_step_parts": {
+        "motion": 15
+       },
+       "native_steps": 15,
+       "ok": true,
+       "reason": null,
+       "requested_deg": 60.0,
+       "swept_deg": 60.0
+      },
+      {
+       "effective_params": {
+        "backoff_m": 0.03,
+        "preplace_m": 0.08,
+        "probe_axis": "world_down",
+        "probe_m": 0.05,
+        "release_without_contact": true,
+        "retreat_m": 0.08
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "index": 10,
+       "kind": "place",
+       "native_step_parts": {
+        "gripper": 8,
+        "motion": 11
+       },
+       "native_steps": 19,
+       "ok": true,
+       "reason": null,
+       "steps": [
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0511,
+          0.0511,
+          1.03
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.0016,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "setpoint_bias_m": [
+          0.0011,
+          0.0011,
+          0.0
+         ],
+         "step": "preplace",
+         "steps": 3,
+         "travelled_m": 0.0723
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0501,
+          0.0501,
+          0.955
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.005,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "step": "lower",
+         "steps": 5,
+         "travelled_m": 0.075
+        },
+        {
+         "command": "open",
+         "finger_opening_m": 0.08,
+         "gripper_steps": 8,
+         "holding_likely": false,
+         "ok": true,
+         "open_end": "settled",
+         "step": "release"
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.05,
+          0.05,
+          1.03
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.0,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "step": "retreat",
+         "steps": 3,
+         "travelled_m": 0.075
+        }
+       ],
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "effective_params": {
+        "backoff_m": 0.03,
+        "depth_m": 0.02,
+        "standoff_m": 0.06
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 11,
+       "kind": "press",
+       "native_step_parts": {
+        "gripper": 8,
+        "motion": 14
+       },
+       "native_steps": 22,
+       "ok": true,
+       "reason": null,
+       "steps": [
+        {
+         "armed_thresholds": {
+          "drop_below_m": 0.02,
+          "drop_consecutive_steps": 3,
+          "empty_below_m": 0.005,
+          "grasp_width_m": 0.04,
+          "grip_target": "object",
+          "shift_warn_m": 0.003
+         },
+         "command": "close",
+         "finger_opening_m": 0.04,
+         "grip_target_used": "object",
+         "gripper_steps": 8,
+         "holding_likely": true,
+         "ok": true,
+         "step": "close"
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          0.9986,
+          -0.0014,
+          1.0094
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.002,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "setpoint_bias_m": [
+          -0.0014,
+          -0.0014,
+          -0.0006
+         ],
+         "step": "standoff",
+         "steps": 3,
+         "travelled_m": 0.0755
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0,
+          0.0,
+          0.93
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.0,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "step": "press",
+         "steps": 8,
+         "travelled_m": 0.0795
+        },
+        {
+         "effective_tolerances": {
+          "position_m": 0.012,
+          "rotation_rad": 0.12
+         },
+         "final_position_m": [
+          1.0,
+          0.0,
+          1.013
+         ],
+         "ok": true,
+         "path_kind": "cartesian",
+         "position_error_m": 0.003,
+         "reason": null,
+         "rotation_error_rad": 0.0,
+         "setpoint_bias_m": [
+          0.0,
+          0.0,
+          0.003
+         ],
+         "step": "withdraw",
+         "steps": 3,
+         "travelled_m": 0.083
+        }
+       ],
+       "transit": {
+        "mode": "direct",
+        "via_m": []
+       }
+      },
+      {
+       "effective_params": {
+        "min_progress_fraction": 0.6
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0,
+        "sweep_step_deg": 4.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        0.9732,
+        0.1,
+        1.013
+       ],
+       "finger_opening_m": 0.04,
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 12,
+       "kind": "arc",
+       "native_step_parts": {
+        "motion": 8
+       },
+       "native_steps": 8,
+       "ok": true,
+       "reason": null,
+       "requested_deg": 30.0,
+       "swept_deg": 30.0
+      },
+      {
+       "effective_params": {
+        "backoff_m": 0.03
+       },
+       "effective_speed": {
+        "converge_fraction": 0.75,
+        "joint_path_settle_steps": 4,
+        "joint_path_step_rad": 0.12,
+        "post_motion_hold_steps": 1,
+        "speed_preset": "faster",
+        "speed_scale": 1.5,
+        "stall_window_factor": 0.6667
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        0.9732,
+        0.2015,
+        1.013
+       ],
+       "grip": {
+        "finger_opening_m": 0.04,
+        "grasp_width_m": 0.04,
+        "grip_shifts": 0,
+        "loss_reports": 0,
+        "narrowing_m": 0.0,
+        "opening_ratio": 1.0,
+        "reference_width_m": 0.04
+       },
+       "index": 13,
+       "kind": "move_relative",
+       "native_step_parts": {
+        "motion": 4,
+        "post_motion_hold": 1
+       },
+       "native_steps": 5,
+       "ok": true,
+       "path_kind": "cartesian",
+       "position_error_m": 0.0015,
+       "reason": null,
+       "rotation_error_rad": 0.0,
+       "setpoint_bias_m": [
+        0.0,
+        0.0015,
+        0.0
+       ],
+       "steps": 4,
+       "travelled_m": 0.1015
+      }
+     ],
+     "status": "failed",
+     "tcp_position_m": [
+      0.9732,
+      0.2015,
+      1.013
+     ],
+     "tcp_quaternion_xyzw": [
+      0.9659,
+      -0.2588,
+      0.0,
+      0.0
+     ]
+    },
+    "steps": 264
+   },
+   "program_stops_at_the_first_failure": {
+    "result": {
+     "completed_stages": 1,
+     "failed_stage": 1,
+     "final_hold_steps": 2,
+     "stages": [
+      {
+       "effective_params": {
+        "backoff_m": 0.03
+       },
+       "effective_speed": {
+        "converge_fraction": 0.625,
+        "joint_path_settle_steps": 5,
+        "joint_path_step_rad": 0.1,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "fast",
+        "speed_scale": 1.25,
+        "stall_window_factor": 0.8
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.1,
+        0.0,
+        1.0
+       ],
+       "index": 0,
+       "kind": "move",
+       "native_step_parts": {
+        "motion": 4
+       },
+       "native_steps": 4,
+       "ok": true,
+       "path_kind": "cartesian",
+       "position_error_m": 0.0,
+       "reason": null,
+       "rotation_error_rad": 0.0,
+       "steps": 4,
+       "travelled_m": 0.1
+      },
+      {
+       "backoff": {
+        "distance_m": 0.03,
+        "effective_tolerances": {
+         "position_m": 0.012,
+         "rotation_rad": 0.12
+        },
+        "ok": true,
+        "travelled_m": 0.03
+       },
+       "effective_params": {
+        "backoff_m": 0.03
+       },
+       "effective_speed": {
+        "converge_fraction": 0.5,
+        "joint_path_settle_steps": 6,
+        "joint_path_step_rad": 0.08,
+        "post_motion_hold_steps": 2,
+        "speed_preset": "normal",
+        "speed_scale": 1.0,
+        "stall_window_factor": 1.0
+       },
+       "effective_tolerances": {
+        "position_m": 0.012,
+        "rotation_rad": 0.12
+       },
+       "final_position_m": [
+        1.2,
+        0.0,
+        1.0
+       ],
+       "index": 1,
+       "kind": "move_relative",
+       "native_step_parts": {
+        "backoff": 3,
+        "motion": 29,
+        "post_motion_hold": 2
+       },
+       "native_steps": 34,
+       "ok": false,
+       "path_kind": "cartesian",
+       "position_error_m": 0.2,
+       "reason": "blocked_or_stalled",
+       "rotation_error_rad": 0.0,
+       "stall_guard": {
+        "min_progress_m": 0.002,
+        "window_steps": 25
+       },
+       "steps": 29,
+       "travelled_m": 0.1
+      }
+     ],
+     "status": "failed"
+    },
+    "steps": 38
+   }
+  },
+  "scripted": {
+   "execute": {
+    "completed_stages": 3,
+    "final_hold_steps": 0,
+    "finger_opening_m": 0.03,
+    "stages": [
+     {
+      "effective_params": {
+       "backoff_m": 0.03,
+       "grip_target": "object",
+       "lift_m": 0.08,
+       "max_approach_shortfall_m": 0.02,
+       "pregrasp_m": 0.08
+      },
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "lift_position_m": 0.024,
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "grasp_width_m": 0.03,
+      "holding_likely": true,
+      "index": 0,
+      "kind": "grasp",
+      "native_step_parts": {},
+      "native_steps": 5,
+      "ok": true,
+      "reason": null,
+      "steps": [
+       {
+        "command": "open",
+        "ok": true,
+        "step": "open"
+       },
+       {
+        "ok": true,
+        "reason": null,
+        "step": "pregrasp",
+        "travelled_m": 0.05
+       },
+       {
+        "ok": true,
+        "reason": null,
+        "step": "approach",
+        "travelled_m": 0.05
+       },
+       {
+        "command": "close",
+        "ok": true,
+        "step": "close"
+       },
+       {
+        "ok": true,
+        "reason": null,
+        "step": "lift",
+        "travelled_m": 0.05
+       }
+      ],
+      "transit": {
+       "mode": "direct",
+       "via_m": []
+      }
+     },
+     {
+      "carry_check": {
+       "ok": true
+      },
+      "effective_tolerances": {
+       "position_m": 0.06,
+       "yaw_rad": 0.1
+      },
+      "index": 1,
+      "kind": "base",
+      "native_step_parts": {},
+      "native_steps": 3,
+      "ok": true,
+      "reason": null,
+      "tuck": {
+       "applied": true,
+       "enabled": true,
+       "ok": true,
+       "radius_m": 0.38,
+       "raise_m": 0.04,
+       "travelled_m": 0.1
+      }
+     },
+     {
+      "effective_params": {
+       "backoff_m": 0.03,
+       "min_progress_fraction": 0.5
+      },
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "index": 2,
+      "kind": "line",
+      "native_step_parts": {},
+      "native_steps": 1,
+      "ok": true,
+      "reason": null,
+      "travelled_m": 0.05
+     }
+    ],
+    "status": "completed",
+    "tcp_position_m": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "tcp_quaternion_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "preflight": {
+    "assumed_body_pose": {
+     "base_xy": [
+      0.0,
+      0.0
+     ],
+     "base_yaw_rad": 0.0,
+     "source": "live"
+    },
+    "collision_scope": "kinematic reachability only; fixtures and objects are not modelled",
+    "ik_accept": {
+     "position_m": 0.03,
+     "rotation_rad": 0.2
+    },
+    "physics_advanced": false,
+    "stages": [
+     {
+      "blocking": [],
+      "checks": [
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "move"
+       }
+      ],
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "index": 0,
+      "kind": "move",
+      "reachable": true
+     },
+     {
+      "blocking": [],
+      "checks": [
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "pregrasp"
+       },
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "approach"
+       },
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "lift"
+       }
+      ],
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "lift_position_m": 0.024,
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "index": 1,
+      "kind": "grasp",
+      "reachable": true,
+      "transit": {
+       "mode": "direct",
+       "via_m": []
+      }
+     }
+    ],
+    "status": "planned"
+   },
+   "preview": {
+    "assumed_body_pose": {
+     "base_xy": [
+      0.5,
+      0.0
+     ],
+     "base_yaw_rad": 0.0,
+     "grip_site_m": [
+      1.0,
+      0.0,
+      1.0
+     ],
+     "source": "predicted after the program's base/torso stages",
+     "torso_height_m": 0.0
+    },
+    "collision_scope": "kinematic reachability only; fixtures and objects are not modelled",
+    "estimated_native_steps": 251,
+    "estimated_native_steps_range": [
+     166,
+     475
+    ],
+    "ik_accept": {
+     "position_m": 0.03,
+     "rotation_rad": 0.2
+    },
+    "physics_advanced": false,
+    "stages": [
+     {
+      "body_pose": {
+       "base_xy": [
+        0.0,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "grip_site_m": [
+        0.5,
+        0.0,
+        1.0
+       ],
+       "predicted": true,
+       "torso_height_m": 0.0
+      },
+      "checks": [],
+      "effective_tolerances": {
+       "position_m": 0.01
+      },
+      "estimate_terms": [
+       {
+        "height_change_m": 0.1,
+        "model": "torso",
+        "steps": 19,
+        "term": "torso"
+       }
+      ],
+      "estimated_native_steps": 19,
+      "estimated_native_steps_range": [
+       16,
+       20
+      ],
+      "index": 0,
+      "kind": "torso",
+      "reachable": null
+     },
+     {
+      "body_pose": {
+       "base_xy": [
+        0.5,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "grip_site_m": [
+        1.0,
+        0.0,
+        1.0
+       ],
+       "predicted": true,
+       "torso_height_m": 0.0
+      },
+      "checks": [],
+      "effective_tolerances": {
+       "position_m": 0.06,
+       "yaw_rad": 0.1
+      },
+      "estimate_terms": [
+       {
+        "distance_m": 0.5,
+        "model": "base_free",
+        "steps": 32,
+        "term": "drive",
+        "turn_rad": 0.0
+       }
+      ],
+      "estimated_native_steps": 32,
+      "estimated_native_steps_range": [
+       27,
+       34
+      ],
+      "index": 1,
+      "kind": "base",
+      "reachable": null
+     },
+     {
+      "body_pose": {
+       "base_xy": [
+        0.5,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "grip_site_m": [
+        1.0,
+        0.0,
+        1.0
+       ],
+       "predicted": true,
+       "torso_height_m": 0.0
+      },
+      "checks": [
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "move_relative"
+       }
+      ],
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "estimate_terms": [
+       {
+        "distance_m": 0.05,
+        "model": "free_cartesian",
+        "steps": 14,
+        "term": "move_relative"
+       }
+      ],
+      "estimated_native_steps": 14,
+      "estimated_native_steps_range": [
+       7,
+       27
+      ],
+      "index": 2,
+      "kind": "move_relative",
+      "reachable": true
+     },
+     {
+      "body_pose": {
+       "base_xy": [
+        0.5,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "grip_site_m": [
+        1.0,
+        0.0,
+        1.0
+       ],
+       "predicted": true,
+       "torso_height_m": 0.0
+      },
+      "checks": [
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "pregrasp"
+       },
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "approach"
+       },
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "lift"
+       }
+      ],
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0
+      },
+      "effective_tolerances": {
+       "lift_position_m": 0.024,
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "estimate_terms": [
+       {
+        "model": "open_settle",
+        "steps": 15,
+        "term": "open"
+       },
+       {
+        "distance_m": 0.122,
+        "model": "free_joint",
+        "steps": 67,
+        "term": "pregrasp"
+       },
+       {
+        "distance_m": 0.08,
+        "model": "approach",
+        "steps": 28,
+        "term": "approach"
+       },
+       {
+        "model": "grasp_close",
+        "steps": 13,
+        "term": "close"
+       },
+       {
+        "distance_m": 0.08,
+        "model": "lift",
+        "steps": 16,
+        "term": "lift"
+       },
+       {
+        "steps": 5,
+        "term": "rerecord_hold"
+       }
+      ],
+      "estimated_native_steps": 144,
+      "estimated_native_steps_range": [
+       82,
+       232
+      ],
+      "index": 3,
+      "kind": "grasp",
+      "reachable": true,
+      "transit": {
+       "mode": "auto",
+       "via_m": []
+      }
+     },
+     {
+      "body_pose": {
+       "base_xy": [
+        0.5,
+        0.0
+       ],
+       "base_yaw_rad": 0.0,
+       "grip_site_m": [
+        1.0,
+        0.0,
+        1.0
+       ],
+       "predicted": true,
+       "torso_height_m": 0.0
+      },
+      "checks": [
+       {
+        "ik_position_error_m": 0.0,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": true,
+        "target": "twist_24deg"
+       }
+      ],
+      "effective_speed": {
+       "converge_fraction": 0.5,
+       "joint_path_settle_steps": 6,
+       "joint_path_step_rad": 0.08,
+       "post_motion_hold_steps": 2,
+       "speed_preset": "normal",
+       "speed_scale": 1.0,
+       "stall_window_factor": 1.0,
+       "sweep_step_deg": 4.0
+      },
+      "effective_tolerances": {
+       "position_m": 0.012,
+       "rotation_rad": 0.12
+      },
+      "estimate_terms": [
+       {
+        "angle_deg": 40.0,
+        "model": "twist",
+        "steps": 40,
+        "term": "twist"
+       },
+       {
+        "steps": 2,
+        "term": "final_hold"
+       }
+      ],
+      "estimated_native_steps": 42,
+      "estimated_native_steps_range": [
+       34,
+       162
+      ],
+      "index": 4,
+      "kind": "twist",
+      "reachable": true
+     }
+    ],
+    "status": "planned"
+   },
+   "unreachable": {
+    "completed_stages": 0,
+    "failed_stage": 0,
+    "ik_accept": {
+     "position_m": 0.03,
+     "rotation_rad": 0.2
+    },
+    "physics_advanced": false,
+    "reason": "preflight_target_unreachable",
+    "stages": [
+     {
+      "checks": [
+       {
+        "ik_position_error_m": 0.2,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": false,
+        "target": "pregrasp"
+       },
+       {
+        "ik_position_error_m": 0.2,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": false,
+        "target": "approach"
+       },
+       {
+        "ik_position_error_m": 0.2,
+        "ik_rotation_error_rad": 0.0,
+        "reachable": false,
+        "target": "lift"
+       }
+      ],
+      "index": 0,
+      "kind": "grasp",
+      "native_steps": 0,
+      "ok": false,
+      "reason": "target_unreachable"
+     }
+    ],
+    "status": "failed"
+   }
+  }
+ },
+ "source": "tests/robocasa_dev_receipts.py dev_receipts"
+}

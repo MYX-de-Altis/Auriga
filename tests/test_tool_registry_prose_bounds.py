@@ -184,5 +184,51 @@ class RegistryProseBoundsTest(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+# The RoboCasa contracts state every schema bound in prose. RoboCasa runs only on the Codex agent backend
+# (robocasa_requires_codex_agent_backend).
+def robocasa_specs(cameras, *, world_maps=True):
+    from auriga.runtime.tools.plugins.robocasa import RoboCasaToolPort, make_robocasa_tools
+    from auriga.runtime.tools.plugins.robocasa_object_table import make_robocasa_object_table_tool
+    specs = make_robocasa_tools(RoboCasaToolPort(None, None, None), cameras=cameras, world_maps=world_maps)
+    specs.append(make_robocasa_object_table_tool(lambda arguments, correlation: None, cameras=cameras))
+    return specs
+
+
+class RoboCasaProseBoundsTest(unittest.TestCase):
+    def test_the_robocasa_contracts_state_every_bound_enum_and_default(self):
+        for cameras, world_maps in ((('agentview', 'agentview_right', 'wrist'), True),
+                                    (('agentview', 'wrist'), False), (('agentview', 'wrist'), True)):
+            with self.subTest(cameras=cameras, world_maps=world_maps):
+                specs = robocasa_specs(cameras, world_maps=world_maps)
+                problems = ['%s%s %s=%r' % (spec.name, path, keyword, value)
+                            for spec in specs for path, keyword, value in gaps(spec.definition)]
+                self.assertEqual(problems, [], '\n' + '\n'.join(problems))
+
+    def test_the_kept_conditions_publish_only_tools_without_gaps(self):
+        # The RoboCasa catalogue exactly as the Workbench builds it for the development and official conditions (their
+        # step budget, step-cost, speed, step-economy and carry-safety texts included), and for the development
+        # condition with every executor switch off.
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import auriga.core.config as config_module
+        from auriga.apps.gateway.workbench import _robocasa_tool_specs
+        root = Path(__file__).resolve().parents[1]
+        switches_off = {'stage_step_receipts': False, 'preview_step_estimates': False, 'speed_control': False,
+                        'step_economy': False, 'carry_safety': False, 'horizon': 'none'}
+        for name, off in (('robocasa-dev.json', False), ('robocasa-official.json', False), ('robocasa-dev.json', True)):
+            with self.subTest(condition=name, switches_off=off), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(config_module, 'LOCAL_CONFIG_PATH', Path(directory) / 'no-local-config.json'):
+                config = Config.load(root / 'configs' / name, environ={})
+                if off:
+                    config = config.with_overrides({'robocasa': switches_off})
+                specs = _robocasa_tool_specs(config, None)
+                self.assertEqual([spec.name for spec in specs],
+                                 ['back_project_batch', 'query_world_map', 'robot_action', 'object_table'])
+                problems = ['%s%s %s=%r' % (spec.name, path, keyword, value)
+                            for spec in specs for path, keyword, value in gaps(spec.definition)]
+                self.assertEqual(problems, [], '\n' + '\n'.join(problems))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -54,11 +54,12 @@ export function taskLabel(task) {
 
 export function environmentLabel(record = {}) {
   const manifest = record.manifest || {}, runtime = record.runtime || {}, metadata = record.metadata || {};
-  const identifiers = [record.environment, metadata.environment, record.data_origin, metadata.data_origin,
+  const identifiers = [record.environment, record.summary?.environment, metadata.environment, record.data_origin, metadata.data_origin,
     manifest.data_origin, runtime.capabilities?.data_origin, manifest.capabilities?.data_origin,
     runtime.capabilities?.backend, manifest.capabilities?.backend, record.summary?.runtime_protocol,
     manifest.runtime_protocol].filter((value) => typeof value === 'string' && value);
   if (identifiers.some((value) => /synthetic|fixture/i.test(value))) return '合成测试环境';
+  if (identifiers.some((value) => /robocoliseum/i.test(value))) return 'RoboColiseum 仿真环境';
   if (identifiers.some((value) => /robodojo/i.test(value))) return 'RoboDojo 仿真环境';
   if (identifiers.some((value) => /roboprobe/i.test(value))) return 'RoboProbe 仿真环境';
   return identifiers[0] || '环境未注明';

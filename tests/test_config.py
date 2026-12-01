@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -31,6 +32,17 @@ class ConfigTests(unittest.TestCase):
         self.path.write_text(json.dumps(value))
         return self.path
 
+    def test_completed_model_budget_is_nullable_and_legacy_default_is_preserved(self):
+        self.assertEqual(Config.from_dict({}).model.max_completed_responses, 180)
+        for value in (None, 1, 181):
+            with self.subTest(value=value):
+                config = Config.from_dict({'model': {'max_completed_responses': value}})
+                self.assertEqual(config.model.max_completed_responses, value)
+                self.assertEqual(Config.from_dict(config.to_dict()).model.max_completed_responses, value)
+        for value in (True, False, 0, -1, 1.5, '180', float('inf')):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                Config.from_dict({'model': {'max_completed_responses': value}})
+
     def test_precedence_and_path_origins(self):
         self.save({'features': {'enable_wait': False}, 'model': {'codex_home': 'auth'},
                    'images': {'reuse_exact_images': False}, 'run': {'gpu': 2}})
@@ -44,6 +56,25 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(resolved.images.reuse_exact_images)
         self.assertEqual(Config.load(self.path, environ={}, overrides={'model': {'codex_home': 'local-auth'}}).model.codex_home,
                          str(Path.cwd() / 'local-auth'))
+
+    def test_interpreter_paths_keep_their_symlinks(self):
+        # A virtualenv's bin/python is a symlink to the base interpreter; resolving it would start the base
+        # interpreter without the environment's packages. Other path options still resolve.
+        target = self.root / 'base' / 'python3.10'
+        target.parent.mkdir()
+        target.write_text('')
+        venv = self.root / 'venv' / 'bin'
+        venv.mkdir(parents=True)
+        (venv / 'python').symlink_to(target)
+        (self.root / 'checkout').mkdir()
+        (self.root / 'link').symlink_to(self.root / 'checkout')
+        self.save({'backend': {'python': 'venv/bin/python', 'root': 'link'}, 'policy': {'python': 'venv/bin/python'}})
+        loaded = Config.load(self.path, environ={})
+        self.assertEqual(loaded.backend.python, str(venv / 'python'))
+        self.assertEqual(loaded.policy.python, str(venv / 'python'))
+        self.assertEqual(loaded.backend.root, str((self.root / 'checkout').resolve()))
+        built = Config.from_dict({'backend': {'python': str(self.root / 'venv' / 'bin' / '..' / 'bin' / 'python')}})
+        self.assertEqual(built.backend.python, str(venv / 'python'))
 
     def test_snapshot_is_immutable_and_environment_independent(self):
         config = Config.from_dict({'run': {'tag': ['paired']}, 'features': {'disabled_tools': ['program_run']}})
@@ -68,6 +99,34 @@ class ConfigTests(unittest.TestCase):
         for value in ('false', 0, None):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 Config.from_dict({'features': {'sandbox_enabled': value}})
+
+    def test_sandbox_bubblewrap_path_resolves_next_to_its_file(self):
+        self.assertIsNone(Config.from_dict({}).features.sandbox_bwrap)       # bwrap from PATH, then os.defpath
+        loaded = Config.load(self.save({'features': {'sandbox_enabled': True, 'sandbox_bwrap': 'pinned/bwrap'}}),
+                             environ={})
+        self.assertEqual(loaded.features.sandbox_bwrap, str((self.root / 'pinned' / 'bwrap').resolve()))
+        self.assertEqual(Config.from_dict(loaded.to_dict()), loaded)
+        with patch.dict(os.environ, {'HOME': str(self.root)}):
+            home = Config.from_dict({'features': {'sandbox_bwrap': '~/bubblewrap/bwrap'}})
+        self.assertEqual(home.features.sandbox_bwrap, str(self.root.resolve() / 'bubblewrap' / 'bwrap'))
+        for value in ('', ' ', 7, ['bwrap']):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                Config.from_dict({'features': {'sandbox_bwrap': value}})
+
+    def test_package_egress_switch_needs_the_sandbox(self):
+        self.assertTrue(Config.from_dict({}).features.sandbox_package_egress)          # the PyPI proxy, as before
+        config = Config.load(self.save({'features': {'sandbox_enabled': True, 'sandbox_package_egress': False}}),
+                             environ={})
+        self.assertFalse(config.features.sandbox_package_egress)
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        # Without the sandbox the shell uses the host network: the switch would not hold, so it is refused.
+        with self.assertRaisesRegex(ConfigError, '^sandbox_package_egress_requires_sandbox_enabled$'):
+            Config.from_dict({'features': {'sandbox_package_egress': False}})
+        with self.assertRaisesRegex(ConfigError, 'sandbox_package_egress_requires_sandbox_enabled'):
+            config.with_overrides({'features': {'sandbox_enabled': False}})
+        for value in ('false', 0, None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                Config.from_dict({'features': {'sandbox_enabled': True, 'sandbox_package_egress': value}})
 
     def test_gateway_repository_default_uses_local_codex_home_without_reinterpreting_archives(self):
         for explicit in (None, {'features': {'enable_wait': False}}):
@@ -199,6 +258,61 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 Config.from_dict(value)
 
+    def test_robocasa_section_is_strict_and_stays_out_of_default_snapshots(self):
+        self.assertNotIn('robocasa', Config().to_dict())                 # other environments keep their bytes
+        recorded = {'backend': {'environment': 'robocasa', 'robot_model_id': 'panda-omron'},
+                    'features': {'external_perception': False},
+                    'robocasa': {'split': 'target', 'object_table': True, 'state_record': 'observation_v1',
+                                 'assets_path': 'assets'}}
+        config = Config.from_dict(recorded, base=self.root)
+        self.assertEqual(config.robocasa.assets_path, str(self.root / 'assets'))
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        self.assertEqual(Config.from_dict({'backend': recorded['backend']}).robocasa.split, 'target')
+        self.assertNotIn('robocasa', Config.from_dict({'backend': recorded['backend']}).to_dict())
+        for value, error in (({**recorded, 'robocasa': {'object_table': True}},
+                              'robocasa_object_table_requires_state_record_observation_v1'),
+                             ({'robocasa': {'guidance': True}}, 'robocasa_settings_require_robocasa_backend'),
+                             ({**recorded, 'robocasa': {'split': 'test'}}, 'invalid_config_choice'),
+                             ({**recorded, 'robocasa': {'control': 'rpent'}}, 'unknown_config_keys'),
+                             ({**recorded, 'robocasa': {'object_table': 1}}, 'invalid_config_type')):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict(value)
+
+    def test_robocasa_tool_and_prompt_switches_state_what_their_text_needs(self):
+        backend = {'environment': 'robocasa', 'robot_model_id': 'panda-omron'}
+        record = dict(state_record='observation_v1')
+        configured = Config.from_dict({'backend': backend, 'features': {'external_perception': False},
+                                       'robocasa': dict(record, object_table=True, guidance=True,
+                                                        sam_endpoint='http://127.0.0.1:18333', sam_timeout_s=30,
+                                                        object_table_max_rows=20)})
+        self.assertEqual((configured.robocasa.sam_endpoint, configured.robocasa.sam_timeout_s,
+                          configured.robocasa.object_table_max_rows), ('http://127.0.0.1:18333', 30, 20))
+        self.assertEqual(Config.from_dict(configured.to_dict()), configured)
+        defaults = Config.from_dict({'backend': backend}).robocasa
+        self.assertEqual((defaults.guidance, defaults.sam_endpoint, defaults.sam_timeout_s, defaults.object_table_max_rows),
+                         (False, 'http://127.0.0.1:8333', 30.0, 20))
+        # The guidance names only the published tools, with or without the world-point record.
+        for robocasa in ({'guidance': True}, dict(record, guidance=True)):
+            with self.subTest(robocasa=robocasa):
+                self.assertTrue(Config.from_dict({'backend': backend, 'robocasa': robocasa}).robocasa.guidance)
+        for robocasa, features, error in (
+                (dict(guidance=True, object_table=True), {'external_perception': False},
+                 'robocasa_object_table_requires_state_record_observation_v1'),
+                (dict(sam_endpoint='127.0.0.1:18333'), {}, 'robocasa_sam_endpoint_must_be_http_url'),
+                (dict(sam_endpoint='ftp://host'), {}, 'robocasa_sam_endpoint_must_be_http_url'),
+                (dict(sam_timeout_s=0.5), {}, 'config_below_minimum'),
+                (dict(object_table_max_rows=41), {}, 'config_above_maximum'),
+                (dict(record, object_table=True), {}, 'robocasa_object_table_requires_external_perception_disabled'),
+                (dict(record, object_table=True), {'external_perception': False, 'scene3d': True},
+                 'robocasa_object_table_requires_external_perception_disabled'),
+                (dict(record, object_table=True), {'external_perception': False, 'pose_skill': True},
+                 'robocasa_object_table_requires_external_perception_disabled')):
+            with self.subTest(robocasa=robocasa, features=features), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict({'backend': backend, 'features': features, 'robocasa': robocasa})
+        for agent in ('claude_code', 'opencode'):
+            with self.subTest(agent=agent), self.assertRaisesRegex(ConfigError, 'robocasa_requires_codex_agent_backend'):
+                Config.from_dict({'backend': backend, 'agent': {'backend': agent}})
+
     def test_invalid_file_not_masked_by_explicit_override(self):
         self.save({'features': {'enable_wait': 'yes'}})
         with self.assertRaises(ConfigError):
@@ -271,6 +385,333 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(harness.robot.native_count, 0)
         finally:
             runner.close()
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def robocasa_file(name, root):
+    """Config.load of configs/<name> as the gateway CLI layers it, without a machine-local configs/auriga.local.json."""
+    path = Path(root) / name
+    path.write_text((ROOT / 'configs' / name).read_text())
+    with patch('auriga.core.config.LOCAL_CONFIG_PATH', Path(root) / 'no-local-config.json'):
+        return Config.load(path, environ={})
+
+
+def setting(config, dotted):
+    """The JSON value of one dotted setting of a Config (sections exported by to_dict, tuples as lists)."""
+    value = config
+    for part in dotted.split('.'):
+        value = getattr(value, part)
+    return value.to_dict() if hasattr(value, 'to_dict') else json.loads(json.dumps(value))
+
+
+class BenchmarkModelBudgetTests(unittest.TestCase):
+    def test_robodojo_benchmark_runs_keep_the_official_model_budget(self):
+        base = {'run': {'benchmark': True}, 'features': {'observation_profile': 'rgb_proprio_v1'}}
+        Config.from_dict(base).validate_launch()
+        with self.assertRaisesRegex(ConfigError, 'robodojo_benchmark_requires_the_official_model_budget'):
+            Config.from_dict({**base, 'model': {'max_completed_responses': 100}}).validate_launch()
+        # Development runs and other environments' protocols may set their own budget.
+        Config.from_dict({'model': {'max_completed_responses': 100}}).validate_launch()
+        Config.from_dict({**base, 'backend': {'environment': 'robocasa'},
+                          'model': {'max_completed_responses': 100}}).validate_launch()
+        # Queue cases launch with --benchmark: the same check refuses a RoboDojo case at preflight.
+        from scripts import benchmark_queue as queue
+        case = dict(cwd=str(ROOT), run_dir='/nonexistent/budget-run', task='stack_bowls', seed=0, layout_id=0,
+                    title='budget', tag=['budget'])
+        with self.assertRaisesRegex(ConfigError, 'robodojo_benchmark_requires_the_official_model_budget'):
+            queue.command(case, 0, config=Config.from_dict({'model': {'max_completed_responses': 100}}))
+
+
+class RoboCasaConfigFileTests(unittest.TestCase):
+    """configs/robocasa-dev.json is the development condition (the compliant worker under the policy_observations_v2
+    profile with the official horizon, the public task rules, the step receipts and estimates and the executor's motion
+    and carry-safety switches); configs/robocasa-official.json and configs/robocasa-sequential-dev.json are the same
+    condition on the official sequential trial protocol."""
+
+    # The robocasa section of configs/robocasa-dev.json, in file order.
+    DEV_ROBOCASA = {
+        'split': 'target', 'compliance': 'policy_observations_v2', 'success_check': 'every_step', 'horizon': 'official',
+        'cameras': 'official_v1', 'state_record': 'observation_v1', 'episode_identity': 'instruction_only',
+        'stage_step_receipts': True, 'preview_step_estimates': True, 'speed_control': True, 'step_economy': True,
+        'carry_safety': True, 'object_table': True, 'guidance': True, 'public_task_rules': True,
+        'sam_endpoint': 'http://127.0.0.1:18333', 'sam_timeout_s': 30, 'object_table_max_rows': 20,
+    }
+    # Settings outside the robocasa section that decide the condition.
+    DEV_SETTINGS = {
+        'backend.environment': 'robocasa', 'backend.robot_model_id': 'panda-omron', 'agent.backend': 'codex',
+        'model.name': 'gpt-6-astra', 'model.effort': 'high', 'model.native_memories': False,
+        'model.max_completed_responses': 100,
+        'model.request_model_aliases': ['gpt-5.6-terra=gpt-6-sol', 'gpt-6-astra=gpt-6.2-astra'],
+        'model.http_503_provider_unavailable': True, 'model.compaction_tool_namespaces': False,
+        'features.observation_profile': 'rgb_proprio_v1', 'features.completion_guidance': 'none',
+        'features.bounded_continuation': True, 'features.recovery_evidence': True,
+        'features.sandbox_enabled': True, 'features.sandbox_package_egress': False, 'features.enable_wait': False,
+        'features.disabled_tools': ['robot_information', 'robot_policy_step'], 'features.default_task_notes': True,
+        'features.self_briefing': False, 'features.task_instruction_overrides': False,
+        'features.external_perception': False, 'features.vggt_height': False, 'features.object_table': False,
+        'features.scene3d': False, 'features.object_table_observe': False, 'features.scene3d_observe': False,
+        'features.held_perception': False, 'features.pose_skill': False, 'features.depth_skills': False,
+    }
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_the_dev_condition_sets_every_robocasa_setting_it_needs_and_meets_the_profile(self):
+        from auriga.core.config import robocasa_compliance_violations
+        document = json.loads((ROOT / 'configs/robocasa-dev.json').read_text())
+        self.assertEqual(list(document['robocasa'].items()), list(self.DEV_ROBOCASA.items()))
+        self.assertEqual(document['run'], {})
+        config = robocasa_file('robocasa-dev.json', self.root)
+        for dotted, expected in self.DEV_SETTINGS.items():
+            with self.subTest(setting=dotted):
+                self.assertEqual(setting(config, dotted), expected)
+        self.assertEqual(config.robocasa.trial_protocol, 'independent')
+        self.assertIs(config.robocasa.world_points, True)
+        self.assertEqual(robocasa_compliance_violations(config), [])
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        # The actor's shell and programs run in the OS sandbox, without package egress; the host's bubblewrap is not
+        # part of the condition (features.sandbox_bwrap belongs to a machine-local configuration).
+        self.assertIsNone(config.features.sandbox_bwrap)
+
+    def test_the_dev_cases_get_fresh_memory_from_the_benchmark_group(self):
+        # The file cannot carry a per-case path: the RoboCasa group makes the queue give every attempt its own empty
+        # grasp-memory directory.
+        group = json.loads((ROOT / 'benchmarks/robocasa365-target50-dev/group.json').read_text())
+        self.assertEqual(group['auriga_adapter']['grasp_memory_isolation'], 'fresh_per_attempt')
+
+    def test_the_dev_condition_launches_only_with_an_episode_grasp_memory_dir(self):
+        from auriga.core.config import default_grasp_memory_dir
+        config = robocasa_file('robocasa-dev.json', self.root).with_overrides({'run': {'benchmark': True,
+                                                                                       'task': 'OpenDrawer'}})
+        self.assertEqual(Path(config.features.grasp_memory_dir), default_grasp_memory_dir())   # the file names none
+        with self.assertRaisesRegex(ConfigError, 'robocasa_compliance_requires_own_grasp_memory_dir'):
+            config.validate_launch()
+        config.with_overrides({'features': {'grasp_memory_dir': str(self.root / 'episode-memory')}}).validate_launch()
+        # The rule is the profile's: without it the shared store is allowed.
+        config.with_overrides({'robocasa': {'compliance': 'none'}}).validate_launch()
+
+    def test_launch_refuses_a_benchmark_task_without_public_rules(self):
+        memory = str(self.root / 'episode-memory')
+        rules = robocasa_file('robocasa-dev.json', self.root).with_overrides({'features': {'grasp_memory_dir': memory}})
+        for task in ('OpenDrawer', 'NavigateKitchen', 'WeighIngredients', 'TurnOnSinkFaucet'):
+            rules.with_overrides({'run': {'benchmark': True, 'task': task}}).validate_launch()
+        # An unknown task, and the run.task default (a RoboDojo task) when a RoboCasa run names none.
+        for task in ('NotATarget50Task', Config().run.task):
+            with self.subTest(task=task), self.assertRaisesRegex(
+                    ConfigError, f'^robocasa_public_task_rules_unavailable:{task}: '):
+                rules.with_overrides({'run': {'benchmark': True, 'task': task}}).validate_launch()
+        # Only a benchmark run with the switch on lists rules, so only that run needs the task's entry.
+        rules.with_overrides({'run': {'task': 'NotATarget50Task'}}).validate_launch()
+        rules.with_overrides({'run': {'benchmark': True, 'task': 'NotATarget50Task'},
+                              'robocasa': {'public_task_rules': False}}).validate_launch()
+        self.assertIs(Config.from_dict({'backend': {'environment': 'robocasa', 'robot_model_id': 'panda-omron'}})
+                      .robocasa.public_task_rules, False)
+        with self.assertRaisesRegex(ConfigError, 'robocasa_settings_require_robocasa_backend'):
+            Config.from_dict({'robocasa': {'public_task_rules': True}})
+
+    # The official conditions: every setting in which each differs from configs/robocasa-dev.json. Their seeds (7 for
+    # the official cells, 11 for the sequential development cells) are case values of their benchmark groups.
+    OFFICIAL = {'robocasa.trial_protocol': 'official_sequential', 'robocasa.split': 'pretrain'}
+    SEQUENTIAL_DEV = {'robocasa.trial_protocol': 'official_sequential'}
+
+    def test_the_official_conditions_are_the_dev_condition_on_the_sequential_protocol(self):
+        """configs/robocasa-official.json differs from configs/robocasa-dev.json in exactly OFFICIAL (the official
+        sequential protocol on split pretrain) and configs/robocasa-sequential-dev.json in exactly SEQUENTIAL_DEV (the
+        same protocol on the development split target); both meet the profile, set no run field, and their groups pin
+        the seed (7 and 11) and the split of every case."""
+        import csv
+        def flatten(document, prefix=''):
+            flat = {}
+            for key, value in document.items():
+                flat.update(flatten(value, prefix + key + '.') if isinstance(value, dict) else {prefix + key: value})
+            return flat
+        from auriga.core.config import robocasa_compliance_violations
+        dev = flatten(robocasa_file('robocasa-dev.json', self.root).to_dict())
+        for name, expected, group, split, seed in (
+                ('robocasa-official.json', self.OFFICIAL, 'robocasa365-target50-official', 'pretrain', 7),
+                ('robocasa-sequential-dev.json', self.SEQUENTIAL_DEV, 'robocasa365-target50-sequential-dev', 'target',
+                 11)):
+            with self.subTest(condition=name):
+                config = robocasa_file(name, self.root)
+                flat = flatten(config.to_dict())
+                self.assertEqual({key: flat.get(key) for key in flat.keys() | dev.keys() if flat.get(key) != dev.get(key)},
+                                 expected)
+                self.assertEqual((config.robocasa.split, config.robocasa.horizon, config.robocasa.public_task_rules,
+                                  config.robocasa.carry_safety), (split, 'official', True, True))
+                self.assertEqual(robocasa_compliance_violations(config), [])
+                self.assertEqual(Config.from_dict(config.to_dict()), config)
+                self.assertEqual(json.loads((ROOT / 'configs' / name).read_text())['run'], {})
+                directory = ROOT / 'benchmarks' / group
+                definition = json.loads((directory / 'group.json').read_text())
+                self.assertEqual((definition['reference_protocol']['split'], definition['reference_protocol']['seed'],
+                                  definition['auriga_adapter']['required_config']['robocasa.split']), (split, seed, split))
+                with (directory / 'cases.csv').open(newline='') as stream:
+                    rows = list(csv.DictReader(stream))
+                self.assertEqual({(row['split'], int(row['seed'])) for row in rows}, {(split, seed)})
+
+
+ROBOCASA_BACKEND = {'environment': 'robocasa', 'robot_model_id': 'panda-omron'}
+# Every setting policy_observations_v2 requires, at its required value.
+COMPLIANT_V2 = {
+    'backend': ROBOCASA_BACKEND, 'model': {'native_memories': False},
+    'features': {'sandbox_enabled': True, 'sandbox_package_egress': False, 'completion_guidance': 'none',
+                 'observation_profile': 'rgb_proprio_v1', 'external_perception': False, 'self_briefing': False},
+    'robocasa': {'compliance': 'policy_observations_v2', 'success_check': 'every_step', 'cameras': 'official_v1',
+                 'state_record': 'observation_v1', 'episode_identity': 'instruction_only', 'object_table': True},
+}
+
+
+def with_setting(document, dotted, value):
+    """A deep copy of ``document`` with one dotted setting replaced."""
+    document = json.loads(json.dumps(document))
+    section, key = dotted.split('.')
+    document.setdefault(section, {})[key] = value
+    return document
+
+
+class RoboCasaComplianceProfileTests(unittest.TestCase):
+    """robocasa.compliance=policy_observations_v2 refuses every setting it forbids at config load (nothing is rewritten),
+    the compliant worker settings refuse the combinations their worker cannot honour, and validate_launch refuses a
+    shared or used grasp-memory directory."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_defaults_are_the_rpent_worker_behaviour_and_stay_out_of_snapshots(self):
+        settings = Config.from_dict({'backend': ROBOCASA_BACKEND}).robocasa
+        self.assertEqual((settings.compliance, settings.success_check, settings.horizon, settings.cameras,
+                          settings.state_record, settings.episode_identity),
+                         ('none', 'action_end', 'none', 'rpent_v1', 'none', 'full'))
+        self.assertNotIn('robocasa', Config.from_dict({'backend': ROBOCASA_BACKEND}).to_dict())
+        for name, value in (('compliance', 'strict'), ('success_check', 'every_action'), ('horizon', 'task'),
+                            ('cameras', 'all'), ('state_record', 'rpent_v1'), ('episode_identity', 'none')):
+            with self.subTest(name=name), self.assertRaisesRegex(ConfigError, 'invalid_config_choice:RoboCasaConfig.' + name):
+                Config.from_dict({'backend': ROBOCASA_BACKEND, 'robocasa': {name: value}})
+        with self.assertRaisesRegex(ConfigError, 'robocasa_settings_require_robocasa_backend'):
+            Config.from_dict({'robocasa': {'success_check': 'every_step'}})
+
+    def test_every_profile_has_requirements_and_the_harness_knows_it(self):
+        from auriga.core.config import ROBOCASA_COMPLIANCE_PROFILES, ROBOCASA_COMPLIANCE_REQUIREMENTS
+        from auriga.core.observation_policy import COMPLIANCE_PROFILES
+        self.assertEqual(set(COMPLIANCE_PROFILES), set(ROBOCASA_COMPLIANCE_PROFILES) - {'none'})
+        self.assertEqual(set(ROBOCASA_COMPLIANCE_REQUIREMENTS), set(COMPLIANCE_PROFILES))
+
+    def test_the_compliant_profile_loads_and_round_trips(self):
+        config = Config.from_dict(COMPLIANT_V2, base=self.root)
+        self.assertEqual(config.robocasa.compliance, 'policy_observations_v2')
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        # Without a horizon, and with the official one.
+        Config.from_dict(with_setting(COMPLIANT_V2, 'robocasa.horizon', 'official'))
+
+    def test_every_forbidden_setting_is_refused_and_named(self):
+        from auriga.core.config import ROBOCASA_COMPLIANCE_REQUIREMENTS
+        requirements = ROBOCASA_COMPLIANCE_REQUIREMENTS['policy_observations_v2']
+        changed = {'robocasa.success_check': 'action_end', 'robocasa.cameras': 'rpent_v1', 'robocasa.state_record': 'none',
+                   'robocasa.episode_identity': 'full', 'features.sandbox_enabled': False,
+                   'features.sandbox_package_egress': True, 'features.completion_guidance': 'hook',
+                   'model.native_memories': True,
+                   # Operator text, auxiliary models and a resumed thread add to what the actor reads.
+                   'run.task_notes': 'Pull the handle twice.', 'run.task_notes_source': 'operator',
+                   'features.self_briefing': True, 'features.visual_review_model': 'gpt-6.1-sol', 'run.resume': True}
+        self.assertEqual([dotted for dotted, _, _ in requirements], list(changed))
+        # Without the object table, which needs the observation record and would fail first without it.
+        compliant = with_setting(COMPLIANT_V2, 'robocasa.object_table', False)
+        for dotted, required, _why in requirements:
+            document = with_setting(compliant, dotted, changed[dotted])
+            if dotted == 'features.sandbox_enabled':
+                # Package egress off needs the sandbox; that check would refuse first, so egress is on here too.
+                document = with_setting(document, 'features.sandbox_package_egress', True)
+            with self.subTest(setting=dotted), self.assertRaises(ConfigError) as caught:
+                Config.from_dict(document)
+            message = str(caught.exception)
+            self.assertTrue(message.startswith('robocasa_compliance_violation:policy_observations_v2: '), message)
+            self.assertIn(f'{dotted}={json.dumps(changed[dotted])} (requires {json.dumps(required)}', message)
+        # The profile never repairs a setting: a configuration without the compliant worker settings lists every one.
+        with self.assertRaises(ConfigError) as caught:
+            Config.from_dict({'backend': ROBOCASA_BACKEND, 'robocasa': {'compliance': 'policy_observations_v2'}})
+        for dotted in ('robocasa.success_check', 'robocasa.cameras', 'robocasa.state_record',
+                       'robocasa.episode_identity'):
+            self.assertIn(dotted + '=', str(caught.exception))
+
+    def test_operator_notes_and_auxiliary_models_are_refused_before_a_case_launches(self):
+        # The queue validates each case's launch configuration with the case's options as the gateway's CLI overrides;
+        # under the profile an operator note or a visual review model never reaches a gateway.
+        from auriga.apps.evaluation import queue
+        memory = str(self.root / 'memory')
+        config = Config.from_dict(with_setting(COMPLIANT_V2, 'features.grasp_memory_dir', memory))
+        case = dict(cwd=str(ROOT), run_dir=str(self.root / 'c0123456789ab'), task='OpenDrawer', seed=2, layout_id=0,
+                    title='compliant', tag=['compliant'], grasp_memory_dir=memory)
+        self.assertIn('--benchmark', queue.command(case, 0, config=config))
+        for extra, dotted in ((dict(task_notes='Pull twice.', task_notes_source='operator'), 'run.task_notes'),
+                              (dict(visual_review_model='gpt-6.1-sol'), 'features.visual_review_model')):
+            with self.subTest(setting=dotted), self.assertRaisesRegex(
+                    ConfigError, r'^robocasa_compliance_violation:policy_observations_v2: .*' + re.escape(dotted) + '='):
+                queue.command(dict(case, **extra), 0, config=config)
+
+    def test_worker_settings_refuse_combinations_their_worker_cannot_honour(self):
+        base = {'backend': ROBOCASA_BACKEND, 'features': {'external_perception': False}}
+        for robocasa, error in (
+                (dict(object_table=True), 'robocasa_object_table_requires_state_record_observation_v1'),
+                (dict(horizon='official'), 'robocasa_official_horizon_requires_every_step_success_check')):
+            with self.subTest(robocasa=robocasa), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict(dict(base, robocasa=robocasa))
+        # Each compliant setting also stands alone (development arms), and the object table runs on the record.
+        for robocasa in (dict(success_check='every_step'), dict(success_check='every_step', horizon='official'),
+                         dict(cameras='official_v1'), dict(state_record='observation_v1', object_table=True),
+                         dict(episode_identity='instruction_only')):
+            with self.subTest(robocasa=robocasa):
+                Config.from_dict(dict(base, robocasa=robocasa))
+
+    def test_launch_requires_an_own_absent_or_empty_grasp_memory_directory(self):
+        def launch(memory, **run):
+            document = with_setting(COMPLIANT_V2, 'features.grasp_memory_dir', str(memory))
+            document['run'] = run
+            return Config.from_dict(document).validate_launch()
+        with self.assertRaisesRegex(ConfigError, 'robocasa_compliance_requires_own_grasp_memory_dir'):
+            Config.from_dict(COMPLIANT_V2).validate_launch()                  # the shared default store
+        with self.assertRaisesRegex(ConfigError, 'robocasa_compliance_requires_own_grasp_memory_dir'):
+            launch(Path('~/.local/share/auriga/grasp-memory').expanduser())
+        launch(self.root / 'absent')
+        (self.root / 'empty').mkdir()
+        launch(self.root / 'empty')
+        (self.root / 'used').mkdir()
+        (self.root / 'used' / 'grasps.jsonl').write_text('{}\n')
+        with self.assertRaisesRegex(ConfigError, 'robocasa_compliance_requires_empty_grasp_memory_dir'):
+            launch(self.root / 'used')
+        (self.root / 'file').write_text('')
+        with self.assertRaisesRegex(ConfigError, 'robocasa_compliance_requires_empty_grasp_memory_dir'):
+            launch(self.root / 'file')
+        with self.assertRaisesRegex(ConfigError, r'run\.resume=true \(requires false'):
+            launch(self.root / 'used', resume=True, run_dir=str(self.root / 'run'))   # no resumed thread
+        launch(self.root / 'used', replay=True, run_dir=str(self.root / 'run'))       # a read-only replay keeps it
+        # Without a profile nothing about the memory directory is checked.
+        Config.from_dict({'backend': ROBOCASA_BACKEND}).validate_launch()
+
+    def test_frozen_checkouts_without_the_settings_run_them_only_at_their_defaults(self):
+        from auriga.apps.evaluation import queue
+        current = queue.runtime_config_schema(ROOT)
+        older = {name: set(fields) for name, fields in current.items()}
+        from auriga.core.config import ROBOCASA_COMPLIANT_SETTINGS
+        older['RoboCasaConfig'] -= set(ROBOCASA_COMPLIANT_SETTINGS)
+        plain = Config.from_dict({'backend': ROBOCASA_BACKEND, 'features': {'external_perception': False},
+                                  'robocasa': {'split': 'target', 'guidance': True}}).to_dict()
+        omissions = []
+        projected = queue.project_config_for_runtimes(plain, [older], omissions)
+        self.assertFalse(set(ROBOCASA_COMPLIANT_SETTINGS) & set(projected['robocasa']))
+        changed = Config.from_dict(with_setting(plain, 'robocasa.cameras', 'rpent_v1')).to_dict()
+        self.assertEqual(queue.project_config_for_runtimes(changed, [older]), projected)
+        dev = robocasa_file('robocasa-dev.json', self.root).to_dict()
+        with self.assertRaisesRegex(ValueError, r'unified_config_incompatible:robocasa\.'):
+            queue.project_config_for_runtimes(dev, [older])
+        every_step = Config.from_dict({'backend': ROBOCASA_BACKEND, 'robocasa': {'success_check': 'every_step'}}).to_dict()
+        with self.assertRaisesRegex(ValueError, 'unified_config_incompatible:robocasa.success_check'):
+            queue.project_config_for_runtimes(every_step, [older])
 
 
 class ArchivedConfigTests(unittest.IsolatedAsyncioTestCase):
@@ -431,3 +872,147 @@ class LatestFeatureConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(thresholds['soft_position_tolerance_m'], 0.012)
         robot = RobotBackend(config=custom)
         self.assertEqual(robot.motion_thresholds['orientation_tolerance_rad'], 0.15)
+
+
+class ModelPathConfigTests(unittest.TestCase):
+    """Model relay settings: defaults keep the upstream relay, explicit values survive snapshots."""
+
+    def test_completed_response_budget_defaults_to_180_and_accepts_positive_integers(self):
+        from auriga.core.config import DEFAULT_MAX_COMPLETED_RESPONSES
+        self.assertEqual(DEFAULT_MAX_COMPLETED_RESPONSES, 180)
+        self.assertEqual(Config.from_dict({}).model.max_completed_responses, 180)
+        # Archived snapshots from before the field keep the historical budget.
+        archived = Config().to_dict()
+        del archived['model']['max_completed_responses']
+        self.assertEqual(Config.from_dict(archived).model.max_completed_responses, 180)
+        for value in (None, 1, 100, 181):
+            with self.subTest(value=value):
+                config = Config.from_dict({'model': {'max_completed_responses': value}})
+                self.assertEqual(config.model.max_completed_responses, value)
+                self.assertEqual(Config.from_dict(config.to_dict()).model.max_completed_responses, value)
+        for value in (True, False, 0, -1, 1.5, '180', float('inf')):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                Config.from_dict({'model': {'max_completed_responses': value}})
+        # null (no cap) needs the Codex relay; RoboCasa and the RoboDojo benchmark keep a positive budget.
+        uncapped = {'model': {'max_completed_responses': None}}
+        for agent in ('claude_code', 'opencode'):
+            with self.subTest(agent=agent), self.assertRaisesRegex(
+                    ConfigError, '^uncapped_model_budget_requires_codex_backend$'):
+                Config.from_dict({**uncapped, 'agent': {'backend': agent}})
+        with self.assertRaisesRegex(ConfigError, '^robocasa_requires_model_budget'):
+            Config.from_dict({**uncapped, 'backend': {'environment': 'robocasa'}})
+        with self.assertRaisesRegex(ConfigError, '^robodojo_benchmark_requires_the_official_model_budget'):
+            Config.from_dict({**uncapped, 'run': {'benchmark': True},
+                              'features': {'observation_profile': 'rgb_proprio_v1'}}).validate_launch()
+
+    def test_request_model_aliases_parse_reject_malformed_or_chained_and_need_codex(self):
+        from auriga.core.config import model_aliases
+        self.assertEqual(Config.from_dict({}).model.request_model_aliases, ())
+        entries = ['gpt-6-astra=gpt-6.2-astra', 'gpt-5.6-terra=gpt-6-sol']
+        config = Config.from_dict({'model': {'request_model_aliases': entries}})
+        self.assertEqual(model_aliases(config.model.request_model_aliases),
+                         {'gpt-6-astra': 'gpt-6.2-astra', 'gpt-5.6-terra': 'gpt-6-sol'})
+        self.assertEqual(config.to_dict()['model']['request_model_aliases'], entries)
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        for bad, error in ((['a'], 'invalid_request_model_alias:a$'), (['a='], 'invalid_request_model_alias:a=$'),
+                           (['=b'], 'invalid_request_model_alias:=b$'), (['a=a'], 'invalid_request_model_alias:a=a$'),
+                           ([' a=b'], 'invalid_request_model_alias: a=b$'), (['a= b'], 'invalid_request_model_alias:a= b$'),
+                           (['a=b=c'], 'invalid_request_model_alias:a=b=c$'),
+                           (['a=b', 'a=c'], 'invalid_request_model_alias:a=c$'),
+                           (['a=b', 'b=c'], '^chained_request_model_alias$'), (['a=b', 'c=a'], '^chained_request_model_alias$'),
+                           ([''], 'invalid_config_list'), ('a=b', 'invalid_config_type'), ([1], 'invalid_config_type')):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict({'model': {'request_model_aliases': bad}})
+        # Only the Codex relay rewrites request models; other backends would ignore the list silently.
+        for backend in ('claude_code', 'opencode'):
+            with self.subTest(backend=backend), \
+                    self.assertRaisesRegex(ConfigError, '^request_model_aliases_require_codex_backend$'):
+                Config.from_dict({'model': {'request_model_aliases': entries[:1]}, 'agent': {'backend': backend}})
+            self.assertEqual(Config.from_dict({'agent': {'backend': backend}}).model.request_model_aliases, ())
+        with self.assertRaisesRegex(ConfigError, '^request_model_aliases_require_codex_backend$'):
+            config.with_overrides({'agent': {'backend': 'opencode'}})
+
+    def test_http_503_provider_unavailable_defaults_off_and_is_strictly_boolean(self):
+        self.assertFalse(Config.from_dict({}).model.http_503_provider_unavailable)
+        config = Config.from_dict({'model': {'http_503_provider_unavailable': True}})
+        self.assertTrue(Config.from_dict(config.to_dict()).model.http_503_provider_unavailable)
+        # A relay policy: every agent backend accepts it.
+        self.assertTrue(config.with_overrides({'agent': {'backend': 'opencode'}}).model.http_503_provider_unavailable)
+        for value in (1, 'true', None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                Config.from_dict({'model': {'http_503_provider_unavailable': value}})
+
+
+def config_file(name):
+    """Config.load of configs/<name> in place, without a machine-local configs/auriga.local.json."""
+    with patch('auriga.core.config.LOCAL_CONFIG_PATH', ROOT / 'configs' / 'no-local-config.json'):
+        return Config.load(ROOT / 'configs' / name, environ={})
+
+
+def key_paths(document, prefix=''):
+    """Dotted key paths of a snapshot document, in document order (a nested object contributes its keys)."""
+    paths = []
+    for key, value in document.items():
+        paths += key_paths(value, prefix + key + '.') if isinstance(value, dict) else [prefix + key]
+    return paths
+
+
+class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
+    """The field RoboColiseum added to a shared section (config.OMITTED_DEFAULT_FIELDS: model.route_failover) stays
+    out of RoboDojo and RoboCasa snapshots at its default, so those keep the key structure of main + RoboCasa
+    (a74e905, without the RoboCasa settings this tree no longer has); RoboColiseum snapshots always carry it, as the
+    evaluated RoboColiseum revision (59e0cb8) wrote it."""
+    REFERENCE = ROOT / 'tests' / 'fixtures' / 'config_snapshot_keys_a74e905.json'
+    DEFAULTS = {('model', 'route_failover'): {'routes': [], 'failures': 2, 'primary': 'primary', 'start_route': 0,
+                                              'primary_probe_interval_s': 600, 'retry_delay_cap_s': 5}}
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_the_rule_covers_exactly_the_robocoliseum_fields(self):
+        from auriga.core.config import OMITTED_DEFAULT_FIELDS
+        self.assertEqual(OMITTED_DEFAULT_FIELDS, {key: 'robocoliseum' for key in self.DEFAULTS})
+
+    def test_robodojo_and_robocasa_snapshots_keep_the_reference_key_structure(self):
+        reference = json.loads(self.REFERENCE.read_text())
+        self.assertEqual(key_paths(Config().to_dict()), reference['default'])
+        self.assertEqual(key_paths(Config.from_dict({}).to_dict()), reference['default'])
+        self.assertEqual(key_paths(robocasa_file('robocasa-official.json', self.root).to_dict()),
+                         reference['robocasa-official.json'])
+
+    def test_robocoliseum_snapshots_always_carry_the_fields(self):
+        configs = {name: config_file(name) for name in ('robocoliseum-submission-s2.json',)}
+        configs['bare'] = Config.from_dict({'backend': {'environment': 'robocoliseum'}})
+        for name, config in configs.items():
+            document = config.to_dict()
+            for (section, key), value in self.DEFAULTS.items():
+                with self.subTest(config=name, field=section + '.' + key):
+                    self.assertEqual(document[section][key], value)
+            self.assertEqual(Config.from_dict(document), config)
+
+    def test_non_default_values_are_exported_everywhere_and_omitted_fields_read_their_defaults(self):
+        changed = Config.from_dict({'model': {'route_failover': {'routes': ['alternate:A_BASE:A_API_KEY']}}})
+        document = changed.to_dict()
+        self.assertEqual(document['model']['route_failover']['routes'], ['alternate:A_BASE:A_API_KEY'])
+        self.assertEqual(Config.from_dict(document), changed)
+        # At its default the field stays omitted outside RoboColiseum.
+        self.assertNotIn('route_failover', Config().to_dict()['model'])
+        # default_document() restores it, so a snapshot without it (any RoboDojo or RoboCasa snapshot, or one
+        # written before RoboColiseum) reads the default.
+        complete = Config.default_document()
+        for (section, key), value in self.DEFAULTS.items():
+            with self.subTest(field=section + '.' + key):
+                self.assertEqual(complete[section][key], value)
+        resolved = Config.from_dict({})
+        self.assertEqual(Config.from_dict(resolved.to_dict()), resolved)
+        self.assertEqual(resolved.with_overrides({'backend': {'environment': 'robocoliseum'}})
+                         .to_dict()['model']['route_failover'], self.DEFAULTS['model', 'route_failover'])
+
+    def test_the_example_file_is_a_valid_config_that_names_the_fields(self):
+        document = json.loads((ROOT / 'configs' / 'auriga.example.json').read_text())
+        for (section, key), value in self.DEFAULTS.items():
+            with self.subTest(field=section + '.' + key):
+                self.assertEqual(document[section][key], value)
+        self.assertEqual(config_file('auriga.example.json').backend.environment, 'robodojo')
