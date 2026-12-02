@@ -190,3 +190,23 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertTrue(get_adapter('robocasa').states_episode_terminal(report_cfg))
         self.assertTrue(get_adapter('robodojo').states_episode_terminal())
         self.assertTrue(get_adapter('robocoliseum').states_episode_terminal())
+
+    def test_lazy_adapter_property_supports_new_instances(self):
+        from auriga.apps.gateway.workbench import Workbench
+        from auriga.runtime.backends import EnvironmentAdapter, get_adapter
+        from auriga.runtime.harness import Harness
+
+        for cls in (Workbench, Harness):
+            with self.subTest(cls=cls.__name__):
+                instance = cls.__new__(cls)
+                instance.config = Config.from_dict({'backend': {'environment': 'robocasa'}})
+                adapter = instance._adapter
+                self.assertIs(adapter, get_adapter('robocasa'))
+                self.assertIs(instance.__dict__['_adapter'], adapter)
+
+                bare = cls.__new__(cls)
+                self.assertIs(type(bare._adapter), EnvironmentAdapter)
+
+                custom = EnvironmentAdapter()
+                bare._adapter = custom
+                self.assertIs(bare._adapter, custom)

@@ -87,6 +87,19 @@ def _continuation_policy(config):
 
 
 class Workbench(WorkbenchRoutes):
+    @property
+    def _adapter(self):
+        """惰性解析环境适配器，兼容通过 ``__new__`` 绕过 ``__init__`` 构造的实例。"""
+        adapter = self.__dict__.get("_adapter")
+        if adapter is None:
+            adapter = get_adapter(getattr(self, "config", None))
+            self.__dict__["_adapter"] = adapter
+        return adapter
+
+    @_adapter.setter
+    def _adapter(self, value):
+        self.__dict__["_adapter"] = value
+
     def __init__(self, root, task=_UNSET, gpu=_UNSET, max_actions=_UNSET, robot=None,
                  resume=_UNSET, replay=_UNSET, observation_profile=_UNSET, seed=_UNSET, layout_id=_UNSET,
                  price_card=None, pi05=_UNSET, visual_review_model=_UNSET, actor_payload_profile=_UNSET,

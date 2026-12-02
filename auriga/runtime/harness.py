@@ -91,6 +91,20 @@ class Harness:
     # model_context_reset() and only on the REMINDER_IN_TOOL_RESULT channel.
     decision_reminder_due = False
 
+    @property
+    def _adapter(self):
+        """惰性解析环境适配器，兼容通过 ``__new__`` 绕过 ``__init__`` 构造的实例。"""
+        adapter = self.__dict__.get("_adapter")
+        if adapter is None:
+            from .backends import get_adapter
+            adapter = get_adapter(getattr(self, "config", None))
+            self.__dict__["_adapter"] = adapter
+        return adapter
+
+    @_adapter.setter
+    def _adapter(self, value):
+        self.__dict__["_adapter"] = value
+
     def __init__(self, store, robot, max_actions=None, actor_payload_profile=_UNSET, enable_wait=_UNSET,
                  observation_profile=None, motion_review=None, grasp_memory_store=None, vision_compare=_UNSET, config=None,
                  task_plan_required=False, tool_specs=()):
