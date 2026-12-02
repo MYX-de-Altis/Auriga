@@ -15,7 +15,8 @@ import numpy as np
 
 from auriga.core.storage.store import Store
 from auriga.perception.depth import segmented_surface
-from auriga.perception.depth.segmented_surface import lift_mask, make_tool, segmentation_masks
+from auriga.perception.depth.segmented_surface import lift_mask, segmentation_masks
+from auriga.runtime.tools.plugins.segmented_surface import make_tool
 
 
 class SegmentedLensTests(unittest.TestCase):

@@ -119,7 +119,7 @@ class DepthRuntime:
             self._scene = self.harness.scene
             self._engine = DepthGeometryTools(self._scene)
             if self._g2_contact():  # G2 grasp/place candidates from the registered gripper geometry
-                from ...robot.backends.robocoliseum.contact_geometry import contact_model
+                from ..overlays.robocoliseum_contact import contact_model
                 self._engine.contact_model = contact_model(self.harness)
         return self._engine
 
@@ -151,7 +151,7 @@ class DepthRuntime:
         with self._lock:
             result = self._query(request, correlation)
             if self._g2_contact() and isinstance(request, dict) and request.get("kind") in ("help", "skill_help"):
-                from ...robot.backends.robocoliseum.contact_geometry import depth_help
+                from ..overlays.robocoliseum_contact import depth_help
                 result = depth_help(request["kind"], result, self.harness)
             return result
 

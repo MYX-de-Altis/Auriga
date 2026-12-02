@@ -133,17 +133,17 @@ class RegisteredContactGeometryGateTests(unittest.TestCase):
         return geometry_runtime(environment, contact_geometry="registered")
 
     def test_robodojo_never_attaches_g2_gripper_geometry(self):
-        from auriga.robot.backends.robocoliseum import contact_geometry
+        from auriga.runtime.tools.plugins import robocoliseum_contact
         from auriga.runtime.tools.handlers import geometry_query
-        with patch.object(contact_geometry, "attach_gripper_relative",
+        with patch.object(robocoliseum_contact, "attach_gripper_relative",
                           side_effect=AssertionError("G2 contact geometry in a RoboDojo run")):
             data = geometry_query(self.runtime("robodojo"), dict(request=dict(kind="help")), {}).data
         self.assertEqual(data["frame_id"], "env_origin")
 
     def test_robocoliseum_attaches_g2_gripper_geometry(self):
-        from auriga.robot.backends.robocoliseum import contact_geometry
+        from auriga.runtime.tools.plugins import robocoliseum_contact
         from auriga.runtime.tools.handlers import geometry_query
-        with patch.object(contact_geometry, "attach_gripper_relative",
+        with patch.object(robocoliseum_contact, "attach_gripper_relative",
                           side_effect=lambda runtime, request, result: result) as attach:
             data = geometry_query(self.runtime("robocoliseum"), dict(request=dict(kind="help")), {}).data
         attach.assert_called_once()

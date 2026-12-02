@@ -235,11 +235,11 @@ def _robocoliseum_specs(specs, runtime, config):
     robocoliseum.chassis_control is on. No built-in is named object_table or robot_base_move, so neither replaces a
     built-in or declares ToolSpec.replaces_builtin. robocoliseum.contact_geometry rewrites the entries it owns in
     place, keeping their order. tool_specs plugins are appended after all of these (create_registry)."""
-    from ...perception.depth.segmented_surface import make_tool
+    from .plugins.segmented_surface import make_tool
     specs = [*specs, make_tool(runtime)]
     rc = getattr(config, 'robocoliseum', None)
     if getattr(rc, 'contact_geometry', 'off') != 'off':
-        from ...robot.backends.robocoliseum.contact_geometry import adjust_specs  # robocoliseum.contact_geometry
+        from .plugins.robocoliseum_contact import adjust_specs  # robocoliseum.contact_geometry
         specs = adjust_specs(specs, runtime)
     if getattr(rc, 'chassis_control', False):  # robocoliseum.chassis_control: robot_base_move tool (wbc robot)
         from ..actions.robocoliseum_base_move import make_tool as make_base_move_tool

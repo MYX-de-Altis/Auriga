@@ -1155,7 +1155,7 @@ class Harness:
             native_reference = selected == current and callable(reader)
             result = reader(section) if native_reference else robot_information(selected, section)
             if native_reference and getattr(getattr(self.config, "robocoliseum", None), "contact_geometry", "off") == "registered":
-                from ..robot.backends.robocoliseum.contact_geometry import robot_information_result  # G2 geometry
+                from .tools.plugins.robocoliseum_contact import robot_information_result  # G2 geometry
                 result = robot_information_result(self, section, result)
             if section == "default":
                 result["calibration"] = calibration

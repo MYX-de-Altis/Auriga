@@ -334,7 +334,7 @@ def geometry_query(runtime, args, correlation):
         if req.get('kind') == 'help' and not _per_robot_frames(runtime):
             result = _env_origin_help(result)
     if _robocoliseum(runtime) and getattr(getattr(runtime.config, 'robocoliseum', None), 'contact_geometry', 'off') == 'registered':
-        from ...robot.backends.robocoliseum.contact_geometry import attach_gripper_relative  # G2 gripper_relative
+        from .plugins.robocoliseum_contact import attach_gripper_relative  # G2 gripper_relative
         result = attach_gripper_relative(runtime, req, result)
     content = ToolOutput(result, projection="geometry_result").content_parts()
     if isinstance(result.get('value'), dict) and result['value'].get('overlay_ref'):

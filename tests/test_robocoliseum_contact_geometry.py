@@ -13,6 +13,7 @@ from PIL import Image
 from auriga.core.config import Config
 from auriga.core.storage.store import Store
 from auriga.perception.depth.depth_runtime import DepthRuntime
+from auriga.perception.overlays import robocoliseum_contact as cg_perception
 from auriga.perception.scene.store import SceneStore
 from auriga.robot.backends.robocoliseum import RobotBackend
 from auriga.robot.backends.robocoliseum import contact_geometry as cg
@@ -20,6 +21,7 @@ from auriga.robot.backends.robocoliseum.protocol import Bridge
 from auriga.robot.model.roboprobe_pose import quat_to_matrix
 from auriga.runtime.harness import Harness
 from auriga.runtime.tools.definitions import _with_input_guide
+from auriga.runtime.tools.plugins import robocoliseum_contact as cg_runtime
 from depth_fixture import HEIGHT, IDENTITY, WIDTH, observation
 from test_robocoliseum_backend import Kinematics
 from robocoliseum_fixtures import config
@@ -83,11 +85,11 @@ class Case(unittest.TestCase):
 
 class SwitchOffTests(Case):
     def test_off_never_calls_the_hooks_and_keeps_the_dead_overlay(self):
-        with patch.object(cg, "adjust_specs", side_effect=AssertionError("called")), \
-                patch.object(cg, "attach_gripper_relative", side_effect=AssertionError("called")), \
-                patch.object(cg, "depth_help", side_effect=AssertionError("called")), \
-                patch.object(cg, "contact_model", side_effect=AssertionError("called")), \
-                patch.object(cg, "robot_information_result", side_effect=AssertionError("called")):
+        with patch.object(cg_runtime, "adjust_specs", side_effect=AssertionError("called")), \
+                patch.object(cg_runtime, "attach_gripper_relative", side_effect=AssertionError("called")), \
+                patch.object(cg_perception, "depth_help", side_effect=AssertionError("called")), \
+                patch.object(cg_perception, "contact_model", side_effect=AssertionError("called")), \
+                patch.object(cg_runtime, "robot_information_result", side_effect=AssertionError("called")):
             harness = self.harness()
             catalogue = self.catalogue(harness)
             self.assertIn("robot_contact_overlay", catalogue)
@@ -125,7 +127,7 @@ class CatalogueTests(Case):
         self.assertEqual(changed, {"robot_contact_overlay", "depth_query", "robot_information"})
         self.assertEqual(list(on), list(off))
         for name in changed - {"robot_information"}:
-            head, marker, _ = on[name]["description"].partition(cg.GUIDE_MARKER)
+            head, marker, _ = on[name]["description"].partition(cg_runtime.GUIDE_MARKER)
             self.assertTrue(marker)
             self.assertEqual(_with_input_guide(dict(deepcopy(on[name]), description=head)), on[name])
         overlay = on["robot_contact_overlay"]["description"]
@@ -213,12 +215,12 @@ class OverlayTests(Case):
                       width=W, height=H, K=np.eye(3), D=np.zeros(5), T=np.eye(4), reference_frame_id="base_link")
         image = np.zeros((H, W, 3), np.uint8)
         with self.assertRaisesRegex(ValueError, "synchronized"):
-            cg.render_overlay(camera, image, offset_m=OFFSET)
+            cg_perception.render_overlay(camera, image, offset_m=OFFSET)
         camera["frame"]["capture_id"] = "c1"
         camera["state"]["arms"]["left"] = dict(ee_pose=dict(position_m=[0, 0, 1], quaternion_xyzw=[0, 0, 0, 1],
             frame_id="base_link", tcp_config_id="arx-x5-link6-v1", source_kind="measurement"))
         with self.assertRaisesRegex(ValueError, "measured_g2_flange_pose:left"):
-            cg.render_overlay(camera, image, offset_m=OFFSET, arms=["left"])
+            cg_perception.render_overlay(camera, image, offset_m=OFFSET, arms=["left"])
 
 
 class GripperRelativeTests(Case):
@@ -272,7 +274,7 @@ class DepthTests(unittest.TestCase):
         self.config = config(contact_geometry="registered")
         from auriga.perception.depth.depth_geometry import DepthGeometryTools
         self.engine = DepthGeometryTools(self.scene)
-        self.engine.contact_model = cg.contact_model(self.config)
+        self.engine.contact_model = cg_perception.contact_model(self.config)
 
     def add(self, **kwargs):
         """A G2 RGB-D observation (test_g2_geometry_boundary layout)."""
@@ -445,7 +447,7 @@ class RobotInformationTests(Case):
                  "robot_information": (json.dumps(off["robot_information"]) + json.dumps(
                      off_harness.robot_information()), json.dumps(on["robot_information"]) + json.dumps(
                      on_harness.robot_information()))}
-        for name, table in (("depth_query", cg._DEPTH_TEXT), ("robot_information", cg._INFORMATION_TEXT)):
+        for name, table in (("depth_query", cg_runtime._DEPTH_TEXT), ("robot_information", cg_runtime._INFORMATION_TEXT)):
             before, after = texts[name]
             for old, new in table:
                 with self.subTest(tool=name, old=old):

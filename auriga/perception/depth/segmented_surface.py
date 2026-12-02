@@ -11,8 +11,6 @@ import urllib.request
 import numpy as np
 
 from ...core.contracts import digest
-from ...core.tool_output import ToolOutput
-from ...runtime.tools.registry import ToolSpec
 from .depth_capture import validate_depth_archive
 
 
@@ -75,65 +73,48 @@ def segmentation_masks(answer, labels, max_per_label, width, height):
         raise ValueError(f'segmentation_reply_malformed:{type(error).__name__}:{error}') from error
 
 
-def make_tool(runtime):
-    schema = dict(type='object', additionalProperties=False, required=['observation_id', 'camera_id', 'labels'], properties={
-        'observation_id': dict(type='string', description='Saved formal RGB-D observation reference. No new frame or physical action is acquired.'),
-        'camera_id': dict(type='string', description='Camera ID from that observation, normally head, hand_left, or hand_right.'),
-        'labels': dict(type='array', minItems=1, maxItems=16, items=dict(type='string', minLength=1, maxLength=80),
-                       description='Your visual noun phrases for SAM segmentation. The tool does not choose or invent object names.'),
-        'score_threshold': dict(type='number', minimum=0, maximum=1, default=.5,
-                                description='SAM match-confidence threshold, dimensionless [0,1], default 0.5. Confidence is not geometric accuracy.'),
-        'max_per_label': dict(type='integer', minimum=1, maximum=10, default=5,
-                              description='Maximum masks per phrase, default 5; multiple matches remain separate candidates.'),
-    })
-    def invoke(context, args, correlation):
-        base = dict(observation_id=args['observation_id'], camera_id=args['camera_id'],
-                    physical_steps_executed=0, geometry_scope='visible mask surface only; no hidden object pose or task success')
+def segment_and_lift(geometry, identity, store, args, *, sam_endpoint, sam_timeout_s):
+    """基于已保存的正式 RGB-D 观测执行 SAM 分割并反投影可见表面，返回纯结构化字典。"""
+    base = dict(observation_id=args['observation_id'], camera_id=args['camera_id'],
+                physical_steps_executed=0, geometry_scope='visible mask surface only; no hidden object pose or task success')
 
-        def unavailable(error):
-            return ToolOutput(dict(base, status='unavailable', reason=str(error)[:200])).response()
-        # Saved observation: the core Store reports an unknown observation, calibration or artifact as KeyError, and
-        # malformed saved metadata as KeyError/TypeError/ValueError; each is 'unavailable' with that reason.
-        try:
-            camera = runtime.geometry.camera(runtime.identity, args['observation_id'], args['camera_id'])
-            frame = camera['frame']
-            if frame.get('depth_available') is False:
-                return ToolOutput(dict(base, status='unavailable', reason=frame['depth_unavailable_reason'])).response()
-            _, depth_bytes = runtime.store.resolve_artifact(frame['depth_ref'])
-            depth, valid = validate_depth_archive(depth_bytes, frame)
-            _, rgb = runtime.store.resolve_artifact(frame['rgb_ref'])
-            cfg = runtime.config.robocoliseum
-            if not cfg.sam_endpoint:
-                return ToolOutput(dict(base, status='unavailable', reason='sam_service_not_configured')).response()
-        except (ValueError, KeyError, OSError, TypeError) as error:
-            return unavailable(error)
-        # SAM service: a transport failure (OSError), an undecodable or malformed reply (ValueError, see
-        # segmentation_masks) and a mask without usable depth or lens (lift_mask ValueError) are 'unavailable' with
-        # the reason. Any other error is a Harness defect and propagates.
-        try:
-            key = digest([frame['rgb_ref'], frame['depth_ref'], args])
-            cached = runtime.store.read_state('segmented_surface', key)
-            if cached is not None:
-                return ToolOutput(cached).response()
-            body = dict(image_b64=base64.b64encode(rgb).decode('ascii'), phrases=args['labels'],
-                        threshold=args.get('score_threshold', .5), max_per_phrase=args.get('max_per_label', 5),
-                        max_queue_s=cfg.sam_timeout_s)
-            request = urllib.request.Request(cfg.sam_endpoint.rstrip('/')+'/segment',
-                data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'}, method='POST')
-            with urllib.request.urlopen(request, timeout=cfg.sam_timeout_s) as response:
-                answer = json.loads(response.read())
-            masks = segmentation_masks(answer, args['labels'], args.get('max_per_label', 5), frame['width'],
-                                       frame['height'])
-            distortion = camera.get('D')
-            surfaces = [dict(label=phrase, mask_confidence=score,
-                             **lift_mask(mask, depth, valid, camera['K'], camera['T'], distortion))
-                        for phrase, score, mask in masks]
-            result = dict(base, status='available', frame_id=camera['reference_frame_id'], surfaces=surfaces)
-            runtime.store.set_state('segmented_surface', key, result)
-            return ToolOutput(result).response()
-        except (ValueError, OSError) as error:
-            return unavailable(error)
-    return ToolSpec(dict(type='function', name='object_table', inputSchema=schema,
-        description='Segment your labels in saved RGB and measure each visible surface using that same formal depth and calibration. Read-only; missing calibration remains unavailable.'),
-        invoke, frozenset({'actor', 'program'}), 'read', api_version='1.0',
-        output_schemas={'data': dict(type='object', required=['status', 'physical_steps_executed'])})
+    def unavailable(error):
+        return dict(base, status='unavailable', reason=str(error)[:200])
+
+    # 已保存观测校验：未知观测/标定/产物或元数据异常返回 status='unavailable' 及原因。
+    try:
+        camera = geometry.camera(identity, args['observation_id'], args['camera_id'])
+        frame = camera['frame']
+        if frame.get('depth_available') is False:
+            return dict(base, status='unavailable', reason=frame['depth_unavailable_reason'])
+        _, depth_bytes = store.resolve_artifact(frame['depth_ref'])
+        depth, valid = validate_depth_archive(depth_bytes, frame)
+        _, rgb = store.resolve_artifact(frame['rgb_ref'])
+        if not sam_endpoint:
+            return dict(base, status='unavailable', reason='sam_service_not_configured')
+    except (ValueError, KeyError, OSError, TypeError) as error:
+        return unavailable(error)
+    # SAM 服务调用：传输失败、响应格式错误或无效深度/畸变返回 unavailable，其余内部异常直接抛出。
+    try:
+        key = digest([frame['rgb_ref'], frame['depth_ref'], args])
+        cached = store.read_state('segmented_surface', key)
+        if cached is not None:
+            return cached
+        body = dict(image_b64=base64.b64encode(rgb).decode('ascii'), phrases=args['labels'],
+                    threshold=args.get('score_threshold', .5), max_per_phrase=args.get('max_per_label', 5),
+                    max_queue_s=sam_timeout_s)
+        request = urllib.request.Request(sam_endpoint.rstrip('/')+'/segment',
+            data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+        with urllib.request.urlopen(request, timeout=sam_timeout_s) as response:
+            answer = json.loads(response.read())
+        masks = segmentation_masks(answer, args['labels'], args.get('max_per_label', 5), frame['width'],
+                                   frame['height'])
+        distortion = camera.get('D')
+        surfaces = [dict(label=phrase, mask_confidence=score,
+                         **lift_mask(mask, depth, valid, camera['K'], camera['T'], distortion))
+                    for phrase, score, mask in masks]
+        result = dict(base, status='available', frame_id=camera['reference_frame_id'], surfaces=surfaces)
+        store.set_state('segmented_surface', key, result)
+        return result
+    except (ValueError, OSError) as error:
+        return unavailable(error)
