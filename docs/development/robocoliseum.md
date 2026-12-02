@@ -170,7 +170,7 @@ variables; only the endpoint is written, the key is read at request time. The na
 simulator's default (physics not paused during inference) and says the hosted setting is unknown; it does not
 describe this runner.
 
-## Local offline estimate
+## Local Season II cases
 
 `python -m auriga.apps.robocoliseum.season2` builds the local cases of the Season II task list
 ([`benchmarks/robocoliseum/season2-tasks.json`](../../benchmarks/robocoliseum/season2-tasks.json): the 50 tasks,
@@ -197,11 +197,12 @@ The local runner drives the Isaac application only. The 15 jobs of the native Wu
 run them with the native runtime's own launcher against that configuration, one Newton episode at a time
 (concurrent Newton engines on one host read each other's task progress). VLM-scored tasks take the scorer's key,
 URL and model from `--vlm-*`.
-`tests/test_robocoliseum_season2_cases.py` checks the plan against jobs of the published local estimate
-([submission record](../submission/robocoliseum-season2-984582cd.md#results)). That estimate ran Isaac with
-`pause_physics_during_inference=false` and took its `features` and `model` sections from an external launcher's case
-template, while this runner always pauses physics during inference, so a rerun is not expected to reproduce those
-scores.
+`tests/test_robocoliseum_season2_cases.py` checks the plan against a 150-job reference list: instances 0, 1 and 2 of
+the 50 Season II tasks, as an external launcher wrote them from an earlier development revision. The suite checks ten
+of these jobs (one per robot) and the integration gate run checks all 150: task, instance, robot and model match, and
+so does the `robocoliseum` section, apart from the rows timeout (`default_timeout_policy: "rows"`) that the Newton and
+MuJoCo profiles gained after that list was written (6 jobs). The list's `features` and `model` sections came from the
+launcher's case template and are not compared.
 
 ## Acceptance and evidence
 

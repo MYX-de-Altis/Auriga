@@ -1,9 +1,10 @@
 """Season II local case builder (auriga/apps/robocoliseum/season2.py).
 
-The fixture holds ten jobs of the published local estimate (one per robot), as its external launcher ran them, with
-the fields this tree no longer has (all at their off values) left out. The builder must choose the same robot and
-render the same ``robocoliseum`` section for each of them; the only difference is the rows timeout that the Newton
-and MuJoCo profiles gained after that run (default_timeout_policy 'rows').
+The fixture holds ten jobs (one per robot) of a 150-job reference list: instances 0, 1 and 2 of the 50 Season II
+tasks, as an external launcher wrote them, with the fields this tree no longer has (all at their off values) left
+out. The builder must choose the same robot and render the same ``robocoliseum`` section for each of them; the only
+difference is the rows timeout that the Newton and MuJoCo profiles gained after that list was written
+(default_timeout_policy 'rows').
 """
 from copy import deepcopy
 import contextlib
@@ -18,7 +19,7 @@ from auriga.core.config import Config
 
 ROOT = Path(__file__).resolve().parents[1]
 JOBS = ROOT / "tests/fixtures/robocoliseum/season2-local-jobs.jsonl"
-# Profile keys added after the published local estimate ran (the Newton and MuJoCo rows timeout).
+# Profile keys added after the reference list was written (the Newton and MuJoCo rows timeout).
 LATER = {"g2_crsb_wuji_newton": {"default_timeout_policy": "rows", "timeout_s_per_row": 2.0},
          "g2_crsb_wuji_mujoco": {"default_timeout_policy": "rows", "timeout_s_per_row": 1.0}}
 

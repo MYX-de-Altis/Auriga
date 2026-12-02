@@ -75,15 +75,15 @@ This is a development measurement, not an official leaderboard result: the offic
 
 ### RoboColiseum 2.0 Season II
 
-The RoboColiseum code in this repository is that of the hosted leaderboard evaluation `984582cd` on robocoliseum.ai (evaluated revision `59e0cb8`, `gpt-6.2-astra` with reasoning effort `high`) in [hosted mode](docs/development/robocoliseum-hosted.md) with the Season II submission configuration ([`configs/robocoliseum-submission-s2.json`](configs/robocoliseum-submission-s2.json) and its per-robot profiles), without the research options that evaluation left off. The evaluation completed all 50 tasks; its season score is **0.4231**, the mean of the four boards. For comparison the table also gives the first Season II submission, which ran an earlier revision whose whole-body (wbc) sessions had arm control only, where this code's wbc tasks command the robot's base as well ([embodiment routing](docs/development/robocoliseum-hosted.md#embodiment-routing)), and a local offline estimate: instances 0, 1 and 2 of the 50 Season II tasks (150 episodes) on a local Genie Sim v3.7 simulator with `gpt-6.2-astra`, run from an earlier development revision with Isaac physics running during inference (the in-repository local runner pauses it, so a rerun is not expected to reproduce these numbers); it is not a leaderboard score.
+The RoboColiseum code in this repository is that of the hosted leaderboard evaluation `984582cd` on robocoliseum.ai (evaluated revision `59e0cb8`, `gpt-6.2-astra` with reasoning effort `high`) in [hosted mode](docs/development/robocoliseum-hosted.md) with the Season II submission configuration ([`configs/robocoliseum-submission-s2.json`](configs/robocoliseum-submission-s2.json) and its per-robot profiles), without the research options that evaluation left off. The evaluation completed all 50 tasks; its season score is **0.4231**, the mean of the four boards.
 
-| Board | Evaluation 984582cd (this code) | First submission (earlier revision) | Local offline estimate |
-| :--- | :---: | :---: | :---: |
-| Precision Manipulation (finemanip) | 0.6067 | 0.6025 | 0.690 |
-| Cross-Embodiment Transfer (crsemb) | 0.3706 | 0.3698 | 0.458 |
-| Whole-Body Coordination (wbc) | 0.5146 | 0.057 | 0.222 |
-| Dexterous Manipulation (dexmanip) | 0.2007 | 0.1809 | 0.239 |
-| **Season (mean of boards)** | **0.4231** | 0.3025 | – |
+| Board | Evaluation 984582cd |
+| :--- | :---: |
+| Precision Manipulation (finemanip) | 0.6067 |
+| Cross-Embodiment Transfer (crsemb) | 0.3706 |
+| Whole-Body Coordination (wbc) | 0.5146 |
+| Dexterous Manipulation (dexmanip) | 0.2007 |
+| **Season (mean of boards)** | **0.4231** |
 
 `scripts/s2_identity_render.py` checks that every served robot's session start (task prompt, instructions, tools, briefing, robot notes and episode configuration) renders identically to `59e0cb8`, and the [submission record](docs/submission/robocoliseum-season2-984582cd.md) lists what the evaluation ran and how to rebuild and rerun it.
 
@@ -239,7 +239,7 @@ Batch evaluation uses a manifest and the queue (`python -m auriga.apps.evaluatio
 - [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md): RoboCasa365 Target50 development cells, 50 tasks × seeds 1–50 on the `target` split (2,500 cases; `partition-t340.json` is the evaluated 340-case panel of the reported development result). Needs a RoboCasa backend configuration ([RoboCasa365 Reproduction](docs/development/robocasa.md)); not the official leaderboard protocol.
 - [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md): the official RoboCasa365 sequential protocol, 50 Target50 tasks × 50 trials on the `pretrain` split with seed 7 (2,500 trials, one queue chain per task) under [`configs/robocasa-official.json`](configs/robocasa-official.json); its report writes the leaderboard JSON for the complete protocol only.
 - [`robocasa365-target50-sequential-dev`](benchmarks/robocasa365-target50-sequential-dev/README.md): development cells of that protocol, 50 tasks × trials 0–2 on the `target` split with seed 11 (150 trials), whose smoke partition is a precondition of an official run; never leaderboard results.
-- RoboColiseum Season II: the case builder (`python -m auriga.apps.robocoliseum.season2`) writes one frozen case per Season II task ([`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)) and instance for the local runner ([Local offline estimate](docs/development/robocoliseum.md#local-offline-estimate)). Leaderboard jobs run in [hosted mode](docs/development/robocoliseum-hosted.md) instead.
+- RoboColiseum Season II: the case builder (`python -m auriga.apps.robocoliseum.season2`) writes one frozen case per Season II task ([`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)) and instance for the local runner ([Local Season II cases](docs/development/robocoliseum.md#local-season-ii-cases)). Leaderboard jobs run in [hosted mode](docs/development/robocoliseum-hosted.md) instead.
 
 See the [Running Guide](docs/development/running.md) for session resume, interactive control, batch scheduling, reports, and audits.
 

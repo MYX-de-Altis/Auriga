@@ -107,43 +107,15 @@ these agent settings:
 ## Results
 
 Evaluation `984582cd` completed all 50 tasks (status Completed, 50/50); its Overall score is the mean of the four
-boards. The second column is the first Season II leaderboard submission, which ran an earlier revision of this agent
-in hosted mode (its whole-body (`wbc`) sessions had arm control only, without the base control of the
-`g2_crsb_90d_wbc_chassis` robot above). The local offline estimate was not produced by the evaluated code of this
-record.
+boards.
 
-| Board | Evaluation 984582cd (this code) | First submission (earlier revision) | Local offline estimate |
-| :--- | ---: | ---: | ---: |
-| Overall | **0.4231** | 0.3025 | |
-| Precision Manipulation (finemanip) | 0.6067 | 0.6025 | 0.690 |
-| Cross-Embodiment Transfer (crsemb) | 0.3706 | 0.3698 | 0.458 |
-| Whole-Body Coordination (wbc) | 0.5146 | 0.057 | 0.222 |
-| Dexterous Manipulation (dexmanip) | 0.2007 | 0.1809 | 0.239 |
-
-The local offline estimate ran instances 0, 1 and 2 of the 50 Season II tasks
-([benchmarks/robocoliseum/season2-tasks.json](../../benchmarks/robocoliseum/season2-tasks.json)), 150 episodes, on a
-local Genie Sim v3.7 simulator, through an external launcher, from an earlier development revision (before the
-Newton/MuJoCo rows-timeout profile change). The in-repository case builder
-(`python -m auriga.apps.robocoliseum.season2`) reproduces its job list: for all 150 jobs the task, instance, robot
-and model match, and so does the `robocoliseum` section, except for the two keys below on the 6 Newton and MuJoCo
-jobs. The job overrides of that run also set options this repository does not have, all to their off values. The
-differences between that run and the hosted evaluation, and between that run and a rerun with this repository:
-
-- Revision: the earlier revision predates two profile changes. The Newton and MuJoCo profiles now set
-  `default_timeout_policy: "rows"` (`timeout_s_per_row` 2.0 and 1.0; the hosted launch raises MuJoCo to 2.5); the
-  local run used the fixed 60 s action timeout on both. The Newton `wok_flip` profile is now hold-only on the hosted
-  agent; the local run launched its 3 episodes.
-- File access: the local run used the local-estimation waiver (`submission_allow_unsandboxed_actor`, actor
-  unsandboxed); the hosted agent ran behind the host guard.
-- Simulator: the local run used the local Genie v3.7 checkout, its task inventory and instances 0-2; the hosted
-  evaluation used the platform's.
-- Physics during inference: the local run ran Isaac with `pause_physics_during_inference=false` (the external
-  launcher's default), so physics kept running while the policy computed. The in-repository runner always pauses
-  physics during inference (`pause_physics_during_inference=true`), so a rerun with it is not expected to reproduce
-  those scores. Whether the hosted evaluation pauses physics is unknown.
-- Agent sections: the local run took its `features` and `model` sections from the external launcher's case template;
-  they were not compared with the submission file.
-- Model route: one relay route, no failover.
+| Board | Evaluation 984582cd |
+| :--- | ---: |
+| Overall | **0.4231** |
+| Precision Manipulation (finemanip) | 0.6067 |
+| Cross-Embodiment Transfer (crsemb) | 0.3706 |
+| Whole-Body Coordination (wbc) | 0.5146 |
+| Dexterous Manipulation (dexmanip) | 0.2007 |
 
 ## Rebuild and rerun
 
@@ -175,5 +147,6 @@ expects. Its defaults match the command above: the route label `relay1` reads `R
 `AURIGA_HOSTED_DIR=~/hosted`. [supervise_job.sh](../../deploy/robocoliseum-hosted/supervise_job.sh) restarts an agent that
 exits while the job is still running. The build environment is described in
 [deploy/robocoliseum-hosted/README.md](../../deploy/robocoliseum-hosted/README.md) and the Auriga environment in
-[environment.yml](../../environment.yml) and [requirements.lock.txt](../../requirements.lock.txt). The local
-offline estimate is described in [RoboColiseum integration](../development/robocoliseum.md#local-offline-estimate).
+[environment.yml](../../environment.yml) and [requirements.lock.txt](../../requirements.lock.txt). Local cases of
+the Season II task list for the local runner are described in
+[RoboColiseum integration](../development/robocoliseum.md#local-season-ii-cases).

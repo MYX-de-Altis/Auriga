@@ -235,7 +235,7 @@ simulator's files, with the local-estimation waiver. `python -m auriga.apps.robo
 per task and instance, the submission base section plus the robot's profile, `submission_compliance: true` and
 `submission_allow_unsandboxed_actor: true` (`--no-waiver` on a host where the sandbox starts), the served model in
 `case.budgets.model`, and a fresh grasp-memory directory per episode (the runner passes `<run>/memory`). See
-[RoboColiseum integration](../development/robocoliseum.md#local-offline-estimate).
+[RoboColiseum integration](../development/robocoliseum.md#local-season-ii-cases).
 
 ## Validation
 

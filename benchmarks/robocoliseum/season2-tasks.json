@@ -1,5 +1,5 @@
 {
-  "_doc": "RoboColiseum 2.0 Season II task list (50 tasks; Genie Sim 3.6 preset names). task: the preset config/<task>.yaml; sub_task: its benchmark.sub_task_name (llm_task folder; native runtimes: the native task name); family: crsemb | finemanip | wbc | dexmanip; runtime: the simulator behind the CoRobot socket (isaac, or the native libuipc, newton and mujoco runtimes). The local estimate ran instances 0, 1 and 2 of every task. Read by python -m auriga.apps.robocoliseum.season2.",
+  "_doc": "RoboColiseum 2.0 Season II task list (50 tasks; Genie Sim 3.6 preset names). task: the preset config/<task>.yaml; sub_task: its benchmark.sub_task_name (llm_task folder; native runtimes: the native task name); family: crsemb | finemanip | wbc | dexmanip; runtime: the simulator behind the CoRobot socket (isaac, or the native libuipc, newton and mujoco runtimes). instances: the instances planned for every task unless --instances is given. Read by python -m auriga.apps.robocoliseum.season2.",
   "instances": [0, 1, 2],
   "tasks": [
     {"short": "g2op-hang", "task": "g2op_crsemb_hang_cups_on_cup_tree", "sub_task": "hang_cups_on_cup_tree_g2_omnipicker", "family": "crsemb", "runtime": "isaac"},

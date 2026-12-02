@@ -75,15 +75,15 @@
 
 ### RoboColiseum 2.0 Season II
 
-本仓库的 RoboColiseum 代码就是 robocoliseum.ai 上托管榜单评测 `984582cd` 的代码（被评测版本 `59e0cb8`，`gpt-6.2-astra`，推理强度 `high`），以[托管模式](docs/development/robocoliseum-hosted.md)运行 Season II 提交配置（[`configs/robocoliseum-submission-s2.json`](configs/robocoliseum-submission-s2.json) 及其按机器人的 profile），去掉了该评测未开启的研究选项。该评测完成了全部 50 个任务，赛季分 **0.4231**，为四个榜单的平均。表中同时列出第一次 Season II 提交作对照：它运行的是较早版本，whole-body（wbc）会话只控制手臂，而本仓库代码的 wbc 任务同时控制底盘（[embodiment 路由](docs/development/robocoliseum-hosted.md#embodiment-routing)）；以及本地离线估计：50 个 Season II 任务各取实例 0、1、2（150 个回合），在本地 Genie Sim v3.7 仿真器上用 `gpt-6.2-astra` 由较早的开发版本运行，推理期间 Isaac 物理不暂停（仓库内的本地 runner 会暂停物理，因此重跑预计不会复现这些数字）；并非榜单分数。
+本仓库的 RoboColiseum 代码就是 robocoliseum.ai 上托管榜单评测 `984582cd` 的代码（被评测版本 `59e0cb8`，`gpt-6.2-astra`，推理强度 `high`），以[托管模式](docs/development/robocoliseum-hosted.md)运行 Season II 提交配置（[`configs/robocoliseum-submission-s2.json`](configs/robocoliseum-submission-s2.json) 及其按机器人的 profile），去掉了该评测未开启的研究选项。该评测完成了全部 50 个任务，赛季分 **0.4231**，为四个榜单的平均。
 
-| 榜单 | 评测 984582cd（本仓库代码） | 第一次提交（较早版本） | 本地离线估计 |
-| :--- | :---: | :---: | :---: |
-| Precision Manipulation（finemanip） | 0.6067 | 0.6025 | 0.690 |
-| Cross-Embodiment Transfer（crsemb） | 0.3706 | 0.3698 | 0.458 |
-| Whole-Body Coordination（wbc） | 0.5146 | 0.057 | 0.222 |
-| Dexterous Manipulation（dexmanip） | 0.2007 | 0.1809 | 0.239 |
-| **赛季（各榜平均）** | **0.4231** | 0.3025 | – |
+| 榜单 | 评测 984582cd |
+| :--- | :---: |
+| Precision Manipulation（finemanip） | 0.6067 |
+| Cross-Embodiment Transfer（crsemb） | 0.3706 |
+| Whole-Body Coordination（wbc） | 0.5146 |
+| Dexterous Manipulation（dexmanip） | 0.2007 |
+| **赛季（各榜平均）** | **0.4231** |
 
 `scripts/s2_identity_render.py` 检查每个所服务机器人的会话开头（任务提示、指令、工具、自我简报、机器人说明与回合配置）与 `59e0cb8` 渲染一致；[提交记录](docs/submission/robocoliseum-season2-984582cd.md)列出该评测运行了什么，以及如何重建和重跑。
 
@@ -238,7 +238,7 @@ mamba run -n Auriga python -m auriga.apps.replay.hd_replay --source-run runs/my-
 - [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md)：RoboCasa365 Target50 开发集，50 个任务 × `target` split 上的 seed 1–50（2,500 个 case；`partition-t340.json` 是已报告开发结果所用的 340 个 case 的评测分区）。需要 RoboCasa 后端配置（见 [RoboCasa365 复现](docs/development/robocasa.md)），不是官方榜单协议。
 - [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md)：官方 RoboCasa365 顺序协议，50 个 Target50 任务 × `pretrain` split 上 seed 7 的 50 个 trial（2,500 个 trial，每个任务一条队列链），使用 [`configs/robocasa-official.json`](configs/robocasa-official.json)；其报告只在协议完整时写出榜单 JSON。
 - [`robocasa365-target50-sequential-dev`](benchmarks/robocasa365-target50-sequential-dev/README.md)：该协议的开发 cell，50 个任务 × `target` split 上 seed 11 的 trial 0–2（150 个 trial）；从不作为榜单结果。
-- RoboColiseum Season II：case 生成器（`python -m auriga.apps.robocoliseum.season2`）为每个 Season II 任务（[`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)）及实例写出一个冻结的本地 runner case（[本地离线估计](docs/development/robocoliseum.md#local-offline-estimate)）。榜单任务改用[托管模式](docs/development/robocoliseum-hosted.md)。
+- RoboColiseum Season II：case 生成器（`python -m auriga.apps.robocoliseum.season2`）为每个 Season II 任务（[`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)）及实例写出一个冻结的本地 runner case（[本地 Season II case](docs/development/robocoliseum.md#local-season-ii-cases)）。榜单任务改用[托管模式](docs/development/robocoliseum-hosted.md)。
 
 会话恢复、交互控制、批量运行、报告与审计见 [Running Guide](docs/development/running.md)。
 
