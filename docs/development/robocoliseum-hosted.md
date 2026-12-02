@@ -55,7 +55,7 @@ group of any episode still alive (`HostedBackend.kill_remaining`, the episodes' 
 `killed_episode_groups` in `agent.json`): episodes run in their own sessions and would otherwise outlive the agent.
 
 `python -m auriga.apps.robocoliseum_hosted agent` refuses a state file that is not a regular file of mode 0600 (no
-group or other bits), and a websockets other than 15.x (`pip install 'auriga[hosted]'`); the launcher checks the mode
+group or other bits), and a websockets other than 15.x (`pip install -e '.[hosted]'`); the launcher checks the mode
 too.
 
 ## Session lifecycle
@@ -211,7 +211,9 @@ its route (transport recovery) while its frames get keepalive holds.
 - `--route-probe-429-down N` (default 0): N consecutive HTTP 429 probes count as one failed probe
   (`sustained_rate_limit`); without it 429 stays inconclusive.
 - Container: `AURIGA_FAILOVER_ROUTES=<route>[,<route>]` (with each route's base URL variable and
-  `/job/failover-<route>.key`). `deploy/robocoliseum-hosted/supervise_job.sh` restarts exited agents (passing
+  `/job/failover-<route>.key`). Route labels are generic: a label `<label>` (lower-case letters, digits, `_`) reads
+  `<LABEL>_BASE_URL` and `<LABEL>_API_KEY`, and `primary` reads `OPENAI_API_KEY`. The operator scripts take the job
+  state and agent directories from `AURIGA_JOBS_DIR` and `AURIGA_HOSTED_DIR` (defaults `~/jobs`, `~/hosted`). `deploy/robocoliseum-hosted/supervise_job.sh` restarts exited agents (passing
   `FAILOVER_ROUTES`; each alternate's probe is logged, and an alternate is given even when it fails
   now, because the agent gates it as above) and only alerts on running agents (`hosted_policy_unavailable`,
   route-down, silent and failure lines per `ALERT_INTERVAL_S`); it never restarts a running container.
@@ -447,8 +449,11 @@ scripts/robocoliseum_hosted.sh --state-file ~/jobs/job-123.env \
 Without the sandbox (host guard): export the episode tree and the policy-host native root, keep the official scripts
 outside both, and make everything else the guard lists unreachable for this user (other Genie checkouts, asset
 releases, earlier runs and archives, `.codex`, `.ssh`, credential files ...: `chmod 0` them, or run on a host or a
-user that has none). Start from a clean environment, so no shell or launcher process of this user holds the model
-key or the platform token, and pass the key as a file:
+user that has none). The exported episode tree has no RoboDojo task recipes: the export leaves out the 42 recipes
+of the vendored RoboProbe client and lists each under `removed` in `SUBMISSION_TREE.json`
+([submission compliance](../design/robocoliseum-submission-compliance.md#without-the-sandbox)). Start from a clean
+environment, so no shell or launcher process of this user holds the model key or the platform token, and pass the key
+as a file:
 
 ```bash
 python scripts/rc2_submission_tree.py --out ~/hosted/auriga-sub \
@@ -473,8 +478,8 @@ reaching either fails it (`discovery_incomplete`).
 - `--dry-run` runs only the configuration check.
 - `python -m auriga.apps.robocoliseum_hosted check ...` renders every served robot and starts nothing.
 - The launcher stays in the foreground until every agent has drained.
-- The official tunnel scripts need `websockets>=15,<16` and `msgpack` (pyproject extra `hosted`; the pinned
-  environment has websockets 15.0.1).
+- The official tunnel scripts need `websockets>=15,<16` and `msgpack`; the pyproject extra `hosted` pins both
+  (`msgpack==1.2.4`, the same pin as `requirements.lock.txt`; the pinned environment has websockets 15.0.1).
 - A development dry run without the sandbox: `--dry-run -- --allow-unsandboxed-actor` (`--dry-run` only: the agents
   refuse the flag).
 - Downlink: the 120 s answer limit includes the frame download, and by default no download time is estimated. The

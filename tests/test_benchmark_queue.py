@@ -104,7 +104,8 @@ class QueueCheck(unittest.TestCase):
                      mock.patch.object(queue, "run_queue", side_effect=run), \
                      mock.patch.object(experiment_hook, "notify_completion", return_value={"status": "sent"}) as notify:
                     self.assertEqual(queue.main(), result)
-                    notify.assert_called_once_with(output, another_thread if override else main_thread, codex="codex", remote=None, queue_stopped=True)
+                    notify.assert_called_once_with(output, another_thread if override else main_thread, codex="codex", remote=None, queue_stopped=True,
+                                                   transport_ready_timeout_s=120.0)
         binding.unlink()
         with mock.patch.object(queue.sys, "argv", argv), mock.patch.object(queue, "run_queue", return_value=0), \
              mock.patch.object(experiment_hook, "notify_completion") as notify:
@@ -137,7 +138,9 @@ class QueueCheck(unittest.TestCase):
                 self.assertEqual((actual_output, timeout), (output, 1800))
                 self.assertEqual(supplied["auriga_config"]["queue"]["wake_codex"], codex)
                 self.assertEqual(supplied["auriga_config"]["queue"]["wake_remote"], remote)
-                notify.assert_called_once_with(output, thread, codex=codex, remote=remote, queue_stopped=True)
+                # The default readiness window (--wake-transport-ready-timeout-s) is passed explicitly.
+                notify.assert_called_once_with(output, thread, codex=codex, remote=remote, queue_stopped=True,
+                                               transport_ready_timeout_s=120.0)
                 self.assertEqual(dict(os.environ), original_environment)
 
     def test_gpu_selection_and_missing_data(self):
@@ -537,8 +540,13 @@ time.sleep(.2)
         default = queue.Config().to_dict()
         self.assertEqual(queue.project_config_for_runtimes(default, [schema], omissions), default)
         self.assertEqual(omissions, [])
-        # A RoboColiseum snapshot carries it (and its sections); at their defaults each one is an audited omission.
-        carried = queue.Config.from_dict({"backend": {"environment": "robocoliseum"}}).to_dict()
+        # A RoboColiseum snapshot carries its own section, and a RoboColiseum policy-config.json also storage and the
+        # field (config.POLICY_CONFIG_KEPT_DEFAULTS); at their defaults each one is an audited omission.
+        robocoliseum = queue.Config.from_dict({"backend": {"environment": "robocoliseum"}})
+        queue.project_config_for_runtimes(robocoliseum.to_dict(), [schema], omissions)
+        self.assertEqual([item["key"] for item in omissions], ["robocoliseum"])
+        omissions = []
+        carried = robocoliseum.to_dict(keep=("storage", "model.route_failover"))
         queue.project_config_for_runtimes(carried, [schema], omissions)
         self.assertEqual(sorted(item["key"] for item in omissions), ["model.route_failover", "robocoliseum", "storage"])
         failover = queue.Config.from_dict({"model": {"route_failover": {"routes": ["alternate:A_BASE:A_API_KEY"]}}})

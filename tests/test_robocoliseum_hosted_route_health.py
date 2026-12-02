@@ -1,7 +1,8 @@
 """Hosted mode: model-route breaker, MODEL_SILENT, failed-launch sealing, native row timeouts.
 
 CPU only, loopback only: the probe runs against a local HTTP stand-in, never a model provider or the platform.
-The render test needs a Genie 3.6 checkout (AURIGA_GENIE36_ROOT).
+The render test needs a Genie 3.6 checkout (AURIGA_GENIE36_ROOT). Without msgpack (the `robocoliseum`/`hosted`
+extras) every test here is skipped (setUpModule).
 """
 import asyncio
 from dataclasses import replace
@@ -20,18 +21,25 @@ import time
 import unittest
 from unittest import mock
 
-from auriga.apps.robocoliseum_hosted.agent import _run_until_drain_or_pause
 from auriga.apps.robocoliseum_hosted.episode import Settings
 from auriga.apps.robocoliseum_hosted.route_health import (PAUSE_EXIT_CODE, RouteHealth, episode_transport_report,
                                                           responses_probe)
-from auriga.apps.robocoliseum_hosted.session import episode_model
 from auriga.apps.robocoliseum_hosted.routing import TaskIndex
-from auriga.apps.robocoliseum_hosted.session import SILENT_WINDOW, HostedBackend
-from test_robocoliseum_hosted_mode import FAKE, g2_request, pack, unpack
+from test_robocoliseum_hosted_mode import FAKE, HAVE_MSGPACK, MSGPACK_EXTRA, g2_request, pack, unpack
+
+if HAVE_MSGPACK:  # session (and agent, which imports it) import msgpack at module level
+    from auriga.apps.robocoliseum_hosted.agent import _run_until_drain_or_pause
+    from auriga.apps.robocoliseum_hosted.session import episode_model
+    from auriga.apps.robocoliseum_hosted.session import SILENT_WINDOW, HostedBackend
 
 ROOT = Path(__file__).resolve().parents[1]
 GENIE = os.environ.get("AURIGA_GENIE36_ROOT")
 KEY = "sk-test-not-a-real-key"
+
+
+def setUpModule():
+    if not HAVE_MSGPACK:
+        raise unittest.SkipTest(MSGPACK_EXTRA)
 
 
 class _Provider(BaseHTTPRequestHandler):

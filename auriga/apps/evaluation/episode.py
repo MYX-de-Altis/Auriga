@@ -83,17 +83,6 @@ def runtime_protocol(harness):
     return declared if isinstance(declared, str) and declared else DEFAULT_RUNTIME_PROTOCOL
 
 
-def declared_terminal_authority(harness, terminal):
-    """``terminal`` (an ended native terminal record) with the authority its backend declares for terminals that
-    name none (factory.native_terminal_authority; RoboColiseum ``robodojo_environment``), which
-    scoring.terminal_authority then uses; any other record unchanged."""
-    if not isinstance(terminal, dict) or terminal.get("ended") is not True or "authority" in terminal:
-        return terminal
-    from ...robot.backends.factory import native_terminal_authority
-    authority = native_terminal_authority(_environment(harness))
-    return terminal if authority is None else dict(terminal, authority=authority)
-
-
 def continuation_policy(workbench):
     """The run's ContinuationPolicy (``workbench.continuation_policy``); the historical text and budget wording when
     the owner fixed none (test fakes and pre-policy owners)."""
@@ -312,7 +301,6 @@ def episode_summary(store, identity, session, harness, *, benchmark, final_statu
     if verdict is not None:
         # Compliant condition: the verdict the ended native terminal recorded (scoring.terminal_verdict).
         result["native_verdict"] = verdict
-    result["native_episode"] = declared_terminal_authority(harness, result["native_episode"])
     trial = store.read_state("runtime", "trial_protocol")
     if isinstance(trial, dict):
         # A sequential trial's observer record (Harness.finish_trial): its index and reset ordinal, the snapshots in and

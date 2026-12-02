@@ -131,8 +131,11 @@ class WorkbenchHookTests(unittest.IsolatedAsyncioTestCase):
                          ["agentview", "agentview_right", "wrist"])
         self.assertEqual(manifest["capabilities"]["observer_video"], True)
         self.assertEqual(manifest["actor_information_policy"], "robocasa-rgb-proprio-world-map-no-task-truth-v1")
+        # lift_masks, the object_table worker query, reads the same depth world map and is listed with the world-point
+        # reads (manifest audit only: the label above and every model-visible byte are unchanged).
         self.assertEqual(manifest["actor_information_disclosure"],
-                         dict(privileged_task_queries=[], world_map_queries=["back_project_batch", "query_world_map"]))
+                         dict(privileged_task_queries=[],
+                              world_map_queries=["back_project_batch", "query_world_map", "lift_masks"]))
         self.assertEqual(manifest["grasp_memory_check"],
                          dict(grasp_memory_dir=workbench.config.features.grasp_memory_dir, state="absent",
                               policy="fresh_per_episode"))

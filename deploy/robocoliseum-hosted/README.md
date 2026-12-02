@@ -7,7 +7,7 @@ container is the OS boundary that the guard alone cannot give. Its filesystem is
 
 | Path | What it holds |
 | --- | --- |
-| `/opt/auriga` | `scripts/rc2_submission_tree.py --out` export: `SUBMISSION_TREE.json`, no `HARNESS_PRIVATE`, read-only |
+| `/opt/auriga` | `scripts/rc2_submission_tree.py --out` export: `SUBMISSION_TREE.json`, no `HARNESS_PRIVATE`, no RoboDojo task recipes, read-only |
 | `/opt/genie-policy-root` | `--native-out` policy-host root: `app/robot_cfg`, `utils/IK-SDK`, presets reduced to `task_name`/`sub_task_name` |
 | `/opt/official-scripts` | official `challenge-route-inference/scripts` (`tunnel_client.py`, `agent_identity.py`, `common.py` ...) |
 | `/usr/local/lib/python3.12/site-packages` | dependencies of the pinned Auriga environment (`requirements.lock.txt`, websockets 15.0.1, ik_solver 0.4.3). Auriga itself is not installed |
@@ -35,6 +35,12 @@ docker build --network host --build-arg AURIGA_REV=$(git rev-parse HEAD) \
 `prepare_context.sh` checks that the environment's site-packages match every pin in the lock file. It copies them
 without the editable Auriga install (its finder points at a host checkout), pip, wheel and bytecode. The image
 build is offline: nothing is installed from a package index during the build.
+
+The export leaves out the RoboDojo task recipes of the vendored RoboProbe client
+([submission compliance](../../docs/design/robocoliseum-submission-compliance.md#without-the-sandbox)) and refuses a
+`--rev` whose reference client still checks every vendored file, since that revision's model proxy would fail at
+start without them. Build the image of such a revision, such as 59e0cb8 (evaluation `984582cd`), from a checkout of
+it with its own `prepare_context.sh`; that image contains the recipes, as the evaluated one did.
 
 The image is about 1.3 GB on disk (342 MB compressed). To move it to another host, run `docker save
 auriga-rc-hosted:<tag> | ssh <host> docker load`.
@@ -71,7 +77,8 @@ The owner logs in and creates the job with the official skills (`challenge-*`). 
 creates a job. Start the agents only after the job exists, from the job's state file (`JOB_UUID`, `JOB_TOKEN`,
 `TUNNEL_ENDPOINT`, `PARALLELISM`).
 
-For each agent `i` (`0 .. K-1`, with `K <= PARALLELISM`):
+For each agent `i` (`0 .. K-1`, with `K <= PARALLELISM`), here with the directories `start_job.sh` uses by default
+(`AURIGA_HOSTED_DIR=~/hosted`, `AURIGA_JOBS_DIR=~/jobs`):
 
 ```bash
 J=$HOME/hosted/job-123/agent-$i; mkdir -p $J/job $J/runs $J/ids
@@ -89,13 +96,17 @@ docker run -d --name auriga-hosted-job123-$i --restart no \
 
 - Model routes (`AURIGA_MODEL_ROUTE`; the key of that route goes in `model.key`). Every route serves the same
   episode config (`gpt-6.2-astra`, effort high, Responses API), and the route probe tests exactly that on the chosen
-  route:
+  route. A route label is lower-case letters, digits and `_`, starting with a letter. Route `<label>` takes its base
+  URL from `<LABEL>_BASE_URL` (the label upper-cased) and its key variable is `<LABEL>_API_KEY`, except `primary`,
+  whose key variable is `OPENAI_API_KEY`. The label selects only these variables and is recorded as `model_route`;
+  it changes nothing the episodes do. For example:
 
   | Route | `-e` flags | Key in `model.key` |
   | --- | --- | --- |
   | relay1 (image default) | `-e RELAY1_BASE_URL=<route base URL>` | `RELAY1_API_KEY` |
   | primary | `-e AURIGA_MODEL_ROUTE=primary -e PRIMARY_BASE_URL=<route base URL>` | `OPENAI_API_KEY` |
   | relay2 | `-e AURIGA_MODEL_ROUTE=relay2 -e RELAY2_BASE_URL=<route base URL>` | `RELAY2_API_KEY` |
+  | any other `<label>` | `-e AURIGA_MODEL_ROUTE=<label> -e <LABEL>_BASE_URL=<route base URL>` | `<LABEL>_API_KEY` |
 
   The relay2 `docker run` line, otherwise identical to the one above:
 
@@ -115,23 +126,28 @@ docker run -d --name auriga-hosted-job123-$i --restart no \
   entry point passes `--model-route <route>`, which is recorded in `agent.json`, every `hosted-session.json` (per
   episode) and every replay package (`model_route`), so each record shows which route served it. With
   `--network host` the container reaches the host's loopback relays and the platform tunnel.
-- [`start_job.sh`](start_job.sh) (installed on the operator host as `~/hosted/start_job.sh`) does all of this per
-  agent: `start_job.sh <JOB prefix> <TAG> <ROUTE> [AGENTS]`, one route (`relay1`, `primary` or `relay2`) for every
-  agent of that start. It needs `AURIGA_OPERATOR_ROOT` (the operator's working directory), `AURIGA_PYTHON` (the Auriga
-  environment's interpreter) and the base URL variable of each route it uses (`RELAY1_BASE_URL`, `PRIMARY_BASE_URL`,
-  `RELAY2_BASE_URL`) in its environment, and stops with a message naming the missing one. It writes the key file
-  `~/hosted/<ROUTE>.key` (0600, from the operator profile through a file descriptor, never echoed or evaluated; each
-  agent gets its own copy, which it seals), starts the replay collector (from the image's own Auriga tree, copied to
-  `$AURIGA_OPERATOR_ROOT/hosted-collector/<TAG>`) and one container per agent with `--replay-export` and
-  `--replay-thumbnails first` (`REPLAY_THUMBNAILS=off|first|all`). It refuses to run while any
+- [`start_job.sh`](start_job.sh) (installed on the operator host, for example as `~/hosted/start_job.sh`) does all of
+  this per agent: `start_job.sh <JOB prefix> <TAG> <ROUTE> [AGENTS]`, one route label (`relay1`, `primary`, `relay2`
+  or another label, as above) for every agent of that start. It needs `AURIGA_OPERATOR_ROOT` (the operator's working
+  directory), `AURIGA_PYTHON` (the Auriga environment's interpreter) and the base URL variable of each route it uses
+  (`<LABEL>_BASE_URL`: `RELAY1_BASE_URL`, `PRIMARY_BASE_URL`, `RELAY2_BASE_URL` ...) in its environment, and stops
+  with a message naming the missing one. `AURIGA_JOBS_DIR` (default `~/jobs`) holds the job state files
+  (`job-<JOB>.env`) and `AURIGA_HOSTED_DIR` (default `~/hosted`) the key files, the agent directories
+  (`job-<JOB>/agent-<i>/`) and the replay packages; both are absolute paths without white space, and the latter's file
+  system needs `MIN_FREE_GB` (default 50) GB free. It writes the key file `$AURIGA_HOSTED_DIR/<ROUTE>.key` (0600,
+  from the operator profile's `<LABEL>_API_KEY`, or `OPENAI_API_KEY` for `primary`, through a file descriptor, never
+  echoed or evaluated; each agent gets its own copy, which it seals), starts the replay collector (from the image's
+  own Auriga tree, copied to `$AURIGA_OPERATOR_ROOT/hosted-collector/<TAG>`) and one container per agent with
+  `--replay-export` and `--replay-thumbnails first` (`REPLAY_THUMBNAILS=off|first|all`). It refuses to run while any
   `auriga-hosted-job<JOB>-<i>` container is running, so a live job's directories, sealed files, keys and collector
   are never touched. `FAILOVER_ROUTES=relay2` gives every agent in-episode failover alternates (key in
   `/job/failover-<route>.key`, `AURIGA_FAILOVER_ROUTES`; each alternate is probed once and the result printed), and
   `AGENT_ARGS="--mujoco-timeout-s-per-row 2.5"` adds agent flags; [`supervise_job.sh`](supervise_job.sh)
-  (which needs `AURIGA_PYTHON` and `AURIGA_CHECKOUT`, a checkout for its route probes) takes the same two variables,
-  so a restarted agent keeps them. Both default to empty (the earlier behaviour). Without the supervisor, check the
-  route first (`python -m auriga.apps.robocoliseum_hosted.route_health --base <url> --key-file <file>`, the same
-  request as the agent's probe). To change the route, stop the job's agents (`docker stop -t 700 ...`), then start
+  (which needs `AURIGA_PYTHON` and `AURIGA_CHECKOUT`, a checkout for its route probes, and reads the same
+  `AURIGA_HOSTED_DIR`) takes the same two variables, so a restarted agent keeps them. Both default to empty (the
+  earlier behaviour). Without the supervisor, check the route first (`python -m
+  auriga.apps.robocoliseum_hosted.route_health --base <url> --key-file <file>`, the same request as the agent's
+  probe). To change the route, stop the job's agents (`docker stop -t 700 ...`), then start
   again with the new route; an agent that exited 3 (route-down pause) is restarted the same way.
 - The entry point passes `--host-file-guard`, `--profiles`, the submission config
   `configs/robocoliseum-submission-s2.json`, `--api-key-file /job/model.key` and `--state-dir /ids`. Further agent
@@ -164,9 +180,9 @@ docker run -d --name auriga-hosted-job123-$i --restart no \
 
 `agent --replay-export unix:///replay/collector.sock` (default off; `start_job.sh` sets it) posts one package per
 finished episode, a debugging record of its requests and replies, to a host collector (`python -m
-auriga.apps.robocoliseum_hosted.replay collect --out ~/hosted/replay/<JOB> --socket agent-<i>=<dir>/collector.sock
-...`). A package (`<utc>-agent-<i>-s<session>-e<episode>
--<session id>.json.zst`, plus `index.jsonl`) holds the routing (request `task_name`, the resolved Auriga `run.task`
+auriga.apps.robocoliseum_hosted.replay collect --out $AURIGA_HOSTED_DIR/replay/<JOB> --socket
+agent-<i>=<dir>/collector.sock ...`, default `~/hosted/replay/<JOB>`). A package
+(`<utc>-agent-<i>-s<session>-e<episode>-<session id>.json.zst`, plus `index.jsonl`) holds the routing (request `task_name`, the resolved Auriga `run.task`
 preset, embodiment, runtime), the model and its route, what the requests say about the episode (`task_name`,
 `episode_idx`, `prompt`, robot), per frame the request state without images (joint, end-effector, chassis states;
 camera sizes; calibration of the first frame), the exact reply bytes and their kind (episode answer, keepalive,
@@ -217,10 +233,13 @@ watchdog closes the socket at that deadline whatever the collector does. The out
   boundary is not. A bridge network that only allows the relay and the tunnel would close it.
 - The host guard does not walk `/usr` (outside `/usr/local`), `/etc` or `/var`. In the image these are the Debian base
   only, and the build adds nothing there except the entry point under `/usr/local/bin`.
-- `third_party/roboprobe` (exported unchanged, because every episode's model proxy imports it) holds RoboDojo task
-  recipes (`recipes/*.md`, e.g. `stack_bowls`, `match_and_pick_from_conveyor`). They are RoboDojo text, not Genie
-  checker content, but they are task-keyed and readable to the actor. They are recipes for RoboDojo tasks and are
-  unrelated to the Genie tasks that share some of their names.
+- `third_party/roboprobe` is exported unchanged (every episode's model proxy imports it) except its 42 RoboDojo task
+  recipes (`RoboDojo_Agent_L3_Inspect/recipes/*.md`: the RoboDojo wiki's description and scoring ladder per task,
+  six with extra notes; `match_and_pick_from_conveyor` and `stack_bowls` carry Season II task names), which the export
+  leaves out and the guard refuses wherever it can reach them. The 59e0cb8 image of evaluation `984582cd` contained
+  them, readable by the unsandboxed actor; rebuilding that image with 59e0cb8's own scripts reproduces this. The
+  actors' session records of that evaluation show no actor reading them
+  ([submission compliance](../../docs/design/robocoliseum-submission-compliance.md#without-the-sandbox)).
 - The native root is cut from the Genie v3.7 checkout given to `prepare_context.sh`, and the hosted task inventory
   may differ. An unmatched task name falls back to `<prefix><task_name>` (hosted mode doc).
 - The official scripts are the copy given to `prepare_context.sh --official` (sha256 in `official-scripts.sha256` of

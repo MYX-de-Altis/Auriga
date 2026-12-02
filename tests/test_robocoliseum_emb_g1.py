@@ -118,7 +118,7 @@ class G1SpecTests(unittest.TestCase):
     def test_config_accepts_the_g1_switches_and_fails_closed(self):
         from auriga.core.config import Config, ConfigError
         from auriga.robot.backends.robocoliseum import embodiment
-        rc = Config.from_dict({"robocoliseum": G1_RC}).robocoliseum
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": G1_RC}).robocoliseum
         self.assertIs(embodiment.active_spec(rc), self.spec())
         self.assertEqual(embodiment.ee_type(rc), "zhiyuan_gripper_omnipicker")
         self.assertIsNone(embodiment.gripper_wire(rc))
@@ -130,7 +130,7 @@ class G1SpecTests(unittest.TestCase):
                                ({"ik_alternatives": True}, "ik_alternatives_unavailable_on_profile"),
                                ({"pinch_point": True}, "pinch_point")):
             with self.subTest(change=change), self.assertRaisesRegex(ConfigError, reason):
-                Config.from_dict({"robocoliseum": {**G1_RC, **change}})
+                Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {**G1_RC, **change}})
 
     def test_season2_submission_config_with_the_g1_profile(self):
         """The shipped base + G1 profile builds; the base section alone on G1 fails closed."""
@@ -141,7 +141,8 @@ class G1SpecTests(unittest.TestCase):
         rc = Config.from_dict(document, base=REPO / "configs").robocoliseum
         self.assertEqual(rc.embodiment_profile, "g1_omnipicker")
         with self.assertRaises(ConfigError):
-            Config.from_dict({"robocoliseum": {**base["robocoliseum"], **G1_RC}}, base=REPO / "configs")
+            Config.from_dict({"backend": {"environment": "robocoliseum"},
+                              "robocoliseum": {**base["robocoliseum"], **G1_RC}}, base=REPO / "configs")
 
 
 class G1WireTests(unittest.TestCase):
@@ -206,7 +207,8 @@ class G1WireTests(unittest.TestCase):
     def test_tool_definition(self):
         from auriga.core.config import Config
         from auriga.runtime.actions.robocoliseum import definition
-        properties = definition(Config.from_dict({"robocoliseum": G1_RC}).robocoliseum)["inputSchema"]["properties"]
+        properties = definition(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                  "robocoliseum": G1_RC}).robocoliseum)["inputSchema"]["properties"]
         stage = properties["stages"]["items"]["properties"]
         self.assertEqual((stage["q_rad"]["minItems"], stage["q_rad"]["maxItems"]), (7, 7))
         self.assertIn("[0.0, 0.0, 0.14308]", stage["tool_offset_local_m"]["description"])
@@ -311,7 +313,8 @@ class G1BindingTests(unittest.TestCase):
         self.assertIn("idx10_arm_base_joint", names)
         from auriga.core.config import Config
         from auriga.robot.backends.robocoliseum.embodiments import control_files
-        rc = Config.from_dict({"robocoliseum": {**G1_RC, "ik_solver_config": str(GOAL_YAML)}}).robocoliseum
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                               "robocoliseum": {**G1_RC, "ik_solver_config": str(GOAL_YAML)}}).robocoliseum
         files = control_files(rc, root)
         self.assertEqual(files["ik_urdf"], kinematics.urdf_path)
         self.assertEqual(files["ik_solver_config"], GOAL_YAML)
@@ -361,7 +364,7 @@ class G1BackendTests(unittest.TestCase):
         from auriga.robot.backends.robocoliseum.embodiments import spec
         from auriga.robot.backends.robocoliseum.protocol import Bridge
         g1 = spec("g1_omnipicker")
-        config = Config.from_dict({"robocoliseum": G1_RC})
+        config = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": G1_RC})
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         bridge = Bridge()

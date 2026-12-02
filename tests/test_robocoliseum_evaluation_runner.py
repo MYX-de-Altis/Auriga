@@ -37,7 +37,8 @@ class PolicyCommandTests(unittest.TestCase):
         (sdk/"G2_NO_GRIPPER.urdf").write_text("<robot/>\n")
         self.case["deployment_files"] = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (control, sdk/"g2_solver.yaml", sdk/"G2_NO_GRIPPER.urdf")}
-        template.write_text(json.dumps({"model":{"native_memories":True,"max_completed_responses":180},
+        template.write_text(json.dumps({"backend":{"environment":"robocoliseum"},
+            "model":{"native_memories":True,"max_completed_responses":180},
             "features":{"grasp_memory_dir":"/shared/memory"},
             "robocoliseum":{"control_binding":str(control),"ik_sdk":str(sdk)}}))
         self.case["policy"].update(config=str(template), config_snapshot=json.loads(template.read_text()),
@@ -50,6 +51,13 @@ class PolicyCommandTests(unittest.TestCase):
         self.assertFalse(config["model"]["native_memories"])
         self.assertEqual(config["features"]["grasp_memory_dir"], str(self.run / "memory"))
         self.assertEqual(config["run"]["gpu"], 5)
+        # Storage and route failover are written at their defaults (config.POLICY_CONFIG_KEPT_DEFAULTS), in place:
+        # the gateway layers configs/auriga*.json under this file.
+        from auriga.core.config import ModelConfig, StorageConfig
+        self.assertEqual(list(config)[-1], "storage")
+        self.assertEqual(config["storage"], StorageConfig().to_dict())
+        self.assertEqual(list(config["model"])[-1], "route_failover")
+        self.assertEqual(config["model"]["route_failover"], ModelConfig().route_failover.to_dict())
         control.write_text("changed")
         with self.assertRaisesRegex(ValueError, "control_file_changed"):
             policy_command(self.case, self.run, {})
@@ -68,7 +76,8 @@ class PolicyCommandTests(unittest.TestCase):
         (sdk/"G2_NO_GRIPPER.urdf").write_text("<robot/>\n")
         self.case["deployment_files"] = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (control, sdk/"g2_solver.yaml", sdk/"G2_NO_GRIPPER.urdf")}
-        template.write_text(json.dumps({"model":{"codex_home":"/old/relay-provider"},
+        template.write_text(json.dumps({"backend":{"environment":"robocoliseum"},
+            "model":{"codex_home":"/old/relay-provider"},
             "robocoliseum":{"control_binding":str(control),"ik_sdk":str(sdk)}}))
         self.case["policy"].update(config=str(template), config_snapshot=json.loads(template.read_text()),
             config_sha256=hashlib.sha256(template.read_bytes()).hexdigest(), model_route="environment",
@@ -100,7 +109,8 @@ class PolicyCommandTests(unittest.TestCase):
         self.case['condition'] = 'auriga'
         self.case['native_robot_config'] = 'G2_omnipicker_scoop.json'
         template = self.root / 'config.json'
-        value = {'robocoliseum': {'native_robot_config': 'G2_omnipicker.json'}}
+        value = {'backend': {'environment': 'robocoliseum'},
+                 'robocoliseum': {'native_robot_config': 'G2_omnipicker.json'}}
         template.write_text(json.dumps(value))
         self.case['policy'].update(config=str(template), config_snapshot=value,
             config_sha256=hashlib.sha256(template.read_bytes()).hexdigest())
@@ -287,7 +297,8 @@ class SourceBindingTests(unittest.TestCase):
             (sdk / "g2_solver.yaml").write_text("solver: original\n")
             (sdk / "G2_NO_GRIPPER.urdf").write_text("<robot/>\n")
             template = Path(case["policy"]["config"])
-            template.write_text(json.dumps({"robocoliseum": {"control_binding": str(control), "ik_sdk": str(sdk)}}))
+            template.write_text(json.dumps({"backend": {"environment": "robocoliseum"},
+                                            "robocoliseum": {"control_binding": str(control), "ik_sdk": str(sdk)}}))
             case["policy"].update(config_snapshot=json.loads(template.read_text()),
                                   config_sha256=hashlib.sha256(template.read_bytes()).hexdigest())
             from auriga.apps.robocoliseum.protocol import auriga_control_files

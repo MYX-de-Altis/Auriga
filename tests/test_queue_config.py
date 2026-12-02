@@ -1,4 +1,6 @@
 """Unified configuration crosses queue boundaries without consulting changed files."""
+import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -10,6 +12,9 @@ from auriga.apps.evaluation.sandbox_preflight import SandboxPreflightError
 from auriga.core.config import Config
 from auriga.core.observation_policy import ACTOR_PROFILE, DEPTH_ACTOR_PROFILE
 from scripts import benchmark_group, benchmark_queue as queue, install_library_service
+from test_config import robocasa_file
+
+THREAD = "01900000-0000-7000-8000-000000000001"
 
 
 class QueueConfigTests(unittest.TestCase):
@@ -180,6 +185,28 @@ class QueueConfigTests(unittest.TestCase):
         launch.assert_not_called()
         self.assertFalse(output.exists())
 
+    def test_queue_refuses_a_checkout_that_declares_a_robocoliseum_setting_this_tree_lacks(self):
+        # The same refusal keyed on the configured environment's section, here for a gateway-launched RoboColiseum
+        # case; a queue of another environment sends no RoboColiseum settings and runs on that checkout.
+        source = (Path(__file__).parents[1] / "auriga/core/config.py").read_text()
+        anchor = "    control_binding: str | None = option(path=True)\n"
+        self.assertEqual(source.count(anchor), 1)
+        self.assertNotIn("extra_setting", source)
+        (Path(self.case["cwd"]) / "auriga/core/config.py").write_text(
+            source.replace(anchor, anchor + "    extra_setting: bool = False\n"))
+        config = Config.from_dict({"backend": {"environment": "robocoliseum"}})
+        output = self.root / "extra-setting"
+        with patch.object(queue, "sample_gpus") as sample, patch.object(queue.subprocess, "Popen") as launch, \
+                self.assertRaisesRegex(ValueError, r"unified_config_incompatible:robocoliseum\.extra_setting$"):
+            queue.run_queue(queue.configured_manifest({"cases": [self.case]}, config), output)
+        sample.assert_not_called()
+        launch.assert_not_called()
+        self.assertFalse(output.exists())
+        with patch.object(queue, "sample_gpus", return_value={"gpus": [], "error": None}):
+            queue.run_queue(queue.configured_manifest({"cases": [self.case]}, Config()), self.root / "robodojo",
+                            wait_timeout_s=.001)
+        self.assertTrue((self.root / "robodojo/config.json").is_file())
+
     def test_unreviewed_schema_drift_fails_closed_even_at_default(self):
         current = Config().to_dict()
         schema = queue.runtime_config_schema(Path(__file__).parents[1])
@@ -219,6 +246,7 @@ class QueueConfigTests(unittest.TestCase):
         self.assertFalse(output.exists())
         (config,), keywords = check.call_args
         self.assertTrue(config.features.sandbox_enabled)
+        self.assertIs(keywords["strict"], False)                    # RoboDojo: compatible admission
         # The case's checkout and the parent of its run directory (other episodes) are hidden paths of the probe.
         self.assertTrue({Path(self.case["cwd"]), self.root} <= set(keywords["hidden_paths"]))
 
@@ -233,6 +261,25 @@ class QueueConfigTests(unittest.TestCase):
         self.assertFalse(check.call_args.args[0].features.sandbox_package_egress)
         self.assertEqual(json.loads((output / "config.json").read_text())["sandbox_preflight"], [report])
         self.assertEqual(json.loads((output / "state.json").read_text())["scheduling"]["sandbox_preflight"], [report])
+
+    def test_compliance_queue_keeps_strict_admission(self):
+        # The RoboCasa reproduction condition (policy_observations_v2) is admitted only by the strict preflight; a
+        # sandboxed RoboDojo queue also accepts AgentSandbox's rootful fallback, recorded as reported.
+        fallback = {"status": "passed", "strict": False, "user_namespace": False, "rootful_fallback": True}
+        with patch("auriga.apps.evaluation.sandbox_preflight.sandbox_preflight", return_value=fallback) as check, \
+                patch.object(queue, "sample_gpus", return_value={"gpus": [], "error": None}):
+            queue.run_queue(self.sandboxed_manifest(), self.root / "robodojo", wait_timeout_s=.001)
+            self.assertIs(check.call_args.kwargs["strict"], False)
+            self.assertEqual(json.loads((self.root / "robodojo/config.json").read_text())["sandbox_preflight"],
+                             [fallback])
+            group = "robocasa365-target50-dev"
+            manifest = benchmark_group.build_manifest(
+                group, self.root / "runs", config=robocasa_file("robocasa-dev.json", self.root),
+                partition=dict(group_id=group, partition_id="one", blocks=[dict(tasks=["OpenDrawer"], seeds=[2])]))
+            queue.run_queue(manifest, self.root / "robocasa", wait_timeout_s=.001)
+        self.assertEqual(check.call_count, 2)
+        self.assertIs(check.call_args.kwargs["strict"], True)
+        self.assertEqual(check.call_args.args[0].robocasa.compliance, "policy_observations_v2")
 
     def test_unsandboxed_queue_runs_no_preflight(self):
         output = self.root / "plain"
@@ -433,6 +480,68 @@ class QueueConfigTests(unittest.TestCase):
                 patch("scripts.experiment_hook.notify_completion") as notify:
             self.assertEqual(queue.main(), 0)
         notify.assert_not_called()
+
+    def queue_cli(self, *options):
+        """queue.main with a wake thread and ``options``; run_queue and the notification are stubbed. Returns
+        (exit status or SystemExit, run_queue mock, notify_completion mock, stderr)."""
+        path, manifest_path = self.root / "config.json", self.root / "manifest.json"
+        path.write_text(json.dumps({"queue": {}}))
+        manifest_path.write_text(json.dumps({"cases": [self.case]}))
+        stderr = io.StringIO()
+        with patch.object(queue.sys, "argv", ["queue", str(manifest_path), "--config", str(path),
+                                              "--output", str(self.root / "output"), "--wake-thread", THREAD,
+                                              *options]), \
+                patch.object(queue, "WAKE_THREAD_FILE", self.root / "thread"), \
+                patch.object(queue, "EXPERIMENT_SETTINGS", self.root / "missing.json"), \
+                patch.object(queue, "run_queue", return_value=0) as run, \
+                patch("scripts.experiment_hook.notify_completion", return_value={"status": "sent"}) as notify, \
+                contextlib.redirect_stderr(stderr):
+            try:
+                result = queue.main()
+            except SystemExit as error:
+                result = error
+        return result, run, notify, stderr.getvalue()
+
+    def test_wake_transport_readiness_window_defaults_to_120_s_and_can_be_set_or_turned_off(self):
+        for options, expected in (((), 120.0), (("--wake-transport-ready-timeout-s", "7.5"), 7.5),
+                                  (("--wake-transport-ready-timeout-s", "off"), None)):
+            with self.subTest(options=options):
+                result, run, notify, _ = self.queue_cli(*options)
+                self.assertEqual(result, 0)
+                run.assert_called_once()
+                self.assertEqual(notify.call_args.args[:2], (self.root / "output", THREAD))
+                self.assertEqual(notify.call_args.kwargs["transport_ready_timeout_s"], expected)
+        for value in ("0", "121", "nan", "never"):
+            with self.subTest(value=value):
+                result, run, notify, stderr = self.queue_cli("--wake-transport-ready-timeout-s", value)
+                self.assertIsInstance(result, SystemExit)
+                self.assertIn("expected 'off' or seconds in (0, 120]", stderr)
+                run.assert_not_called()
+
+    def test_wake_remote_the_readiness_probe_cannot_reach_is_refused_before_the_queue_runs(self):
+        for remote in ("http://127.0.0.1:1/", "ws://user:secret@127.0.0.1:1"):
+            with self.subTest(remote=remote):
+                result, run, notify, stderr = self.queue_cli("--wake-remote", remote)
+                self.assertIsInstance(result, SystemExit)
+                self.assertIn("completion_remote_requires_unix_or_websocket", stderr)
+                run.assert_not_called()
+                notify.assert_not_called()
+        # Without the readiness probe the native CLI alone judges the endpoint, as before the probe existed.
+        result, run, notify, _ = self.queue_cli("--wake-remote", "http://127.0.0.1:1/",
+                                                "--wake-transport-ready-timeout-s", "off")
+        self.assertEqual(result, 0)
+        self.assertEqual(notify.call_args.kwargs["remote"], "http://127.0.0.1:1/")
+        self.assertIsNone(notify.call_args.kwargs["transport_ready_timeout_s"])
+
+    def test_live_parallelism_update_takes_no_wake_option(self):
+        stderr = io.StringIO()
+        with patch.object(queue.sys, "argv", ["queue", "--output", str(self.root / "output"), "--set-max-parallel",
+                                              "2", "--wake-transport-ready-timeout-s", "off"]), \
+                patch.object(queue, "set_max_parallel") as update, contextlib.redirect_stderr(stderr), \
+                self.assertRaises(SystemExit):
+            queue.main()
+        update.assert_not_called()
+        self.assertIn("--set-max-parallel accepts only --output", stderr.getvalue())
 
     def test_recovery_rejects_changed_configuration_snapshot_before_gpu_admission(self):
         manifest = queue.configured_manifest({"cases": [self.case]}, self.config)

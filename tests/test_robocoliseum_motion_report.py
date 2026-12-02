@@ -79,7 +79,7 @@ class YawKinematics(ModelKinematics):
 def make_backend(test, kinematics=None, payload=None, bridge=None, **rc):
     temporary = tempfile.TemporaryDirectory()
     test.addCleanup(temporary.cleanup)
-    config = Config.from_dict({"robocoliseum": rc})
+    config = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": rc})
     bridge = bridge or Bridge()
     bridge.connect()
     bridge.receive(payload or request())
@@ -134,13 +134,15 @@ class DefaultsTests(unittest.TestCase):
 
     def test_pinch_point_is_ctek_only_and_gap_band_is_ordered(self):
         with self.assertRaisesRegex(ConfigError, "pinch_point_is_g2_crsb_90d_only"):
-            Config.from_dict({"robocoliseum": {"pinch_point": True}})
-        Config.from_dict({"robocoliseum": {**CRSB, "pinch_point": True}})
+            Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {"pinch_point": True}})
+        Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {**CRSB, "pinch_point": True}})
         with self.assertRaisesRegex(ConfigError, "grasp_thin_gap_rad_below"):
-            Config.from_dict({"robocoliseum": {"grasp_empty_gap_rad": .1, "grasp_thin_gap_rad": .05}})
+            Config.from_dict({"backend": {"environment": "robocoliseum"},
+                              "robocoliseum": {"grasp_empty_gap_rad": .1, "grasp_thin_gap_rad": .05}})
 
     def test_eef_reference_schema_is_absent_without_pinch_point(self):
-        rc = Config.from_dict({"robocoliseum": {"ik_alternatives": True}}).robocoliseum
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                               "robocoliseum": {"ik_alternatives": True}}).robocoliseum
         props = motion_extensions.schema_properties(rc)
         self.assertNotIn("eef_reference", props)
         self.assertIn("max_alternatives", props)
@@ -202,7 +204,8 @@ class GraspSettleTests(unittest.TestCase):
 
 
 class GraspOutcomeTests(unittest.TestCase):
-    settings = motion_report.Settings(Config.from_dict({"robocoliseum": {"grasp_outcome_receipts": True}}).robocoliseum)
+    settings = motion_report.Settings(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                        "robocoliseum": {"grasp_outcome_receipts": True}}).robocoliseum)
 
     def outcome(self, grips, measured, before=(-.785, -.785), executed=None, trace=None):
         latest = request()
@@ -235,10 +238,35 @@ class GraspOutcomeTests(unittest.TestCase):
         still = self.outcome([CLOSED]*5, -.2, trace=[sample(10, -.2001), sample(11, -.2)])
         self.assertEqual(still["outcome"], "stalled_holding_at")
 
+    def test_label_settle_rows_follow_grasp_settle_rows(self):
+        """robocoliseum.grasp_settle_rows > 0 is also the hold still_moving judges by and the receipt reports as
+        thresholds.settle_rows; 0 (off) keeps DEFAULT_LABEL_SETTLE_ROWS (60, the evaluated profiles' value)."""
+        latest = request()
+        latest["params"]["states"]["gripper_states"] = [-.3, -.785]
+
+        def report(rc, held):
+            settings = motion_report.Settings(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                                "robocoliseum": {"grasp_outcome_receipts": True,
+                                                                                 **rc}}).robocoliseum)
+            return motion_report.grasp_outcomes(settings, joint_command([[0.]*7]*held, [CLOSED]*held), held,
+                                                [-.785, -.785], latest["params"])
+        self.assertEqual(motion_report.DEFAULT_LABEL_SETTLE_ROWS, 60)
+        for rc, settle, outcomes in (({}, 60, {29: "still_moving", 40: "still_moving", 60: "stalled_holding_at"}),
+                                     ({"grasp_settle_rows": 60}, 60, {40: "still_moving", 60: "stalled_holding_at"}),
+                                     ({"grasp_settle_rows": 30}, 30, {29: "still_moving", 30: "stalled_holding_at",
+                                                                      40: "stalled_holding_at"})):
+            for held, outcome in outcomes.items():
+                with self.subTest(rc=rc, held=held):
+                    result = report(rc, held)
+                    self.assertEqual(result["thresholds"]["settle_rows"], settle)
+                    self.assertEqual((result["arms"]["left"]["outcome"], result["arms"]["left"]["rows_at_command"]),
+                                     (outcome, held))
+
 
 class MotionRiskTests(unittest.TestCase):
     def settings(self, **rc):
-        return motion_report.Settings(Config.from_dict({"robocoliseum": {"motion_risk_report": True, **rc}}).robocoliseum)
+        return motion_report.Settings(Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {
+            "motion_risk_report": True, **rc}}).robocoliseum)
 
     def test_wrist_flip_near_the_target_height_and_while_closed_warns(self):
         settings, chain = self.settings(), motion_report.ChainFK(arm_model())
@@ -360,7 +388,8 @@ class PinchPointAndJawAxisTests(unittest.TestCase):
         np.testing.assert_allclose(preview["jaw_axes"]["arms"]["left"]["closing_axis_base"], flange[:3, 0], atol=1e-4)
 
     def test_pinch_point_eef_reference(self):
-        rc = Config.from_dict({"robocoliseum": {**CRSB, "pinch_point": True}}).robocoliseum
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                               "robocoliseum": {**CRSB, "pinch_point": True}}).robocoliseum
         props = motion_extensions.schema_properties(rc)
         self.assertEqual(props["eef_reference"]["enum"], ["flange", "pinch_point"])
         stage = dict(kind="move", arm="left", position_m=[.4, .2, .5], quaternion_xyzw=[0., 0., 0., 1.])

@@ -20,6 +20,7 @@ from auriga.apps.evaluation.sandbox_preflight import SandboxPreflightError
 from auriga.core.config import Config
 from auriga.cortex.session.agent_sandbox import AgentSandbox
 from support.host_capabilities import bubblewrap_user_namespaces, program_isolation, require
+from test_config import robocasa_file
 
 SANDBOXED = {"features": {"sandbox_enabled": True}}
 
@@ -43,7 +44,8 @@ class PreflightOrderTests(unittest.TestCase):
         self.config = Config.from_dict({"features": {"sandbox_enabled": True, "sandbox_bwrap": str(self.bwrap),
                                                      "sandbox_package_egress": False}})
 
-    def run_checks(self, config=None, *, user_namespace=True, abi=1, groups=None):
+    def run_checks(self, config=None, *, user_namespace=True, abi=1, groups=None, strict=True,
+                   host_tools=("sudo", "setpriv")):
         calls = self.calls = []
         patches = [
             mock.patch.object(AgentSandbox, "_find_python_runtime", return_value=Path("/usr/bin/python3")),
@@ -51,9 +53,14 @@ class PreflightOrderTests(unittest.TestCase):
             mock.patch.object(AgentSandbox, "_probe_user_namespace",
                               side_effect=lambda bwrap, *args: calls.append(("user_namespace", bwrap))
                               or user_namespace),
+            # The rootful fallback's host tools (AgentSandbox.prepare looks up sudo and setpriv the same way).
+            mock.patch.object(AgentSandbox, "_find_host_tool",
+                              side_effect=lambda name: calls.append(("host_tool", name))
+                              or (f"/usr/bin/{name}" if name in host_tools else None)),
             mock.patch("auriga.runtime.programs.isolation.landlock_abi", return_value=abi),
             mock.patch.object(preflight, "_actor_boundary",
-                              side_effect=lambda config, paths, hidden: calls.append(("actor", hidden))
+                              side_effect=lambda config, paths, hidden, rootful_fallback: calls.append(
+                                  ("actor", hidden) if not rootful_fallback else ("actor_rootful", hidden))
                               or dict(paths_checked=7, nested_user_namespace="refused")),
             mock.patch.object(preflight, "_program_boundary",
                               side_effect=lambda paths, hidden: calls.append(("program", hidden))
@@ -65,15 +72,15 @@ class PreflightOrderTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         hidden = [self.root]
-        return preflight.sandbox_preflight(config or self.config, hidden_paths=hidden), calls
+        return preflight.sandbox_preflight(config or self.config, hidden_paths=hidden, strict=strict), calls
 
     def test_passing_host_reports_every_check(self):
         report, calls = self.run_checks()
         self.assertEqual(calls, [("user_namespace", str(self.bwrap)), ("actor", [self.root]),
                                  ("program", [self.root])])
         self.assertEqual(report, dict(status="passed", kernel=os.uname().release, bwrap=str(self.bwrap),
-                                      bwrap_version="0.11.1", user_namespace=True, landlock_abi=1,
-                                      package_egress=False,
+                                      bwrap_version="0.11.1", strict=True, user_namespace=True,
+                                      rootful_fallback=False, landlock_abi=1, package_egress=False,
                                       actor_boundary=dict(paths_checked=7, nested_user_namespace="refused"),
                                       program_boundary=dict(paths_checked=6,
                                                             network_isolation="seccomp_socket_denial")))
@@ -107,6 +114,41 @@ class PreflightOrderTests(unittest.TestCase):
                 self.assertEqual("supplementary groups [4999]" in message, named is not None)
                 self.assertEqual([name for name, _ in self.calls], ["user_namespace"])
 
+    def test_strict_admission_never_consults_the_rootful_fallback(self):
+        with self.assertRaises(SandboxPreflightError) as raised:
+            self.run_checks(user_namespace=False)
+        self.assertEqual(raised.exception.check, "user_namespace")
+        self.assertEqual(self.calls, [("user_namespace", str(self.bwrap))])     # sudo and setpriv were not looked up
+
+    def test_compatible_admission_accepts_the_rootful_fallback(self):
+        # A sandboxed case outside a compliance condition (e.g. RoboDojo) runs where AgentSandbox.prepare would fall
+        # back to sudo -n bwrap + setpriv: an old bubblewrap or supplementary groups no longer stop the queue.
+        for output, version in (("bubblewrap 0.6.1", "0.6.1"), ("not a version", None)):
+            with self.subTest(output=output):
+                fake_bwrap(self.root, output)
+                report, calls = self.run_checks(user_namespace=False, strict=False, groups=[os.getgid(), 4999])
+                self.assertEqual(calls, [("user_namespace", str(self.bwrap)), ("host_tool", "sudo"),
+                                         ("host_tool", "setpriv"), ("actor_rootful", [self.root]),
+                                         ("program", [self.root])])
+                self.assertEqual((report["strict"], report["user_namespace"], report["rootful_fallback"],
+                                  report["bwrap_version"]), (False, False, True, version))
+
+    def test_compatible_admission_keeps_the_unprivileged_sandbox_where_it_runs(self):
+        report, calls = self.run_checks(strict=False)
+        self.assertEqual([name for name, _ in calls], ["user_namespace", "actor", "program"])
+        self.assertEqual((report["strict"], report["user_namespace"], report["rootful_fallback"]), (False, True, False))
+
+    def test_compatible_admission_needs_the_fallback_tools(self):
+        for available, missing in ((("setpriv",), "sudo"), (("sudo",), "setpriv"), ((), "sudo and setpriv")):
+            with self.subTest(missing=missing):
+                with self.assertRaises(SandboxPreflightError) as raised:
+                    self.run_checks(user_namespace=False, strict=False, host_tools=available)
+                self.assertEqual(raised.exception.check, "user_namespace")
+                self.assertIn(f"the rootful fallback needs {missing}, which this host does not provide",
+                              raised.exception.detail)
+                self.assertIn("sudo -n allowed to run bubblewrap", raised.exception.fix)
+                self.assertNotIn("actor", [name for name, _ in self.calls])
+
     def test_landlock_is_required_before_any_boundary_probe(self):
         with self.assertRaises(SandboxPreflightError) as raised:
             self.run_checks(abi=0)
@@ -123,6 +165,22 @@ class PreflightOrderTests(unittest.TestCase):
         self.assertEqual(preflight.bubblewrap_version(fake_bwrap(self.root / "b", "bubblewrap 0.8")), (0, 8, 0))
         self.assertIsNone(preflight.bubblewrap_version(fake_bwrap(self.root / "c", "1.2.3")))
         self.assertIsNone(preflight.bubblewrap_version(self.root / "missing"))
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_compliance_conditions_are_strict_and_other_sandboxed_cases_compatible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # The three RoboCasa reproduction conditions (policy_observations_v2) and the Season II submission
+            # configuration keep the unprivileged-only admission they were evaluated with.
+            for name in ("robocasa-dev.json", "robocasa-official.json", "robocasa-sequential-dev.json",
+                         "robocoliseum-submission-s2.json"):
+                with self.subTest(name=name):
+                    config = robocasa_file(name, directory)
+                    self.assertTrue(config.features.sandbox_enabled)
+                    self.assertTrue(preflight.strict_admission(config))
+        self.assertFalse(preflight.strict_admission(Config.from_dict(SANDBOXED)))
+        self.assertFalse(preflight.strict_admission(Config.from_dict(
+            {"backend": {"environment": "robocasa", "robot_model_id": "panda-omron"}, **SANDBOXED})))
 
 
 class HiddenPathTests(unittest.TestCase):
@@ -145,6 +203,25 @@ class HiddenPathTests(unittest.TestCase):
         self.assertNotIn(root / "queues", hidden)                  # absent paths are skipped
         self.assertIn(Path(sys.prefix), hidden)
         self.assertIn(Path(preflight.__file__).resolve().parents[3], hidden)   # this checkout
+        self.assertEqual(preflight.environment_paths(config), [root / "assets"])
+
+    def test_robocoliseum_ik_and_control_files_are_hidden(self):
+        # Every set path-valued RoboColiseum setting (option(path=True)) of the configured environment.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = ("ik_sdk", "ik_solver_config", "control_binding", "ik_urdf")
+            for name in names:
+                (root / name).mkdir()
+            config = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                       "robocoliseum": {name: str(root / name) for name in names}, **SANDBOXED})
+            self.assertEqual(preflight.environment_paths(config), [root / name for name in names])
+            hidden = preflight.queue_hidden_paths([], root / "queues/new", [config])
+            for name in names:
+                self.assertEqual(hidden.count(root / name), 1, name)
+            partial = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                        "robocoliseum": {"ik_sdk": str(root / "ik_sdk")}, **SANDBOXED})
+            self.assertEqual(preflight.environment_paths(partial), [root / "ik_sdk"])
+        self.assertEqual(preflight.environment_paths(Config.from_dict(SANDBOXED)), [])     # RoboDojo: none
 
 
 class BoundaryProbeTests(unittest.TestCase):
@@ -178,7 +255,7 @@ class BoundaryProbeTests(unittest.TestCase):
         self.assertTrue(report["workspace_writable"])
         self.assertIn(report["nested_user_namespace"], ("allowed", "refused"))
 
-    def planned_actor_boundary(self, report):
+    def planned_actor_boundary(self, report, **keywords):
         """``_actor_boundary`` on a planned (not started) AgentSandbox; the probe returns ``report``."""
         commands = []
 
@@ -192,7 +269,7 @@ class BoundaryProbeTests(unittest.TestCase):
                 mock.patch.object(preflight.os, "getuid", return_value=golden.UID), \
                 mock.patch.object(preflight, "_run", side_effect=run):
             try:
-                return preflight._actor_boundary(config, self.paths, [self.hidden]), commands
+                return preflight._actor_boundary(config, self.paths, [self.hidden], **keywords), commands
             finally:
                 self.assertEqual(len(commands), 1)
 
@@ -222,6 +299,19 @@ class BoundaryProbeTests(unittest.TestCase):
                 with self.assertRaises(SandboxPreflightError) as raised:
                     self.planned_actor_boundary(report)
                 self.assertEqual(raised.exception.check, "actor_boundary")
+                self.assertIn(expected, raised.exception.detail)
+
+    def test_rootful_fallback_records_nested_user_namespaces_but_still_requires_the_boundary(self):
+        clean = dict(visible=[], unexpected_entries={}, workspace_writable=True, nested_user_namespace="allowed")
+        result, _ = self.planned_actor_boundary(clean, rootful_fallback=True)
+        self.assertEqual(result["nested_user_namespace"], "allowed")
+        for report, expected in (
+                (dict(clean, visible=[str(self.hidden)]), "exposed " + str(self.hidden)),
+                (dict(clean, workspace_writable=False), "could not write its own workspace"),
+                ("sudo: a password is required", "sudo -n must run bubblewrap without a password")):
+            with self.subTest(expected=expected):
+                with self.assertRaises(SandboxPreflightError) as raised:
+                    self.planned_actor_boundary(report, rootful_fallback=True)
                 self.assertIn(expected, raised.exception.detail)
 
     def test_program_probe_reports_reads_without_isolation(self):

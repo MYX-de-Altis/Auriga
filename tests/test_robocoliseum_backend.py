@@ -540,7 +540,8 @@ class DeadlineHandlingTests(unittest.TestCase):
         bridge = Bridge()
         bridge.connect()
         bridge.receive(request())
-        backend = RobotBackend(config=Config.from_dict({"robocoliseum": robocoliseum}), run_dir=temporary.name,
+        backend = RobotBackend(config=Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                        "robocoliseum": robocoliseum}), run_dir=temporary.name,
                                bridge=bridge, kinematics=Kinematics(), observation_profile="rgbd_proprio_calibrated_v1")
         self.addCleanup(backend.close)
         backend.start()

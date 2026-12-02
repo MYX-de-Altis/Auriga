@@ -27,7 +27,7 @@ NATIVE = {**ISAAC, "chunk_dispatch": True}
 
 def config(**changes):
     from auriga.core.config import Config
-    return Config.from_dict({"robocoliseum": {**ISAAC, **changes}})
+    return Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {**ISAAC, **changes}})
 
 
 def native_rc(runtime, **changes):
@@ -214,7 +214,7 @@ class ConfigTests(unittest.TestCase):
             for base in ({}, {"embodiment_profile": "g2_crsb_90d", "native_robot_config": "G2_crsB_90d.json"}):
                 with self.subTest(change=change, base=base), self.assertRaisesRegex(
                         ConfigError, "wuji_options_require_g2_crsb_wuji"):
-                    Config.from_dict({"robocoliseum": {**base, **change}})
+                    Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {**base, **change}})
 
     def test_runtime_binding(self):
         from auriga.robot.backends.robocoliseum.embodiments import active_spec
@@ -443,9 +443,9 @@ class BackendTests(unittest.TestCase):
         if runtime != "isaac":
             rc.update(NATIVE, native_runtime=runtime, native_episode_rows={"libuipc": 2400, "newton": 600, "mujoco": 900}[runtime],
                       keepalive_hold_s={"libuipc": 100., "newton": 110., "mujoco": 45.}[runtime])
-        overrides = {"robocoliseum": rc}
+        overrides = {"backend": {"environment": "robocoliseum"}, "robocoliseum": rc}
         if root is not None:
-            overrides["backend"] = {"root": str(root)}
+            overrides["backend"]["root"] = str(root)
         config = Config.from_dict(overrides)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -515,7 +515,8 @@ class BackendTests(unittest.TestCase):
             from auriga.robot.backends.robocoliseum.backend import RobotBackend
             from auriga.robot.backends.robocoliseum.protocol import Bridge
             from test_robocoliseum_backend import Kinematics
-            config = Config.from_dict({"backend": {"root": str(root)}, "robocoliseum": dict(
+            config = Config.from_dict({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                       "robocoliseum": dict(
                 ISAAC, **NATIVE, native_runtime="newton", native_episode_rows=600)})
             bridge = Bridge()
             backend = RobotBackend(config=config, run_dir=str(root / "run"), bridge=bridge, kinematics=Kinematics(),

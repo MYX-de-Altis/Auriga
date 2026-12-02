@@ -43,16 +43,39 @@ The optional gripper command follows arm motion. The backend plans free paths; i
 guarantee straight Cartesian motion or avoidance of task objects. Infer object geometry from RGB."""
 
 
+def verify_vendored_sources(root, provenance):
+    """Check every file of ``provenance`` (api-provenance.json) under ``root`` against its sha256.
+
+    A missing file raises ``FileNotFoundError``, a changed one ``ValueError('reference_source_digest_mismatch:<name>')``,
+    with one exception: a RoboDojo task recipe that the verified submission export at ``root`` records as left out
+    (``core.submission_host_guard.removed_task_recipes``; scripts/rc2_submission_tree.py) may be missing. Every
+    file that is present is checked. Returns the vendored names accepted as missing (empty outside such an export)."""
+    source = Path(root) / provenance["vendored_root"]
+    removed, absent = None, []
+    for name, info in provenance["files"].items():
+        try:
+            data = (source / name).read_bytes()
+        except FileNotFoundError:
+            if removed is None:  # read only once a file is missing: a checkout never consults the export record
+                from ...core.submission_host_guard import removed_task_recipes
+                removed = removed_task_recipes(root)
+            if (source / name).relative_to(root).as_posix() not in removed:
+                raise
+            absent.append(name)
+            continue
+        if hashlib.sha256(data).hexdigest() != info["sha256"]:
+            raise ValueError("reference_source_digest_mismatch:" + name)
+    return absent
+
+
 @lru_cache(maxsize=1)
 def upstream():
-    """Import unchanged vendored modules under their original package names."""
+    """Import unchanged vendored modules under their original package names (``verify_vendored_sources`` first)."""
     provenance = json.loads((REFERENCE_ROOT / "third_party/roboprobe/api-provenance.json").read_text())
     source = REFERENCE_ROOT / provenance["vendored_root"]
     if provenance["commit"] != UPSTREAM_COMMIT:
         raise ValueError("reference_source_commit_mismatch")
-    for name, info in provenance["files"].items():
-        if hashlib.sha256((source / name).read_bytes()).hexdigest() != info["sha256"]:
-            raise ValueError("reference_source_digest_mismatch:" + name)
+    verify_vendored_sources(REFERENCE_ROOT, provenance)
     if "XPolicyLab" in sys.modules:
         raise RuntimeError("reference_requires_its_own_process_namespace")
     package = types.ModuleType("XPolicyLab")

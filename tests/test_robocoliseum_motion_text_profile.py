@@ -15,7 +15,7 @@ from test_robocoliseum_motion_extensions import BackendCase, CartesianKinematics
 
 
 def rc(**values):
-    return Config.from_dict({'robocoliseum': values}).robocoliseum
+    return Config.from_dict({'backend': {'environment': 'robocoliseum'}, 'robocoliseum': values}).robocoliseum
 
 
 def g2_config(**robocoliseum):

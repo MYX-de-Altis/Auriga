@@ -108,8 +108,11 @@ class SwitchOffTests(Case):
                          "unavailable_without_registered_tool_transform")
 
     def test_mode_is_off_outside_robocoliseum(self):
-        selected = Config.from_dict({"robocoliseum": {"contact_geometry": "registered"}})
-        self.assertEqual(cg.mode(selected), "off")
+        # Another environment cannot select it (robocoliseum_settings_require_robocoliseum_backend), and the default
+        # config reads off.
+        with self.assertRaisesRegex(Exception, "robocoliseum_settings_require_robocoliseum_backend"):
+            Config.from_dict({"robocoliseum": {"contact_geometry": "registered"}})
+        self.assertEqual(cg.mode(Config()), "off")
         self.assertEqual(cg.mode(config(contact_geometry="registered")), "registered")
         with self.assertRaises(Exception):
             config(contact_geometry="arx")
@@ -433,15 +436,22 @@ class RobotInformationTests(Case):
         self.assertNotIn("contact_geometry", reply.data)
         self.assertNotIn("Gripper/scoop contact geometry is not calibrated", json.dumps(reply.data))
 
-    def test_earlier_wording_is_rewritten_too(self):
-        """An earlier wording of geometry_scope and the robot_information definition."""
-        for text in ("Native robot joint reference. Finger/scoop contact surfaces and task-object collision geometry "
-                     "are not modelled.",
-                     "TCP; finger/scoop contact surfaces and task-object collision geometry are not modelled."):
-            rewritten = cg._rewrite(text, cg._INFORMATION_TEXT)
-            self.assertNotIn("contact surfaces and task-object collision geometry are not modelled", rewritten.replace(
-                "scoop contact surfaces and task-object collision geometry are not modelled", ""))
-            self.assertIn("registered", rewritten)
+    def test_every_rewrite_entry_matches_a_current_text_and_is_applied(self):
+        """Each _DEPTH_TEXT and _INFORMATION_TEXT entry rewrites a sentence the switch-off catalogue or reply carries
+        (no entry for an earlier wording), and none of those sentences is left on a registered G2."""
+        off_harness, on_harness = self.harness(), self.harness(contact_geometry="registered")
+        off, on = self.catalogue(off_harness), self.catalogue(on_harness)
+        texts = {"depth_query": (json.dumps(off["depth_query"]), json.dumps(on["depth_query"])),
+                 "robot_information": (json.dumps(off["robot_information"]) + json.dumps(
+                     off_harness.robot_information()), json.dumps(on["robot_information"]) + json.dumps(
+                     on_harness.robot_information()))}
+        for name, table in (("depth_query", cg._DEPTH_TEXT), ("robot_information", cg._INFORMATION_TEXT)):
+            before, after = texts[name]
+            for old, new in table:
+                with self.subTest(tool=name, old=old):
+                    self.assertIn(json.dumps(old)[1:-1], before)
+                    self.assertNotIn(json.dumps(old)[1:-1], after)
+                    self.assertIn(json.dumps(new)[1:-1], after)
 
 
 if __name__ == "__main__":

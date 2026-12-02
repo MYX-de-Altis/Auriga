@@ -18,7 +18,9 @@ tool catalogue stay byte-identical:
   closed; the 90d is mapped on the wire, so one threshold set serves both):
   ``closed_to_limit_empty`` (closing, within ``grasp_empty_gap_rad`` of the
   target), ``still_moving`` (held fewer than the settle rows, or still changing
-  between the last two consecutive measured rows), ``stalled_holding_at <rad>``
+  between the last two consecutive measured rows; the settle rows are
+  ``grasp_settle_rows``, or ``DEFAULT_LABEL_SETTLE_ROWS`` = 60 when that switch
+  is 0, and the receipt reports them as ``thresholds.settle_rows``), ``stalled_holding_at <rad>``
   (settled short of the target; ``thin_object_ambiguous`` when the gap is at
   most ``grasp_thin_gap_rad``: a thin or flat object stalls close to the
   limit), ``opened`` and ``opening_blocked_at <rad>``. Jaw positions only: never
@@ -81,7 +83,10 @@ from .kinematics import ARM_JOINTS, BODY_JOINTS, frame_transform, pose_matrix, p
 
 _DEFAULTS = RoboColiseumConfig()
 CLOSED_INTENT_RAD = GRIPPER_MIN_RAD / 2   # a command above this (nearer 0) asks the jaw to close
-LABEL_SETTLE_ROWS = 60                    # rows a jaw needs to settle (see the module docstring)
+# Native rows a jaw command must have been held before grasp_outcome judges it settled when grasp_settle_rows is 0
+# (off): a full close or open takes about 45-50 rows on both Season II grippers. With grasp_settle_rows > 0 the
+# label uses that value, so the receipt judges by the same hold the compiled route inserts.
+DEFAULT_LABEL_SETTLE_ROWS = 60
 OPEN_TOLERANCE_RAD = .05
 STILL_RAD = .005
 MAX_JAW_ENTRIES = 16
@@ -389,6 +394,7 @@ GRASP_SEMANTICS_V2 = (
 def grasp_outcomes(settings, command, executed, grippers_before, latest, trace=None):
     """Per-arm jaw labels after ``executed`` rows of ``command`` (rows beyond it repeat the last row)."""
     count = len(command["left_arm"]["values"])
+    settle_rows = settings.grasp_settle_rows or DEFAULT_LABEL_SETTLE_ROWS
     arms = {}
     measured_all = latest["states"]["gripper_states"]
     for index, side in enumerate(("left", "right")):
@@ -416,7 +422,7 @@ def grasp_outcomes(settings, command, executed, grippers_before, latest, trace=N
                    for item in (trace or [])[-2:] if isinstance(item, dict) and item.get("state")]
         if len(samples) == 2 and None not in (samples[0][0], samples[1][0]) and samples[1][0] - samples[0][0] == 1:
             moving = abs(samples[1][1] - samples[0][1]) > STILL_RAD
-        unsettled = held is not None and held < LABEL_SETTLE_ROWS
+        unsettled = held is not None and held < settle_rows
         entry = dict(commanded_rad=_r(final), measured_rad=_r(measured), gap_rad=_r(gap),
                      rows_at_command=held, command_changed=changed)
         if closing:
@@ -440,7 +446,7 @@ def grasp_outcomes(settings, command, executed, grippers_before, latest, trace=N
         return None
     return dict(arms=arms, units="Auriga gripper rad (-0.785 open, 0 closed)",
                 thresholds=dict(empty_gap_rad=settings.grasp_empty_gap_rad, thin_gap_rad=settings.grasp_thin_gap_rad,
-                                settle_rows=LABEL_SETTLE_ROWS, open_tolerance_rad=OPEN_TOLERANCE_RAD),
+                                settle_rows=settle_rows, open_tolerance_rad=OPEN_TOLERANCE_RAD),
                 semantics=GRASP_SEMANTICS_V2 if settings.grasp_outcome_version == "v2" else GRASP_SEMANTICS)
 
 

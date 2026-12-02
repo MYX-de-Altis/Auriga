@@ -26,13 +26,16 @@ user can open: a file it may read, or a directory it may enter (``X_OK``). A dir
     attractor and behaviour scripts ...), archives (``ARCHIVE_SUFFIXES``: their content cannot be checked), earlier
     run records (``RUN_FILE_NAMES``: ``evaluation.json``, ``events.sqlite``, Codex rollouts ...), agent
     conversation homes (``AGENT_HOMES``: ``.codex``, ``.claude``), every configured path
-    (``robocoliseum.submission_host_guard_paths``), and the targets of editable installs (``*.pth``,
+    (``robocoliseum.submission_host_guard_paths``), any RoboDojo task recipe (``task_recipe``: a ``*.md`` file in
+    a ``RoboDojo_Agent_L3_Inspect/recipes`` directory), and the targets of editable installs (``*.pth``,
     ``__editable__*finder.py``, ``*.egg-link`` paths are walked too).
 ``harness``
     This Auriga tree (the one imported here; the hosted agent passes its episode tree) must be a verified export
     of ``scripts/rc2_submission_tree.py``: its ``SUBMISSION_TREE.json`` lists every file with its sha256 (sources
-    outside ``actor_source.SOURCE_FILES`` without comments and docstrings, no ``HARNESS_PRIVATE`` module), and
-    nothing else is reachable in it. Any other Auriga tree found by discovery that is not such an export is
+    outside ``actor_source.SOURCE_FILES`` without comments and docstrings, no ``HARNESS_PRIVATE`` module, no
+    ``VENDORED_TASK_RECIPES`` recipe), and nothing else is reachable in it. A reachable recipe of the vendored
+    RoboDojo planner is listed even when the record lists it (an export of a revision that still carried them).
+    Any other Auriga tree found by discovery that is not such an export, or that holds such a recipe, is
     listed, as are the default persistent grasp memory and, with ``robocoliseum.submission_host_guard_runs_root``
     (the hosted session root), every entry there but this episode's own directory, the agent records
     (``agent.json``), the session records (``hosted-session.json``) and the launcher logs (``agents/``).
@@ -53,7 +56,7 @@ import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import time
 
@@ -95,6 +98,14 @@ CREDENTIAL_NAME = re.compile(r"(?i)(api[_-]?key|token|secret|passw(or)?d|credent
 # Repository paths a policy host never needs (development history, docs, tests, results, benchmark definitions);
 # scripts/rc2_submission_tree.py leaves them out of the export, and the guard lists any of them it can reach.
 HARNESS_PRIVATE = (".git", "lab", "docs", "tests", "results", "benchmarks")
+# Task recipes of the vendored RoboDojo planner (third_party/roboprobe): per RoboDojo task, the RoboDojo wiki's
+# capability dimension, description and scoring ladder, six with a "Notes" section not from the wiki. Only the
+# planner's recipes.task_recipe() reads them (when L3_INSPECT_USE_RECIPE is on), and no RoboColiseum path runs that
+# planner. Some share a name with a Season II task, so scripts/rc2_submission_tree.py leaves them out of the export
+# (listed under "removed" of SUBMISSION_TREE.json; recipes/__init__.py stays, policy.py imports it),
+# apps/reference/reference_api.upstream accepts exactly those as missing there, and the guard lists any it can reach.
+TASK_RECIPE_DIR = ("RoboDojo_Agent_L3_Inspect", "recipes")
+VENDORED_TASK_RECIPES = "third_party/roboprobe/source/policy/RoboDojo_Agent_L3_Inspect/recipes"
 TREE_RECORD = "SUBMISSION_TREE.json"
 AURIGA_MARKER = Path("auriga/robot/backends/robocoliseum")
 DEFAULT_GRASP_MEMORY = "~/.local/share/auriga/grasp-memory"
@@ -320,6 +331,35 @@ def verify_tree(root):
     return record, problems
 
 
+def task_recipe(path):
+    """Whether ``path`` (any path, or a POSIX path relative to a tree) is a task recipe of the vendored RoboDojo
+    planner: a ``*.md`` file directly in a ``RoboDojo_Agent_L3_Inspect/recipes`` directory (``TASK_RECIPE_DIR``)."""
+    path = Path(path)
+    return path.suffix == ".md" and path.parent.parts[-2:] == TASK_RECIPE_DIR
+
+
+def removed_task_recipes(root):
+    """The ``VENDORED_TASK_RECIPES`` recipes that the export at ``root`` left out: the ``task_recipe`` paths that
+    its ``SUBMISSION_TREE.json`` lists under ``removed``, provided ``verify_tree(root)`` finds the tree unmodified.
+    Empty for any other tree (a checkout, a wheel, a modified export). ``reference_api.upstream`` accepts these
+    files, and only these, as missing from the vendored RoboProbe sources."""
+    record, problems = verify_tree(root)
+    if record is None or problems:
+        return frozenset()
+    return frozenset(item for item in record.get("removed") or () if isinstance(item, str) and task_recipe(item)
+                     and PurePosixPath(item).parent == PurePosixPath(VENDORED_TASK_RECIPES))
+
+
+def _task_recipes(scan, group, tree):
+    """List every reachable ``VENDORED_TASK_RECIPES`` recipe of the Auriga tree ``tree``."""
+    directory = Path(tree) / VENDORED_TASK_RECIPES
+    if not reachable(directory):
+        return
+    for entry in scan.entries(group, directory) or ():
+        if task_recipe(entry.path) and reachable(entry.path):
+            scan.add(group, entry.path, "vendored_task_recipe")
+
+
 def _discover(scan, roots, *, native_key, harness_key):
     """Walk every reachable directory below ``roots`` (see the module docstring); returns the Genie checkouts."""
     checkouts = set()
@@ -357,6 +397,8 @@ def _discover(scan, roots, *, native_key, harness_key):
                 record, problems = verify_tree(tree)
                 if record is None or problems:
                     scan.add("harness", tree, "auriga_tree_that_is_not_a_verified_export")
+                else:
+                    _task_recipes(scan, "harness", tree)
             continue
         if here.name in ("site-packages", "dist-packages"):
             stack.extend(_editable_targets(here))
@@ -375,11 +417,12 @@ def _discover(scan, roots, *, native_key, harness_key):
             if is_dir:
                 stack.append(child)
                 continue
-            if not (_genie_file(name) or _run_file(name) or _archive(name)):
+            recipe = name.endswith(".md") and task_recipe(child)
+            if not (recipe or _genie_file(name) or _run_file(name) or _archive(name)):
                 continue
             if scan.excluded_path(_real(child)) or not reachable(child):
                 continue
-            reason = ("checker_or_task_asset_file" if _genie_file(name)
+            reason = ("vendored_task_recipe" if recipe else "checker_or_task_asset_file" if _genie_file(name)
                       else "earlier_run_record" if _run_file(name) else "unverifiable_archive")
             scan.add("benchmark", child, reason)
     return checkouts
@@ -465,6 +508,7 @@ def scan(config, *, harness_root=None, own_paths=()):
     tree, problems = verify_tree(harness_root)
     for problem in problems:
         result.add("harness", harness_root, problem)
+    _task_recipes(result, "harness", harness_root)
     for relative in HARNESS_PRIVATE:
         if reachable(harness_root / relative):
             result.add("harness", harness_root / relative, "harness_path_not_exported")

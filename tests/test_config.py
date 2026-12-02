@@ -436,7 +436,7 @@ class RoboCasaConfigFileTests(unittest.TestCase):
         'cameras': 'official_v1', 'state_record': 'observation_v1', 'episode_identity': 'instruction_only',
         'stage_step_receipts': True, 'preview_step_estimates': True, 'speed_control': True, 'step_economy': True,
         'carry_safety': True, 'object_table': True, 'guidance': True, 'public_task_rules': True,
-        'sam_endpoint': 'http://127.0.0.1:18333', 'sam_timeout_s': 30, 'object_table_max_rows': 20,
+        'sam_timeout_s': 30, 'object_table_max_rows': 20,
     }
     # Settings outside the robocasa section that decide the condition.
     DEV_SETTINGS = {
@@ -476,6 +476,10 @@ class RoboCasaConfigFileTests(unittest.TestCase):
         # The actor's shell and programs run in the OS sandbox, without package egress; the host's bubblewrap is not
         # part of the condition (features.sandbox_bwrap belongs to a machine-local configuration).
         self.assertIsNone(config.features.sandbox_bwrap)
+        # Nor is the SAM service's address: the file leaves robocasa.sam_endpoint at the code default, and another
+        # address belongs in a machine-local copy.
+        from auriga.core.config import RoboCasaConfig
+        self.assertEqual(config.robocasa.sam_endpoint, RoboCasaConfig().sam_endpoint)
 
     def test_the_dev_cases_get_fresh_memory_from_the_benchmark_group(self):
         # The file cannot carry a per-case path: the RoboCasa group makes the queue give every attempt its own empty
@@ -958,10 +962,11 @@ def key_paths(document, prefix=''):
 
 
 class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
-    """The field RoboColiseum added to a shared section (config.OMITTED_DEFAULT_FIELDS: model.route_failover) stays
-    out of RoboDojo and RoboCasa snapshots at its default, so those keep the key structure of main + RoboCasa
-    (a74e905, without the RoboCasa settings this tree no longer has); RoboColiseum snapshots always carry it, as the
-    evaluated RoboColiseum revision (59e0cb8) wrote it."""
+    """The storage section and the field RoboColiseum added to a shared section (config.OMITTED_DEFAULT_FIELDS:
+    model.route_failover) stay out of every snapshot at their defaults, so RoboDojo and RoboCasa snapshots keep the
+    key structure of main + RoboCasa (a74e905, without the RoboCasa settings this tree no longer has). A RoboColiseum
+    policy-config.json keeps both at their defaults too (config.POLICY_CONFIG_KEPT_DEFAULTS), as the evaluated
+    RoboColiseum revision (59e0cb8) wrote them, because the gateway layers configs/auriga*.json under that file."""
     REFERENCE = ROOT / 'tests' / 'fixtures' / 'config_snapshot_keys_a74e905.json'
     DEFAULTS = {('model', 'route_failover'): {'routes': [], 'failures': 2, 'primary': 'primary', 'start_route': 0,
                                               'primary_probe_interval_s': 600, 'retry_delay_cap_s': 5}}
@@ -971,9 +976,12 @@ class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def test_the_rule_covers_exactly_the_robocoliseum_fields(self):
-        from auriga.core.config import OMITTED_DEFAULT_FIELDS
-        self.assertEqual(OMITTED_DEFAULT_FIELDS, {key: 'robocoliseum' for key in self.DEFAULTS})
+    def test_the_rule_covers_exactly_the_shared_fields_in_every_environment(self):
+        from auriga.core.config import OMITTED_DEFAULT_FIELDS, OMITTED_DEFAULT_SECTIONS, POLICY_CONFIG_KEPT_DEFAULTS
+        self.assertEqual(OMITTED_DEFAULT_FIELDS, {key: None for key in self.DEFAULTS})
+        self.assertEqual({name: carried for name, (_, carried) in OMITTED_DEFAULT_SECTIONS.items()},
+                         {'robocasa': None, 'robocoliseum': 'robocoliseum', 'storage': None})
+        self.assertEqual(POLICY_CONFIG_KEPT_DEFAULTS, ('storage', 'model.route_failover'))
 
     def test_robodojo_and_robocasa_snapshots_keep_the_reference_key_structure(self):
         reference = json.loads(self.REFERENCE.read_text())
@@ -982,22 +990,50 @@ class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
         self.assertEqual(key_paths(robocasa_file('robocasa-official.json', self.root).to_dict()),
                          reference['robocasa-official.json'])
 
-    def test_robocoliseum_snapshots_always_carry_the_fields(self):
+    def test_robocoliseum_snapshots_omit_them_at_their_defaults(self):
+        from auriga.core.config import StorageConfig
+        bare = Config.from_dict({'backend': {'environment': 'robocoliseum'}})
+        document = bare.to_dict()
+        self.assertIn('robocoliseum', document)           # its own section stays carried by its environment
+        self.assertNotIn('storage', document)
+        self.assertNotIn('route_failover', document['model'])
+        self.assertEqual(Config.from_dict(document), bare)
+        # The submission configuration's storage is not the default, so its snapshot exports it; its route failover
+        # is the default (the hosted launch sets the routes).
+        submission = config_file('robocoliseum-submission-s2.json')
+        document = submission.to_dict()
+        self.assertNotEqual(submission.storage, StorageConfig())
+        self.assertEqual(document['storage'], submission.storage.to_dict())
+        self.assertNotIn('route_failover', document['model'])
+        self.assertEqual(Config.from_dict(document), submission)
+
+    def test_a_policy_config_keeps_them_in_place_with_the_previous_bytes(self):
+        from auriga.core.config import POLICY_CONFIG_KEPT_DEFAULTS, Section, StorageConfig
         configs = {name: config_file(name) for name in ('robocoliseum-submission-s2.json',)}
         configs['bare'] = Config.from_dict({'backend': {'environment': 'robocoliseum'}})
         for name, config in configs.items():
-            document = config.to_dict()
-            for (section, key), value in self.DEFAULTS.items():
-                with self.subTest(config=name, field=section + '.' + key):
-                    self.assertEqual(document[section][key], value)
-            self.assertEqual(Config.from_dict(document), config)
+            with self.subTest(config=name):
+                kept = config.to_dict(keep=POLICY_CONFIG_KEPT_DEFAULTS)
+                # What the RoboColiseum writers wrote before: every section and field in declaration order, without
+                # the unused agent and robocasa sections.
+                previous = Section.to_dict(config)
+                previous.pop('agent'), previous.pop('robocasa')
+                self.assertEqual(json.dumps(kept, indent=2), json.dumps(previous, indent=2))
+                self.assertEqual(kept['storage'], config.storage.to_dict())
+                for (section, key), value in self.DEFAULTS.items():
+                    self.assertEqual(kept[section][key], value)
+                self.assertEqual(Config.from_dict(kept), config)
+        self.assertEqual(configs['bare'].to_dict(keep=POLICY_CONFIG_KEPT_DEFAULTS)['storage'],
+                         StorageConfig().to_dict())
+        with self.assertRaisesRegex(ValueError, 'config_to_dict_keep_names_no_omitted_default:agent'):
+            Config().to_dict(keep=('agent',))
 
     def test_non_default_values_are_exported_everywhere_and_omitted_fields_read_their_defaults(self):
         changed = Config.from_dict({'model': {'route_failover': {'routes': ['alternate:A_BASE:A_API_KEY']}}})
         document = changed.to_dict()
         self.assertEqual(document['model']['route_failover']['routes'], ['alternate:A_BASE:A_API_KEY'])
         self.assertEqual(Config.from_dict(document), changed)
-        # At its default the field stays omitted outside RoboColiseum.
+        # At its default the field stays omitted.
         self.assertNotIn('route_failover', Config().to_dict()['model'])
         # default_document() restores it, so a snapshot without it (any RoboDojo or RoboCasa snapshot, or one
         # written before RoboColiseum) reads the default.
@@ -1007,8 +1043,10 @@ class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
                 self.assertEqual(complete[section][key], value)
         resolved = Config.from_dict({})
         self.assertEqual(Config.from_dict(resolved.to_dict()), resolved)
-        self.assertEqual(resolved.with_overrides({'backend': {'environment': 'robocoliseum'}})
-                         .to_dict()['model']['route_failover'], self.DEFAULTS['model', 'route_failover'])
+        robocoliseum = resolved.with_overrides({'backend': {'environment': 'robocoliseum'}})
+        self.assertNotIn('route_failover', robocoliseum.to_dict()['model'])
+        self.assertEqual(robocoliseum.to_dict(keep=('model.route_failover',))['model']['route_failover'],
+                         self.DEFAULTS['model', 'route_failover'])
 
     def test_the_example_file_is_a_valid_config_that_names_the_fields(self):
         document = json.loads((ROOT / 'configs' / 'auriga.example.json').read_text())
@@ -1016,3 +1054,32 @@ class RoboColiseumSharedFieldSnapshotTests(unittest.TestCase):
             with self.subTest(field=section + '.' + key):
                 self.assertEqual(document[section][key], value)
         self.assertEqual(config_file('auriga.example.json').backend.environment, 'robodojo')
+
+
+class RoboColiseumSettingsEnvironmentTests(unittest.TestCase):
+    """robocoliseum.* is refused outside backend.environment='robocoliseum', as robocasa.* is outside 'robocasa'
+    (robocoliseum_settings_require_robocoliseum_backend): a setting that would otherwise reach the Workbench or
+    Harness hooks of another environment (submission_compliance, contact_geometry) fails closed."""
+    COMPLIANT = {'features': {'sandbox_enabled': True}, 'model': {'native_memories': False}}
+    SETTINGS = ({'robocoliseum': {'contact_geometry': 'registered'}}, {'robocoliseum': {'chunk_dispatch': True}},
+                {**COMPLIANT, 'robocoliseum': {'submission_compliance': True}})
+
+    def test_non_default_settings_require_the_robocoliseum_backend(self):
+        for backend in ({}, {'environment': 'robodojo'}, ROBOCASA_BACKEND):
+            for value in self.SETTINGS:
+                with self.subTest(backend=backend, value=value), self.assertRaisesRegex(
+                        ConfigError, '^robocoliseum_settings_require_robocoliseum_backend$'):
+                    Config.from_dict({**value, 'backend': backend})
+        for value in self.SETTINGS:
+            with self.subTest(value=value):
+                config = Config.from_dict({**value, 'backend': {'environment': 'robocoliseum'}})
+                self.assertEqual(Config.from_dict(config.to_dict()), config)
+
+    def test_the_default_section_is_accepted_everywhere_and_switching_away_is_refused(self):
+        for backend in ({}, ROBOCASA_BACKEND):
+            with self.subTest(backend=backend):
+                Config.from_dict({'backend': backend, 'robocoliseum': {}})
+        selected = Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                                     'robocoliseum': {'contact_geometry': 'registered'}})
+        with self.assertRaisesRegex(ConfigError, 'robocoliseum_settings_require_robocoliseum_backend'):
+            selected.with_overrides({'backend': {'environment': 'robodojo'}})

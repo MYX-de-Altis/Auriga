@@ -150,15 +150,18 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(embodiment.ee_type(rc), "zhiyuan_gripper_omnipicker")
 
     def test_profile_requires_its_robot_config_and_refuses_omnipicker_geometry(self):
-        ok = Config().with_overrides({"robocoliseum": dict(CRSB, gripper_center_offset_m=.185)}).robocoliseum
+        ok = Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                      "robocoliseum": dict(CRSB, gripper_center_offset_m=.185)}).robocoliseum
         self.assertEqual(embodiment.gripper_wire(ok), WIRE)
         self.assertIn("flange + [0, 0, 0.185]", embodiment.model_note(ok))
         for change, error in (({"native_robot_config": "G2_omnipicker.json"}, "native_robot_config_mismatch"),
                               ({"contact_geometry": "registered"}, "contact_geometry_registered"),
                               ({"gripper_wire_open_rad": -.3, "gripper_wire_closed_rad": -.3}, "open_equals_closed")):
             with self.subTest(error=error), self.assertRaisesRegex(ConfigError, error):
-                Config().with_overrides({"robocoliseum": {**CRSB, **change}})
-        Config().with_overrides({"robocoliseum": {**CRSB, "contact_geometry": "off"}})
+                Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                         "robocoliseum": {**CRSB, **change}})
+        Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                 "robocoliseum": {**CRSB, "contact_geometry": "off"}})
 
 
 def _genie_root(root, binding_robot_config="G2_crsB_90d.json"):
@@ -185,7 +188,8 @@ class BackendTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         package = _genie_root(root)
-        config = Config().with_overrides({"backend": {"root": str(root)}, "robocoliseum": {
+        config = Config().with_overrides({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                          "robocoliseum": {
             **CRSB, "control_binding": str(root / "binding.json"), "gripper_center_offset_m": .185, **rc}})
         bridge = Bridge()
         backend = RobotBackend(config=config, run_dir=str(root / "run"), bridge=bridge,
@@ -226,7 +230,8 @@ class BackendTests(unittest.TestCase):
         package = _genie_root(root, "G2_omnipicker.json")
         cfg = package / "app/robot_cfg"
         (cfg / "G2_omnipicker.json").write_text((cfg / "G2_crsB_90d.json").read_text())
-        config = Config().with_overrides({"backend": {"root": str(root)}, "robocoliseum": {
+        config = Config().with_overrides({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                          "robocoliseum": {
             "control_binding": str(root / "binding.json")}})
         bridge = Bridge()
         backend = RobotBackend(config=config, run_dir=str(root / "run"), bridge=bridge)
@@ -247,7 +252,8 @@ class ControlFileTests(unittest.TestCase):
             root = Path(directory)
             package = _genie_root(root)
             base = {"control_binding": str(root / "binding.json"), "ik_sdk": str(package / "utils/IK-SDK")}
-            case = {"native": {"root": str(root)}, "policy": {"config_snapshot": {"robocoliseum": base}}}
+            snapshot = {"backend": {"environment": "robocoliseum"}, "robocoliseum": base}
+            case = {"native": {"root": str(root)}, "policy": {"config_snapshot": snapshot}}
             self.assertEqual(auriga_control_files(case)["ik_urdf"], package / "utils/IK-SDK/G2_NO_GRIPPER.urdf")
             case["policy"]["config_snapshot"]["robocoliseum"] = {**base, **CRSB}
             self.assertEqual(auriga_control_files(case)["ik_urdf"],

@@ -19,8 +19,9 @@ repository's own. These RoboColiseum options remain, all off in the evaluated co
 
 - hosted-agent flags that are off by default and were not passed by the evaluated launch: `--stale-frame-hold`,
   `--capture-clock`, `--downlink-mbps`, `--route-probe-429-down` and the check-only `--allow-unsandboxed-actor`;
-- earlier text versions that no evaluated robot uses: `keepalive_notice_version` `v1`,
-  `s2_manipulation_guidance_version` `v1` and `v2`, `grasp_outcome_version` `v1` and `w34_profile` `v3`;
+- earlier text versions that no evaluated robot uses: `grasp_outcome_version` `v1` and `w34_profile` `v3` (the
+  keepalive notice `v1` and the manipulation guidance `v1` and `v2` were removed, and those two options now accept
+  only the evaluated `v2` and `v3`);
 - values that no evaluated robot uses: `keepalive_hold_gripper` `measured`, `hand_synergy_preset` `pinch` and
   `motion_risk_near_reference` `route_end`.
 
@@ -38,13 +39,34 @@ PYTHONPATH=tests:. python scripts/s2_identity_render.py --configs configs --out 
 python scripts/s2_identity_render.py --compare base.json clean.json   # exit 1 on the first difference
 ```
 
-The render covers the session start only; tool replies after it are not part of it. The source snapshot the actor
-can read (`cortex/session/actor_source.published_files("robocoliseum")`: the shared `SOURCE_FILES` plus the four
-RoboColiseum files its backend declares) differs from `59e0cb8` in 16 files: the shared Harness, tool, presentation
-and contract files that Auriga main and RoboCasa365 changed after the RoboColiseum fork, and
+The render covers the session start only; tool replies after it are not part of it. One reply label is kept as
+evaluated: the outer `frame_id` of a G2 `geometry_query` batch reply is `env_origin`, as `59e0cb8` sent it, while
+each per-query result is in `base_link` (the unused `frames` list left from an unevaluated option was removed; the
+output is unchanged). The source snapshot the actor can read
+(`cortex/session/actor_source.published_files("robocoliseum")`: the shared `SOURCE_FILES` plus the four
+RoboColiseum files its backend declares) differs from `59e0cb8` in 17 files: the shared Harness, tool, presentation
+and contract files that Auriga main and RoboCasa365 changed after the RoboColiseum fork;
 `runtime/actions/robocoliseum.py` and `robot/backends/robocoliseum/contract.py`, where branches and comments of
-removed options are deleted (`robot_action` also declares that it replaces the built-in tool). An image built from
-this repository has its own `SUBMISSION_TREE.json` and source revision.
+removed options are deleted (`robot_action` also declares that it replaces the built-in tool); and
+`perception/depth/segmented_surface.py`, whose `object_table` error handling after the SAM-endpoint check is
+narrowed (a malformed SAM reply is `unavailable` with reason `segmentation_reply_malformed`, an internal error
+raises). Under the evaluated `sam_endpoint` null every reachable `object_table` reply is byte-identical. An image
+built from this repository has its own `SUBMISSION_TREE.json` and source revision.
+
+The `auriga-rc-hosted:59e0cb8` image also contained the 42 RoboDojo task recipes of the vendored RoboProbe client
+(`third_party/roboprobe/source/policy/RoboDojo_Agent_L3_Inspect/recipes/*.md`): each holds one RoboDojo task's
+capability dimension, description and scoring ladder from the RoboDojo wiki, six add a `Notes` section that is not
+from the wiki, and two, `match_and_pick_from_conveyor` and `stack_bowls`, carry Season II task names. The actor ran
+unsandboxed under `--host-file-guard` and could read them; the `59e0cb8` guard accepted them because
+`SUBMISSION_TREE.json` listed them. No rendered prompt, tool definition or receipt depends on them (the renders above
+are identical), and no RoboColiseum code path reads them. A check of the actors' own session records of this
+evaluation (166 hosted sessions, 1,184 Codex actor rollouts, the app-server streams, event stores, Codex thread and
+state databases, helper programs and process logs) found no actor command or program that names the vendored tree,
+a recipes directory or any Markdown file, no tool output that names the vendored tree or a recipes directory, and
+none of the text every recipe contains; recipe content and paths entered no recorded actor context. The check
+covers what the actors did through their tools, not an operating-system file-access audit
+([details and limits](../design/robocoliseum-submission-compliance.md#without-the-sandbox)). An export of this
+repository leaves the recipes out ([Rebuild and rerun](#rebuild-and-rerun)).
 
 ## Model and weights
 
@@ -125,7 +147,8 @@ differences between that run and the hosted evaluation, and between that run and
 
 ## Rebuild and rerun
 
-On a host with docker and the official `challenge-route-inference` scripts, from this repository:
+On a host with docker and the official `challenge-route-inference` scripts, from this repository (the export leaves
+out the 42 RoboDojo task recipes and lists each under `removed` in `SUBMISSION_TREE.json`):
 
 ```bash
 deploy/robocoliseum-hosted/prepare_context.sh --out <build_dir> --rev HEAD \
@@ -141,8 +164,15 @@ RELAY1_BASE_URL=<relay1 base URL> RELAY2_BASE_URL=<relay2 base URL> FAILOVER_ROU
   deploy/robocoliseum-hosted/start_job.sh <job prefix> <tag> relay1 4
 ```
 
+To rebuild the evaluated image's file set exactly, recipes included, run `59e0cb8`'s own
+`deploy/robocoliseum-hosted/prepare_context.sh --rev 59e0cb8` from a checkout of `59e0cb8`; this repository's
+`scripts/rc2_submission_tree.py` refuses `--rev 59e0cb8`, whose model proxy checks every vendored file at start.
+
 [start_job.sh](../../deploy/robocoliseum-hosted/start_job.sh) documents the job state file and key files it
-expects. [supervise_job.sh](../../deploy/robocoliseum-hosted/supervise_job.sh) restarts an agent that
+expects. Its defaults match the command above: the route label `relay1` reads `RELAY1_BASE_URL` and
+`RELAY1_API_KEY` (any label `<label>` maps to `<LABEL>_BASE_URL` and `<LABEL>_API_KEY`; `primary` reads
+`OPENAI_API_KEY`), and the job state and agent directories are `AURIGA_JOBS_DIR=~/jobs` and
+`AURIGA_HOSTED_DIR=~/hosted`. [supervise_job.sh](../../deploy/robocoliseum-hosted/supervise_job.sh) restarts an agent that
 exits while the job is still running. The build environment is described in
 [deploy/robocoliseum-hosted/README.md](../../deploy/robocoliseum-hosted/README.md) and the Auriga environment in
 [environment.yml](../../environment.yml) and [requirements.lock.txt](../../requirements.lock.txt). The local

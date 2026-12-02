@@ -143,6 +143,7 @@ class RunnerTests(unittest.TestCase):
             def launch(robocoliseum):
                 template = root / "auriga-config.json"
                 template.write_text(json.dumps({
+                    "backend": {"environment": "robocoliseum"},
                     "features": {"sandbox_enabled": True}, "model": {"native_memories": False},
                     "robocoliseum": dict(control_binding=str(control), ik_sdk=str(sdk), submission_compliance=True,
                                          **robocoliseum)}))
@@ -165,16 +166,15 @@ class RunnerTests(unittest.TestCase):
 
 
 class TextIdentityTests(unittest.TestCase):
-    """The compliant model texts are byte-identical to the evaluated revision (sha256 of its compliant variants)."""
+    """The compliant model texts are byte-identical to the evaluated revision (sha256 of its compliant variants). Only
+    the text versions the evaluation ran are kept (keepalive notice 'v2', manipulation guidance 'v3'); with a zero
+    keepalive the dispatch paragraph has no notice, so its version is not read."""
 
     EXPECTED = {
-        "dispatch:0:v1": "0b2601af9832cde3b68493b71dd2d0b6efbe9ee10c9ff565b0683eb6819753e7",
-        "dispatch:85:v1": "fd9ef6268d941dff034526e6b23ce8298f11123df11963a703a4be4692a2175b",
+        "dispatch:0:v2": "0b2601af9832cde3b68493b71dd2d0b6efbe9ee10c9ff565b0683eb6819753e7",
         "dispatch:85:v2": "713f54d72996b484e138a3fd792cef909ab890be7abbf28f42e2344a9b6fbb5e",
         "dispatch:45:v2": "bc4068e48187ec95e0cce5eda76a501755164a8bd674cc9b958cedd8789de15e",
         "physics": "a6a38beadbfd42777ead81d0ad3421efa4d8e0d22ed74250da5a58ad01837816",
-        "s2_guidance:v1": "8faaf61bebcab1c7e1dacc083ae8967ff70215b86e9e7be00e8436ba36fc4950",
-        "s2_guidance:v2": "f24d7bf8c68625aba1f2ccbe10f9c4d7c4497eb5632ed818e995a271293a0be7",
         "s2_guidance:v3": "59078e0317934f07720b24543408e4cd9393af2e01f07ade106dec068944854c",
         "robot_wait": "9415fc9d6223501057b47654fc88ddd5d64fab05cd0a1f26b3f56f045e1ad700",
     }
@@ -183,14 +183,13 @@ class TextIdentityTests(unittest.TestCase):
         from auriga.robot.backends.robocoliseum import dispatch_budget, s2_guidance, wait_contract
         sha = lambda text: hashlib.sha256(text.encode()).hexdigest()  # noqa: E731
         found = {f"dispatch:{hold:g}:{version}": sha(dispatch_budget.instructions(hold, version))
-                 for hold, version in ((0., "v1"), (85., "v1"), (85., "v2"), (45., "v2"))}
+                 for hold, version in ((0., "v2"), (85., "v2"), (45., "v2"))}
         found["physics"] = sha(dispatch_budget.physics_note())
-        found.update({f"s2_guidance:{version}": sha(s2_guidance.instructions(version))
-                      for version in ("v1", "v2", "v3")})
+        found.update({f"s2_guidance:{version}": sha(s2_guidance.instructions(version)) for version in ("v3",)})
         config = Config.load(CONFIGS / "robocoliseum-submission-s2.json", environ={})
         found["robot_wait"] = sha(json.dumps(wait_contract.wait_definition(config), sort_keys=True))
         self.assertEqual(found, self.EXPECTED)
-        for version in ("v1", "v2", "v3"):
+        for version in ("v3",):
             text = s2_guidance.instructions(version)
             self.assertEqual(forbidden_tokens_in(text), [], version)
             self.assertIn("(1) Choose the wrist orientation", text)

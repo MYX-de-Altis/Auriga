@@ -60,6 +60,7 @@ export function environmentLabel(record = {}) {
     manifest.runtime_protocol].filter((value) => typeof value === 'string' && value);
   if (identifiers.some((value) => /synthetic|fixture/i.test(value))) return '合成测试环境';
   if (identifiers.some((value) => /robocoliseum/i.test(value))) return 'RoboColiseum 仿真环境';
+  if (identifiers.some((value) => /robocasa/i.test(value))) return 'RoboCasa 仿真环境';
   if (identifiers.some((value) => /robodojo/i.test(value))) return 'RoboDojo 仿真环境';
   if (identifiers.some((value) => /roboprobe/i.test(value))) return 'RoboProbe 仿真环境';
   return identifiers[0] || '环境未注明';

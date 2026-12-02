@@ -43,9 +43,6 @@ An injected bridge/kinematics pair supports CPU contract regression tests.
     # The manifest's and episode summary's data_origin and runtime_protocol (factory.run_provenance); the
     # capabilities' data_origin and runtime_protocol name the GenieSim CoRobot observation origin and wire protocol.
     run_provenance = ("robocoliseum_runtime", "robocoliseum-native-v1")
-    # Authority of an ended native terminal that names none (factory.native_terminal_authority): the Season II
-    # archives scored the official episode end as robodojo_environment, and new episodes keep that classification.
-    native_terminal_authority = "robodojo_environment"
     # The Codex model relay (factory.model_relay_options): one POST per counted attempt with private transport
     # diagnostics, and the pinned status classifier's retry verdict for provider configuration errors.
     relay_transport_evidence = True

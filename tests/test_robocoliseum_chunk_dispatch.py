@@ -15,7 +15,7 @@ from test_robocoliseum_protocol import command, request
 def backend(test, **options):
     temporary = tempfile.TemporaryDirectory()
     test.addCleanup(temporary.cleanup)
-    config = Config.from_dict({"robocoliseum": options})
+    config = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": options})
     bridge = Bridge()
     bridge.connect()
     bridge.receive(request())

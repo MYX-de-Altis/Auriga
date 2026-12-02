@@ -86,7 +86,7 @@ def policy_command(case: dict, run_dir: Path, environ: dict) -> tuple[list[str],
     """Auriga's frozen configuration snapshot, changing only deployment bindings and the case's model."""
     policy, condition = case["policy"], case["condition"]
     if condition == "auriga":
-        from auriga.core.config import Config
+        from auriga.core.config import POLICY_CONFIG_KEPT_DEFAULTS, Config
         template_path = Path(policy["config"])
         if hashlib.sha256(template_path.read_bytes()).hexdigest() != policy["config_sha256"]:
             raise ValueError("auriga_policy_config_template_changed")
@@ -112,7 +112,9 @@ def policy_command(case: dict, run_dir: Path, environ: dict) -> tuple[list[str],
             "robocoliseum": {"host": "127.0.0.1", "port": policy["port"]}})
         config.validate_launch()
         config_file = run_dir / "policy-config.json"
-        write_json(config_file, config.to_dict())
+        # Storage and route failover are written even at their defaults (POLICY_CONFIG_KEPT_DEFAULTS): the gateway
+        # layers configs/auriga*.json under this file.
+        write_json(config_file, config.to_dict(keep=POLICY_CONFIG_KEPT_DEFAULTS))
         substitutions = {"run_dir": str(run_dir / "policy"), "port": str(policy["port"]),
                          "host": "127.0.0.1", "case_file": str(run_dir / "case.json"), "config_file": str(config_file)}
         command = [argument.format_map(substitutions) for argument in policy["command"]]

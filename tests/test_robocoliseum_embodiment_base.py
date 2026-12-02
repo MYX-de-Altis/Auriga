@@ -85,7 +85,7 @@ def render_golden():
     out = {"command_schema": command_schema(), "definition": {}, "capabilities": {}, "robot_information": {},
            "rows": {}, "wait": {}}
     for name, rc in _render_configs().items():
-        document = {"robocoliseum": rc}
+        document = {"backend": {"environment": "robocoliseum"}, "robocoliseum": rc}
         if rc.get("submission_compliance"):
             document.update(features={"sandbox_enabled": True}, model={"native_memories": False})
         config = Config.from_dict(document)
@@ -265,7 +265,8 @@ class EquivalenceTests(unittest.TestCase):
             package = _genie_root(root)
             sdk = package / "utils/IK-SDK"
             base = {"control_binding": str(root / "binding.json"), "ik_sdk": str(sdk)}
-            case = {"native": {"root": str(root)}, "policy": {"config_snapshot": {"robocoliseum": base}}}
+            snapshot = {"backend": {"environment": "robocoliseum"}, "robocoliseum": base}
+            case = {"native": {"root": str(root)}, "policy": {"config_snapshot": snapshot}}
             self.assertEqual(auriga_control_files(case), {"control_binding": root / "binding.json",
                              "ik_solver_config": sdk / "g2_solver.yaml", "ik_urdf": sdk / "G2_NO_GRIPPER.urdf"})
             case["policy"]["config_snapshot"]["robocoliseum"] = {**base, **CRSB, "ik_solver_config": str(root / "s.yaml")}
@@ -277,7 +278,7 @@ class EquivalenceTests(unittest.TestCase):
         from auriga.core.config import Config
         from auriga.robot.backends.robocoliseum import embodiment, embodiments
         for rc in ({}, {"embodiment_profile": "g2_crsb_90d", "native_robot_config": "G2_crsB_90d.json"}):
-            config = Config.from_dict({"robocoliseum": rc}).robocoliseum
+            config = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": rc}).robocoliseum
             self.assertIsNone(embodiment.active_spec(config))
             self.assertIsNone(embodiments.active_spec(config))
         self.assertIsNone(embodiment.active_spec(None))
@@ -311,13 +312,15 @@ class StubAndConfigTests(_Registered, unittest.TestCase):
             for profile in ("g1_omnipicker", "arx", "agilex", "g2_crsb_wuji"):
                 with self.subTest(profile=profile), self.assertRaisesRegex(
                         ConfigError, "embodiment_profile_not_available:" + profile):
-                    Config.from_dict({"robocoliseum": {"embodiment_profile": profile}})
+                    Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                      "robocoliseum": {"embodiment_profile": profile}})
 
     def test_profile_checks(self):
         from auriga.core.config import Config, ConfigError
         ok = {"embodiment_profile": "arx", "native_robot_config": "arx.json"}
-        Config.from_dict({"robocoliseum": ok})
-        Config.from_dict({"robocoliseum": {**ok, "contact_geometry": "off", "chunk_dispatch": True}})
+        Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": ok})
+        Config.from_dict({"backend": {"environment": "robocoliseum"},
+                          "robocoliseum": {**ok, "contact_geometry": "off", "chunk_dispatch": True}})
         for change, error in (({"native_robot_config": "G2_omnipicker.json"}, "native_robot_config_mismatch"),
                               ({"contact_geometry": "registered"}, "contact_geometry_requires_omnipicker_geometry"),
                               ({"ik_seeds": "multi"}, "ik_seeds_unavailable"),
@@ -327,7 +330,7 @@ class StubAndConfigTests(_Registered, unittest.TestCase):
                               ({"grasp_settle_rows": 60}, "grasp_settle_rows_unavailable"),
                               ({"ik_jaw_symmetry": "report"}, "ik_jaw_symmetry_unavailable")):
             with self.subTest(error=error), self.assertRaisesRegex(ConfigError, error):
-                Config.from_dict({"robocoliseum": {**ok, **change}})
+                Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {**ok, **change}})
 
     def test_spec_check_config_runs(self):
         from auriga.core.config import Config, ConfigError
@@ -338,8 +341,10 @@ class StubAndConfigTests(_Registered, unittest.TestCase):
                 raise ConfigError("arx_test_offset")
         with mock.patch.dict(arx_agilex.SPECS, {"arx": replace(self.arx, check_config=check)}):
             with self.assertRaisesRegex(ConfigError, "arx_test_offset"):
-                Config.from_dict({"robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json"}})
-            Config.from_dict({"robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json",
+                Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                  "robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json"}})
+            Config.from_dict({"backend": {"environment": "robocoliseum"},
+                              "robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json",
                                                "gripper_center_offset_m": .15}})
 
     def test_defaults_are_unchanged(self):
@@ -457,7 +462,8 @@ class GenericSpecTests(_Registered, unittest.TestCase):
     def test_tool_definition(self):
         from auriga.core.config import Config
         from auriga.runtime.actions.robocoliseum import definition
-        rc = Config.from_dict({"robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json"}}).robocoliseum
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {
+            "embodiment_profile": "arx", "native_robot_config": "arx.json"}}).robocoliseum
         properties = definition(rc)["inputSchema"]["properties"]
         stage = properties["stages"]["items"]["properties"]
         self.assertEqual((stage["q_rad"]["minItems"], stage["q_rad"]["maxItems"]), (6, 6))
@@ -470,7 +476,8 @@ class GenericSpecTests(_Registered, unittest.TestCase):
         from auriga.core.contracts import validate_action as validate_common
         from auriga.robot.backends.robocoliseum.backend import RobotBackend
         from auriga.robot.backends.robocoliseum.protocol import Bridge
-        config = Config.from_dict({"robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json"}})
+        config = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                   "robocoliseum": {"embodiment_profile": "arx", "native_robot_config": "arx.json"}})
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         bridge = Bridge()
@@ -533,7 +540,8 @@ class GenericSpecTests(_Registered, unittest.TestCase):
             (root / "binding.json").write_text(json.dumps(dict(version=1, robot_config="arx.json",
                 robot_usd="robot/arx/robot.usda", joint_groups=dict(arms=self.arx.arm_joint_names, waist=[], head=[]),
                 joints=joints)))
-            config = Config().with_overrides({"backend": {"root": str(root)}, "robocoliseum": {
+            config = Config().with_overrides({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                              "robocoliseum": {
                 "embodiment_profile": "arx", "native_robot_config": "arx.json", "control_binding": str(root / "binding.json")}})
             files = control_files(config.robocoliseum, root)
             self.assertEqual((files["ik_urdf"], files["ik_solver_config"]), (sdk / "ARX.urdf", sdk / "arx_solver.yaml"))

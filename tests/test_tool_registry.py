@@ -417,6 +417,32 @@ class ToolRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '^duplicate_tool:robot_action$'):
             create_registry([plugin], runtime=config)
 
+    def test_robocoliseum_appends_its_new_tools_after_the_builtins(self):
+        """backend.environment='robocoliseum': object_table (perception/depth/segmented_surface.py) and, with
+        robocoliseum.chassis_control, robot_base_move are new names appended after the built-ins. No built-in
+        declaration is named object_table under any public_definitions option, so the RoboColiseum tool neither
+        filters nor replaces one; a tool_specs plugin still comes last."""
+        for flags in (dict(), dict(vggt_height='default', object_table=True, scene3d=True, observe3d=(True, True),
+                                   pose_skill=True, episode_memory=True, per_robot_frames=True)):
+            with self.subTest(flags=sorted(flags)):
+                names = [item['name'] for item in public_definitions(**flags)]
+                self.assertNotIn('object_table', names)
+                self.assertNotIn('robot_base_move', names)
+        wbc_rc = {'embodiment_profile': 'g2_crsb_90d', 'native_robot_config': 'G2_crsB_90d_wbc.json',
+                  'chunk_dispatch': True}
+        for rc, added in (({}, ['object_table']), ({**wbc_rc}, ['object_table']),
+                          ({**wbc_rc, 'chassis_control': True}, ['object_table', 'robot_base_move'])):
+            with self.subTest(robocoliseum=rc):
+                config = Config().with_overrides({'backend': {'environment': 'robocoliseum'}, 'robocoliseum': rc})
+                runtime = SimpleNamespace(config=config)
+                with patch('auriga.runtime.tools.builtins._robocoliseum_specs',
+                           lambda specs, runtime, config: list(specs)):
+                    builtin = list(create_registry(runtime=runtime)._specs)
+                names = list(create_registry(runtime=runtime)._specs)
+                self.assertEqual(names, builtin + added)
+                plugin, _ = self.replacement('fixture_read', replaces_builtin=False)
+                self.assertEqual(list(create_registry([plugin], runtime=runtime)._specs), builtin + added + ['fixture_read'])
+
     def test_replacing_plugin_is_invoked_from_both_real_ports(self):
         # vision_compare: a read-only built-in the program broker does not special-case by name (the broker fills a
         # default timeout_s into program robot_action calls without a mode, which only the built-in schema accepts).

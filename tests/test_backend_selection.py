@@ -113,28 +113,31 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertEqual(RoboColiseumBackend.native_count_after_unconfirmed, 'unknown')
         self.assertFalse(hasattr(RobotBackend, 'native_count_after_unconfirmed'))
 
-    def test_snapshot_ledger_terminal_and_frame_facts_are_declared_by_robocoliseum_only(self):
+    def test_snapshot_ledger_and_frame_facts_are_declared_by_robocoliseum_only(self):
         from auriga.robot.backends import factory
         from auriga.robot.backends.robocasa.backend import RobotBackend as RoboCasaBackend
         from auriga.robot.backends.robocoliseum import RobotBackend as RoboColiseumBackend
         g2 = ('runtime/actions/robocoliseum.py', 'robot/backends/robocoliseum/contract.py',
               'robot/backends/robocoliseum/kinematics.py', 'perception/depth/segmented_surface.py')
-        expected = dict(robodojo=((), None, False, False), robocasa=((), None, False, False),
-                        robocoliseum=(g2, 'robodojo_environment', True, True), unregistered=((), None, False, False))
-        for environment, (files, authority, frozen, frames) in expected.items():
+        expected = dict(robodojo=((), False, False), robocasa=((), False, False),
+                        robocoliseum=(g2, True, True), unregistered=((), False, False))
+        for environment, (files, frozen, frames) in expected.items():
             with self.subTest(environment=environment):
                 self.assertEqual(factory.actor_harness_source_files(environment), files)
-                self.assertEqual(factory.native_terminal_authority(environment), authority)
                 self.assertIs(factory.model_budget_frozen_before_requests(environment), frozen)
                 self.assertIs(factory.per_robot_frames(environment), frames)
         self.assertEqual(factory.actor_harness_source_files(None), ())
         self.assertIs(factory.per_robot_frames(None), False)
         self.assertEqual(RoboColiseumBackend.actor_harness_source_files, g2)
         self.assertIs(RoboColiseumBackend.per_robot_frames, True)
-        for name in ('actor_harness_source_files', 'native_terminal_authority', 'model_budget_frozen_before_requests',
-                     'per_robot_frames'):
+        for name in ('actor_harness_source_files', 'model_budget_frozen_before_requests', 'per_robot_frames'):
             self.assertFalse(hasattr(RobotBackend, name), name)
         self.assertFalse(hasattr(RoboCasaBackend, 'per_robot_frames'))
+        # No backend declares the authority of its native terminal: the summary's runtime protocol names it
+        # (scoring.terminal_authority; tests/test_episode_summary_provenance.py).
+        self.assertFalse(hasattr(factory, 'native_terminal_authority'))
+        for backend in (RobotBackend, RoboCasaBackend, RoboColiseumBackend):
+            self.assertFalse(hasattr(backend, 'native_terminal_authority'), backend)
 
     def test_render_corruption_evidence_accepts_only_the_guard_exception(self):
         from auriga.robot.backends.robocasa.backend import RENDER_CORRUPTED

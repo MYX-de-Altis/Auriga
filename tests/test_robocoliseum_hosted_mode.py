@@ -2,39 +2,53 @@
 
 CPU only: no simulator, model, GPU or platform. The lifecycle tests run the real loopback path against
 tests/robocoliseum_hosted_fake_episode.py (Auriga's own CoRobot Server/Bridge with a scripted actor).
-Render tests that need a Genie 3.6 checkout run only with AURIGA_GENIE36_ROOT.
+Render tests that need a Genie 3.6 checkout run only with AURIGA_GENIE36_ROOT. The CoRobot wire needs msgpack (the
+`robocoliseum`/`hosted` extras of pyproject.toml, pinned in requirements.lock.txt); without it every test here is
+skipped (setUpModule).
 """
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import contextlib
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import random
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import tomllib
 from types import SimpleNamespace
 import unittest
 
-import msgpack
-
-from auriga.apps.robocoliseum_hosted import replies
 from auriga.apps.robocoliseum_hosted.embodiments import EMBODIMENTS, overlay_rc
-from auriga.apps.robocoliseum_hosted.agent import check_state_file
 from auriga.apps.robocoliseum_hosted.episode import Settings, reply_limit_s, submission_guard
 from auriga.apps.robocoliseum_hosted.routing import Route, TaskIndex, classify, refine_by_task, route
-from auriga.apps.robocoliseum_hosted.session import (PROBE_SESSION, FrameClock, FrameDelayStats, HostedBackend,
-                                                     Session, SkewGuard, deadlines, frame_clock, is_stale)
 from auriga.robot.backends.robocoliseum.protocol import HOSTED_KEEPALIVE_MESSAGE, Bridge, Server
 from test_robocoliseum_protocol import command, request
+
+HAVE_MSGPACK = importlib.util.find_spec("msgpack") is not None
+if HAVE_MSGPACK:  # replies and session (agent imports it) import msgpack at module level
+    import msgpack
+
+    from auriga.apps.robocoliseum_hosted import replies
+    from auriga.apps.robocoliseum_hosted.agent import check_state_file
+    from auriga.apps.robocoliseum_hosted.session import (PROBE_SESSION, FrameClock, FrameDelayStats, HostedBackend,
+                                                         Session, SkewGuard, deadlines, frame_clock, is_stale)
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = Path(__file__).with_name("robocoliseum_hosted_fake_episode.py")
 GENIE = os.environ.get("AURIGA_GENIE36_ROOT")
+MSGPACK_EXTRA = "msgpack (pip install -e '.[robocoliseum]' or '.[hosted]'; requirements.lock.txt pins it) is required"
+
+
+def setUpModule():
+    if not HAVE_MSGPACK:
+        raise unittest.SkipTest(MSGPACK_EXTRA)
 
 
 def g2_request(stamp=1, *, done=False, robot_type="g2a_sim", ee_type="zhiyuan_gripper_omnipicker", **params):
@@ -1557,6 +1571,54 @@ class RuntimeTimeoutOptionTests(unittest.TestCase):
         new = RoboColiseumConfig(default_timeout_policy="rows", timeout_s_per_row=2.5)
         self.assertTrue(all(_rows_timeout(old, rows) < rows * rate for rows, rate in last))
         self.assertTrue(all(_rows_timeout(new, rows) > rows * rate for rows, rate in last))
+
+
+# Runs the hosted test modules in a fresh interpreter where `import msgpack` fails (find_spec returns None).
+WITHOUT_MSGPACK = """
+import io, json, sys, unittest
+sys.modules["msgpack"] = None
+suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
+result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+print(json.dumps({"run": result.testsRun, "errors": len(result.errors), "failures": len(result.failures),
+                  "skipped": [reason for _, reason in result.skipped]}))
+"""
+
+
+class MsgpackExtraTests(unittest.TestCase):
+    """msgpack (the CoRobot wire) is an optional dependency: the robocoliseum and hosted extras, not the core."""
+
+    def test_msgpack_is_pinned_in_the_extras_and_the_lock_but_not_a_core_dependency(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+        self.assertFalse([item for item in project["dependencies"] if item.startswith("msgpack")])
+        pin = next(line for line in (ROOT / "requirements.lock.txt").read_text().splitlines()
+                   if line.startswith("msgpack=="))
+        for extra in ("robocoliseum", "hosted"):
+            self.assertIn(pin, project["optional-dependencies"][extra], extra)
+        self.assertIn("websockets>=15,<16", project["optional-dependencies"]["hosted"])
+
+    def test_without_msgpack_the_hosted_test_modules_are_skipped_not_errors(self):
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT / "tests"), str(ROOT)]))
+        done = subprocess.run([sys.executable, "-c", WITHOUT_MSGPACK, "test_robocoliseum_hosted_mode",
+                               "test_robocoliseum_hosted_replay"], cwd=str(ROOT), env=env, capture_output=True,
+                              text=True, timeout=300)
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+        result = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual((result["run"], result["errors"], result["failures"]), (0, 0, 0), result)
+        self.assertEqual(result["skipped"], [MSGPACK_EXTRA, MSGPACK_EXTRA], result)
+
+    def test_without_msgpack_the_other_modules_that_reach_it_skip_instead_of_erroring(self):
+        # Route health and the end-to-end tunnel skip as modules; the relay failover and CoRobot protocol modules
+        # keep every test that reaches neither the hosted session nor the wire.
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT / "tests"), str(ROOT)]))
+        done = subprocess.run([sys.executable, "-c", WITHOUT_MSGPACK, "test_robocoliseum_hosted_route_health",
+                               "test_robocoliseum_hosted_e2e", "test_model_route_failover",
+                               "test_robocoliseum_protocol"], cwd=str(ROOT), env=env, capture_output=True, text=True,
+                              timeout=600)
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+        result = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual((result["errors"], result["failures"]), (0, 0), result)
+        self.assertGreater(result["run"], 0, result)
+        self.assertIn(MSGPACK_EXTRA, result["skipped"], result)
 
 
 if __name__ == "__main__":

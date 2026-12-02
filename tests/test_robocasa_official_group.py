@@ -266,6 +266,22 @@ class OfficialReportTests(unittest.TestCase):
         self.assertEqual((leaderboard["atomic_seen_success"], leaderboard["composite_seen_success"],
                           leaderboard["composite_unseen_success"]), (66.7, 33.3, 33.3))
         self.assertEqual(leaderboard["overall_success"], round((18 * 200 / 3 + 16 * 100 / 3 + 16 * 100 / 3) / 50, 1))
+        # The actor-only success, next to each success field, counts the success during the hold steps (ArrangeTea
+        # trial 1) as a failure over the same denominators; the official-loop fields and the leaderboard above count
+        # it, as the official loop does, and the cell keeps its recorded success.
+        self.assertEqual({task: (item["actor_successes"], item["actor_success_rate"]) for task, item in tasks.items()},
+                         {"CloseFridge": (2, 2 / 3), "ArrangeTea": (0, 0.0), "PrepareCoffee": (1, 1 / 3)})
+        self.assertEqual({name: (item["successes"], item["actor_successes"], item["task_mean_success_rate"],
+                                 item["actor_task_mean_success_rate"]) for name, item in result["categories"].items()},
+                         {"atomic": (2, 2, 2 / 3, 2 / 3), "composite_seen": (1, 1, 1 / 3, 1 / 3),
+                          "composite_unseen": (1, 0, 1 / 3, 0.0)})
+        aggregate = result["aggregate"]
+        self.assertEqual((aggregate["cells"], aggregate["successes"], aggregate["actor_successes"],
+                          aggregate["success_rate"], aggregate["actor_success_rate"]), (9, 4, 3, 4 / 9, 3 / 9))
+        self.assertAlmostEqual(aggregate["weighted_success_rate"], (18 * 2 / 3 + 16 / 3 + 16 / 3) / 50)
+        self.assertAlmostEqual(aggregate["actor_weighted_success_rate"], (18 * 2 / 3 + 16 / 3) / 50)
+        padded, = [cell for cell in result["cells"] if cell["case_id"] == "ArrangeTea__pretrain__s7__t1"]
+        self.assertEqual((padded["success"], padded["padding_success"]), (True, True))
         self.assertEqual([item["case_id"] for item in result["unscored_launches"]],
                          ["ArrangeTea__pretrain__s7__t2", "PrepareCoffee__pretrain__s7__t1",
                           "PrepareCoffee__pretrain__s7__t2"])
@@ -404,6 +420,10 @@ class FullProtocolGateTests(FullProtocolFixture, unittest.TestCase):
         self.assertEqual(list(written), ["atomic_seen_success", "composite_seen_success", "composite_unseen_success"])
         self.assertEqual(written, {key: result["leaderboard"][key] for key in written})
         self.assertIn("overall_success", result["leaderboard"])
+        # The actor-only fields stay in the report; without a success during the hold steps they equal the official
+        # loop's.
+        self.assertEqual((result["aggregate"]["actor_successes"], result["aggregate"]["actor_weighted_success_rate"]),
+                         (result["aggregate"]["successes"], result["aggregate"]["weighted_success_rate"]))
         # Complete chains of one task per category (what a partition of this group may select) are no leaderboard.
         three = {"CloseFridge", "ArrangeTea", "PrepareCoffee"}
         subset = report.build_report(self.manifest("three", lambda row: row["task"] in three))

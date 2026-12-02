@@ -1,12 +1,15 @@
-"""The episode summary names the run's protocol as its manifest does (factory.run_provenance), and a RoboColiseum
-terminal keeps the scoring authority its Season II archives (the evaluated revision 59e0cb8) were classified with."""
+"""The episode summary names the run's protocol as its manifest does (factory.run_provenance), and that protocol
+names the authority of an ended native terminal that declares none (scoring.terminal_authority): RoboDojo
+robodojo_environment, RoboCasa robocasa_environment, RoboColiseum robocoliseum_environment. Summaries written by the
+evaluated RoboColiseum Season II revision 59e0cb8 (runtime_protocol robodojo-native-v1) and by intermediate revisions
+(robocoliseum-corobot-request-v1) still classify with robodojo_environment, as they were."""
 from pathlib import Path
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 
-from auriga.apps.evaluation.episode import declared_terminal_authority, episode_summary, runtime_protocol
+from auriga.apps.evaluation.episode import episode_summary, runtime_protocol
 from auriga.apps.library.scoring import classify_episode_result, terminal_authority
 from auriga.core.storage.store import Store
 from auriga.robot.backends import factory
@@ -56,44 +59,39 @@ class SummaryProvenanceTests(unittest.TestCase):
                          "robocasa-native-v1")
         self.assertEqual(runtime_protocol(SimpleNamespace()), "robodojo-native-v1")
 
-    def test_robocoliseum_terminal_keeps_the_season_ii_authority(self):
+    def test_terminal_authority_follows_the_runtime_protocol(self):
         for environment, expected in (("robodojo", "robodojo_environment"), ("robocasa", "robocasa_environment"),
-                                      ("robocoliseum", "robodojo_environment")):
+                                      ("robocoliseum", "robocoliseum_environment")):
             with self.subTest(environment=environment):
                 summary, stored = self.summary(environment, dict(ENDED))
                 self.assertEqual(summary["termination_authority"], expected)
                 self.assertEqual(stored, ENDED)                       # the run's own record is unchanged
-                if environment == "robocoliseum":
-                    self.assertEqual(summary["native_episode"], dict(ENDED, authority="robodojo_environment"))
-                    self.assertEqual(expected, season2_authority(ENDED))
-                else:
-                    self.assertNotIn("authority", summary["native_episode"])
+                self.assertEqual(summary["native_episode"], ENDED)    # and so is the summary's copy
+        # A terminal that names its own authority keeps it in every environment.
+        for environment in ("robodojo", "robocasa", "robocoliseum"):
+            with self.subTest(declared=environment):
+                summary, _ = self.summary(environment, dict(ENDED, authority="other_environment"))
+                self.assertEqual(summary["termination_authority"], "other_environment")
+                self.assertEqual(summary["native_episode"], dict(ENDED, authority="other_environment"))
 
-    def test_scored_robocoliseum_failures_classify_as_at_59e0cb8(self):
+    def test_scored_robocoliseum_failures_keep_their_outcome_and_archived_authority(self):
         evaluation = dict(benchmark=True, valid_episode=True, task_success=False, normalized_score=0.25,
                           termination_reason="native_episode_ended", cleanup_status="completed",
                           infrastructure_error=None)
-        new = dict(evaluation, runtime_protocol="robocoliseum-native-v1",
-                   native_episode=declared_terminal_authority(harness("robocoliseum"), dict(ENDED)))
-        archived = dict(evaluation, runtime_protocol="robodojo-native-v1", native_episode=dict(ENDED))  # 59e0cb8
-        merged = dict(evaluation, runtime_protocol="robocoliseum-corobot-request-v1", native_episode=dict(ENDED))
-        for name, summary in (("new", new), ("59e0cb8", archived), ("merged-before-fix", merged)):
+        cases = (("new", "robocoliseum-native-v1", "robocoliseum_environment"),
+                 ("59e0cb8", "robodojo-native-v1", season2_authority(ENDED)),          # the evaluated revision
+                 ("intermediate", "robocoliseum-corobot-request-v1", season2_authority(ENDED)))
+        for name, protocol, authority in cases:
             with self.subTest(summary=name):
-                result = classify_episode_result(summary, "completed")
-                self.assertEqual(result["primary_outcome"], "scored_failure")
+                result = classify_episode_result(dict(evaluation, runtime_protocol=protocol,
+                                                      native_episode=dict(ENDED)), "completed")
+                # The authority is a label only: the outcome and score are those of the 59e0cb8 classification.
+                self.assertEqual((result["primary_outcome"], result["scored_episode"], result["task_success"]),
+                                 ("scored_failure", True, False))
                 self.assertEqual((result["termination_authority"], result["failure_reason"]["authority"]),
-                                 (season2_authority(ENDED),) * 2)
-        # The declaration is what keeps it: the protocol alone would name the RoboColiseum environment.
-        self.assertEqual(terminal_authority({"runtime_protocol": "robocoliseum-native-v1"}, ENDED),
-                         "robocoliseum_environment")
-
-    def test_only_an_ended_terminal_without_authority_gets_the_declaration(self):
-        rc = harness("robocoliseum")
-        for terminal in (None, dict(ended=False, native_action_count=3), dict(ENDED, authority="other")):
-            with self.subTest(terminal=terminal):
-                self.assertEqual(declared_terminal_authority(rc, terminal), terminal)
-        self.assertEqual(declared_terminal_authority(harness("robodojo"), dict(ENDED)), ENDED)
-        self.assertEqual(declared_terminal_authority(SimpleNamespace(), dict(ENDED)), ENDED)
+                                 (authority,) * 2)
+                self.assertEqual(terminal_authority(dict(runtime_protocol=protocol), ENDED), authority)
+        self.assertEqual(season2_authority(ENDED), "robodojo_environment")
 
 
 if __name__ == "__main__":

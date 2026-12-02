@@ -34,7 +34,7 @@ PACKAGE = Path(GENIE36 or "/nonexistent") / "source/geniesim_benchmark/src/genie
 
 def _rc(profile, **extra):
     from auriga.core.config import Config
-    return Config.from_dict({"robocoliseum": {"embodiment_profile": profile,
+    return Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {"embodiment_profile": profile,
                                               "native_robot_config": PROFILES[profile]["native"], **extra}}).robocoliseum
 
 
@@ -101,17 +101,6 @@ class SpecTests(unittest.TestCase):
         self.assertEqual((_spec("arx").tool_offset_m, _spec("arx").approach_axis), ((.15, 0., 0.), (1., 0., 0.)))
         self.assertEqual((_spec("agilex").tool_offset_m, _spec("agilex").approach_axis), ((0., 0., .14), (0., 0., 1.)))
         self.assertEqual((_spec("arx").urdf_above_base, _spec("agilex").urdf_above_base), ((), ("base_joint",)))
-
-    def test_sub_task_folders(self):
-        from auriga.robot.backends.robocoliseum.embodiments.arx_agilex import CRSEMB_SKILLS, sub_task
-        self.assertEqual(sub_task("arx", "hang_cups_on_cup_tree"), "hang_cups_on_cup_tree_arxone")
-        self.assertEqual(sub_task("agilex", "write_uppercase_letter_with_pen"), "write_uppercase_letter_with_pen_agilex")
-        for profile in PROFILES:
-            self.assertEqual(sub_task(profile, "open_short_trash_can_and_throw_garbage"),
-                             "open_short_trash_can_and_throw_garbage_multi_robot")
-        self.assertEqual(len(CRSEMB_SKILLS), 6)
-        with self.assertRaises(ValueError):
-            sub_task("arx", "fold_cloth")
 
     def test_config_fails_closed(self):
         from auriga.core.config import ConfigError
@@ -282,7 +271,8 @@ class CommandTests(unittest.TestCase):
         for profile in PROFILES:
             spec = _spec(profile)
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
-                config = Config.from_dict({"robocoliseum": {"embodiment_profile": profile,
+                config = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                           "robocoliseum": {"embodiment_profile": profile,
                                                             "native_robot_config": PROFILES[profile]["native"]}})
                 bridge = Bridge()
                 backend = RobotBackend(config=config, run_dir=directory, bridge=bridge, kinematics=Stub6Kinematics(spec),
@@ -422,7 +412,8 @@ class Genie36Tests(unittest.TestCase):
         from auriga.robot.backends.robocoliseum.kinematics import VendorKinematics
         from auriga.core.config import Config
         entry = PROFILES[profile]
-        rc = Config.from_dict({"robocoliseum": {"embodiment_profile": profile, "native_robot_config": entry["native"],
+        rc = Config.from_dict({"backend": {"environment": "robocoliseum"},
+                               "robocoliseum": {"embodiment_profile": profile, "native_robot_config": entry["native"],
                                                 "control_binding": str(BINDINGS / entry["binding"])}}).robocoliseum
         files = control_files(rc, GENIE36)
         sdk = PACKAGE / "utils/IK-SDK"

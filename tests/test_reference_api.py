@@ -1,6 +1,7 @@
 """Actual local Responses HTTP and upstream actor loop, with synthetic actuator evidence."""
 
 from copy import deepcopy
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -13,7 +14,9 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from auriga.apps.reference.reference_api import ResponsesClient, action_spec, make_policy, observation, run_episode, upstream
+from auriga.apps.reference.reference_api import (REFERENCE_ROOT, ResponsesClient, action_spec, make_policy, observation,
+                                                 run_episode, upstream, verify_vendored_sources)
+from auriga.core import submission_host_guard as guard
 
 
 class ReferenceApiCheck(unittest.TestCase):
@@ -401,6 +404,72 @@ class ReferenceApiCheck(unittest.TestCase):
             self.assertEqual(len(capped_client.calls), 1)
             self.assertEqual(capped_robot.executions, [])
             self.assertIn("framework_stop", capped["decisions"][0])
+
+
+
+class VendoredSourceCheck(unittest.TestCase):
+    """upstream() checks the vendored RoboProbe files against api-provenance.json; the task recipes that a verified
+    submission export (scripts/rc2_submission_tree.py) records as left out may be missing, nothing else."""
+
+    RECIPES = "policy/RoboDojo_Agent_L3_Inspect/recipes"
+
+    def tree(self, temporary, *, export, left_out=()):
+        root = Path(temporary)
+        files = {"utils/openai_responses.py": b"RESPONSES = 1\n", self.RECIPES + "/__init__.py": b"",
+                 self.RECIPES + "/stack_bowls.md": b"# stack_bowls\n", self.RECIPES + "/fold_clothes.md": b"# fold\n"}
+        provenance = {"vendored_root": "third_party/roboprobe/source",
+                      "files": {name: {"sha256": hashlib.sha256(data).hexdigest()} for name, data in files.items()}}
+        for name, data in files.items():
+            if name not in left_out:
+                path = root / provenance["vendored_root"] / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        if export:
+            removed = ["docs"] + [provenance["vendored_root"] + "/" + name for name in left_out]
+            (root / guard.TREE_RECORD).write_text(json.dumps(guard.tree_record(root, removed=removed)))
+        return root, provenance
+
+    def test_this_checkout_has_every_vendored_file(self):
+        provenance = json.loads((REFERENCE_ROOT / "third_party/roboprobe/api-provenance.json").read_text())
+        self.assertEqual(verify_vendored_sources(REFERENCE_ROOT, provenance), [])
+        self.assertTrue(upstream().joint.InfrastructureFailure)
+
+    def test_only_recipes_a_verified_export_left_out_may_be_missing(self):
+        recipe = self.RECIPES + "/stack_bowls.md"
+        with tempfile.TemporaryDirectory() as temporary:
+            root, provenance = self.tree(temporary, export=True, left_out=(recipe,))
+            self.assertEqual(verify_vendored_sources(root, provenance), [recipe])
+        with tempfile.TemporaryDirectory() as temporary:  # a checkout (no export record): every file is required
+            root, provenance = self.tree(temporary, export=False, left_out=(recipe,))
+            with self.assertRaises(FileNotFoundError):
+                verify_vendored_sources(root, provenance)
+        with tempfile.TemporaryDirectory() as temporary:  # the export changed after its record was written
+            root, provenance = self.tree(temporary, export=True, left_out=(recipe,))
+            (root / "notes.txt").write_text("added")
+            with self.assertRaises(FileNotFoundError):
+                verify_vendored_sources(root, provenance)
+        with tempfile.TemporaryDirectory() as temporary:  # a missing recipe the record does not list
+            root, provenance = self.tree(temporary, export=True, left_out=(recipe,))
+            (root / provenance["vendored_root"] / self.RECIPES / "fold_clothes.md").unlink()
+            (root / guard.TREE_RECORD).write_text(json.dumps(guard.tree_record(
+                root, removed=[provenance["vendored_root"] + "/" + recipe])))
+            with self.assertRaises(FileNotFoundError):
+                verify_vendored_sources(root, provenance)
+        with tempfile.TemporaryDirectory() as temporary:  # recipes/__init__.py is imported: never optional
+            init = self.RECIPES + "/__init__.py"
+            root, provenance = self.tree(temporary, export=True, left_out=(init,))
+            with self.assertRaises(FileNotFoundError):
+                verify_vendored_sources(root, provenance)
+
+    def test_every_present_file_is_still_digest_checked_in_an_export(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, provenance = self.tree(temporary, export=False, left_out=(self.RECIPES + "/stack_bowls.md",))
+            (root / provenance["vendored_root"] / self.RECIPES / "fold_clothes.md").write_text("# changed\n")
+            (root / guard.TREE_RECORD).write_text(json.dumps(guard.tree_record(root, removed=[
+                provenance["vendored_root"] + "/" + self.RECIPES + "/stack_bowls.md"])))
+            changed = "reference_source_digest_mismatch:" + self.RECIPES + "/fold_clothes.md"
+            with self.assertRaisesRegex(ValueError, changed):
+                verify_vendored_sources(root, provenance)
 
 
 if __name__ == "__main__":

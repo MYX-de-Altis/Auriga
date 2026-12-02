@@ -12,7 +12,8 @@ Use the pinned Auriga environment ([`environment.yml`](../../environment.yml),
 [`requirements.lock.txt`](../../requirements.lock.txt)). The G2 arm solver is an external native prerequisite: the
 `ik_solver` CPython 3.12 wheel and the `IK-SDK` directory of the Genie Sim checkout. Its IK-only URDF does not
 certify gripper contact geometry, and it is never downloaded during import. The native Isaac interpreter and assets
-stay separate from the Auriga interpreter.
+stay separate from the Auriga interpreter. The CoRobot wire needs `msgpack` (`pip install -e '.[robocoliseum]'`,
+or `requirements.lock.txt`, which pins it); RoboDojo and RoboCasa never import it.
 
 The submission configuration is [`configs/robocoliseum-submission-s2.json`](../../configs/robocoliseum-submission-s2.json)
 (the G2 OmniPicker robot) with one `robocoliseum` overlay per robot in
@@ -35,8 +36,7 @@ which keep their RoboDojo defaults, so their runs are unchanged by them.
 | Fact | RoboColiseum value | Effect |
 | --- | --- | --- |
 | `actor_harness_source`, `actor_harness_source_files` | `True`; the four G2 files `runtime/actions/robocoliseum.py`, `robot/backends/robocoliseum/contract.py`, `robot/backends/robocoliseum/kinematics.py`, `perception/depth/segmented_surface.py` | The actor's `/harness` snapshot is `actor_source.published_files("robocoliseum")`: the shared `actor_source.SOURCE_FILES` followed by these files. |
-| `run_provenance` | `("robocoliseum_runtime", "robocoliseum-native-v1")` | The manifest's `data_origin` and `runtime_protocol`. The episode summary's `runtime_protocol` is the same value (the evaluated revision wrote `robodojo-native-v1` there). The capabilities still name the CoRobot wire protocol. |
-| `native_terminal_authority` | `"robodojo_environment"` | The copy of the ended native terminal in the episode summary carries `authority="robodojo_environment"` when the bridge's terminal names none, so scoring attributes the episode end as the evaluated revision and the Season II archives did. |
+| `run_provenance` | `("robocoliseum_runtime", "robocoliseum-native-v1")` | The manifest's `data_origin` and `runtime_protocol`. The episode summary's `runtime_protocol` is the same value (the evaluated revision wrote `robodojo-native-v1` there), so an ended RoboColiseum terminal is attributed to `robocoliseum_environment`; archives of `59e0cb8` keep `robodojo_environment`. The authority is a label only: outcome, score and success do not read it. The capabilities still name the CoRobot wire protocol. |
 | `model_budget_frozen_before_requests` | `True` | A Codex run records its model-request ledger before the first request, so a zero-call resume keeps the budget it started with. |
 | `per_robot_frames` | `True` | Each robot reports its own calibrated frame (RoboDojo `env_origin`, G2 `base_link`), so `geometry_query` and `depth_query` publish the per-robot-frame texts. Other environments get the `env_origin` texts. |
 | `relay_transport_evidence`, `relay_pinned_status_retry` | `True`, `True` | The Codex relay sends one POST per counted attempt with private transport diagnostics, and keeps the pinned status classifier's retry verdict for provider configuration errors. |
@@ -46,8 +46,20 @@ which keep their RoboDojo defaults, so their runs are unchanged by them.
 `robot/model/geometry.py` is byte-identical to the evaluated revision `59e0cb8`, so every geometry result's
 `implementation_digest` (the file's sha256) and `build_scene` `builder_digest` match that tree. The
 `env_origin` geometry help of RoboDojo and RoboCasa runs is produced in `runtime/tools/handlers.geometry_query`
-from the owner's reply. The RoboColiseum setting `robocoliseum.contact_geometry` is still checked against
-`backend.environment`.
+from the owner's reply. A `geometry_query` batch reply labels its outer `frame_id` `env_origin` for every robot, as
+the evaluated revision did, while each G2 per-query result is in `base_link`
+([submission record](../submission/robocoliseum-season2-984582cd.md#evaluated-code)).
+
+A non-default `robocoliseum.*` setting outside `backend.environment="robocoliseum"` is refused
+(`robocoliseum_settings_require_robocoliseum_backend`), as `robocasa.*` is outside RoboCasa; this includes
+`submission_compliance` and `contact_geometry`. `Config.load` validates each layered file on its own, so RoboColiseum
+settings belong in a file that also sets `backend.environment` (a copy of the condition file), not in
+`configs/auriga.local.json`.
+
+RoboColiseum's own tools with new names, `object_table`
+([`segmented_surface.py`](../../auriga/perception/depth/segmented_surface.py)) and `robot_base_move` (with
+`chassis_control`), are appended after the built-in tools and replace none; `tool_specs` plugins come after them. Its
+`robot_action` replaces the built-in of that name (`replaces_builtin`) and keeps its position.
 
 ## Observation and motion contracts
 

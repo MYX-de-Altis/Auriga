@@ -21,7 +21,10 @@ from auriga.cortex.session.model_proxy import ModelRequestProxy
 from auriga.apps.robocoliseum_hosted.episode import Settings
 from auriga.apps.robocoliseum_hosted.route_health import RouteHealth
 from auriga.apps.robocoliseum_hosted.routing import TaskIndex
-from auriga.apps.robocoliseum_hosted.session import HostedBackend
+from test_robocoliseum_hosted_mode import HAVE_MSGPACK, MSGPACK_EXTRA
+
+if HAVE_MSGPACK:  # session imports msgpack at module level; BreakerTests and HostedFaultInjectionTests need it
+    from auriga.apps.robocoliseum_hosted.session import HostedBackend
 
 
 class Upstream:
@@ -322,6 +325,7 @@ class ConfigTests(unittest.TestCase):
                 _route_failover(model, "gpt-x", "high")
 
 
+@unittest.skipUnless(HAVE_MSGPACK, MSGPACK_EXTRA)  # RouteHealth.run_probe imports the hosted session (msgpack)
 class BreakerTests(unittest.TestCase):
     def test_429_stays_inconclusive_by_default(self):
         health = RouteHealth(lambda: {"ok": None, "http_status": 429}, model="m", effort="high")
@@ -358,6 +362,7 @@ def fake_renderer(settings, embodiment, runtime, task, session_dir, port):
                             "failover_start_route": settings.failover_start_route}
 
 
+@unittest.skipUnless(HAVE_MSGPACK, MSGPACK_EXTRA)
 class HostedFaultInjectionTests(unittest.TestCase):
     """The hosted relay in front of a fake episode whose model calls go through the real proxy."""
 

@@ -1,4 +1,5 @@
 """Real read-only WebSocket upgrades; no model, thread or queue RPC is sent."""
+import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -195,6 +196,75 @@ class ReadinessTests(unittest.TestCase):
                 hook.notify_completion(self.output,THREAD,self.codex,transport_ready_timeout_s=value)
         self.assertFalse((self.output/'.main-session-wake.json').exists())
         self.assertFalse(self.calls.exists())
+
+    def test_command_line_timeout_accepts_seconds_up_to_120_or_off(self):
+        self.assertIsNone(hook.transport_ready_timeout('off'))
+        self.assertEqual(hook.transport_ready_timeout('7.5'),7.5)
+        self.assertEqual(hook.transport_ready_timeout('120'),hook.TRANSPORT_READY_TIMEOUT_S)
+        for text in ('0','-1','121','nan','inf','OFF','',' 5x'):
+            with self.subTest(text=text),self.assertRaises(argparse.ArgumentTypeError):
+                hook.transport_ready_timeout(text)
+
+    def test_bare_unix_remote_probes_the_default_control_socket(self):
+        # One constant names the control socket of an omitted remote and of a bare unix:// alike.
+        home=self.root/'home'
+        socket_path=home/'.codex/app-server-control/app-server-control.sock'
+        socket_path.parent.mkdir(parents=True)
+        with mock.patch.dict(os.environ,{'HOME':str(home)}):
+            self.assertEqual(hook.default_control_socket(),socket_path)
+            self.assertEqual(hook.check_remote('unix://'),('unix',socket_path))
+            server=UpgradeServer(socket_path)
+            self.addCleanup(server.close)
+            self.assertTrue(hook._websocket_handshake('unix://',.5)['websocket_accept_verified'])
+            self.assertEqual(len(server.requests),1)
+            receipt=hook.notify_completion(self.output,THREAD,self.codex,transport_ready_timeout_s=.5)
+        self.assertEqual(receipt['status'],'sent')
+        argv=json.loads(self.calls.read_text().splitlines()[0])
+        self.assertEqual(argv[-2:],['--remote','unix://'+str(socket_path)])
+        self.assertEqual(len(server.requests),2)
+
+    def test_malformed_remote_fails_at_once_without_claim_or_cli(self):
+        # Deterministic endpoint errors are never retried for the readiness window (default 120 s).
+        for remote in ('http://127.0.0.1:1/','ws://user:secret@127.0.0.1:1','ws://127.0.0.1:1/#fragment',
+                       'ws://127.0.0.1:99999','ws://127.0.0.1:port','ws://127.0.0.1:0','ws:///path',
+                       'unix:///tmp/control\n.sock'):
+            with self.subTest(remote=remote):
+                started=time.monotonic()
+                with self.assertRaises(ValueError):
+                    hook.notify_completion(self.output,THREAD,self.codex,remote=remote)
+                with self.assertRaises(ValueError):
+                    hook.wait_transport_ready(remote,self.root/'readiness.json')
+                self.assertLess(time.monotonic()-started,1)
+        self.assertFalse((self.output/'.main-session-wake.json').exists())
+        self.assertFalse((self.root/'readiness.json').exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_readiness_off_invokes_the_cli_once_without_a_probe(self):
+        # 'off': one submission as before the preflight existed; the window is recorded with the command.
+        with mock.patch.object(hook,'wait_transport_ready') as probe:
+            receipt=hook.notify_completion(self.output,THREAD,self.codex,remote='unix:///no-upgrade-endpoint',
+                                           transport_ready_timeout_s=None)
+        probe.assert_not_called()
+        self.assertEqual((receipt['status'],receipt['cli_invoked'],receipt['returncode']),('sent',True,0))
+        self.assertIsNone(receipt['transport_ready_timeout_s'])
+        self.assertNotIn('transport_readiness',receipt)
+        command=json.loads((self.output/'completion-hook/command.json').read_text())
+        self.assertIsNone(command['transport_ready_timeout_s'])
+        self.assertEqual(command['argv'][-2:],['--remote','unix:///no-upgrade-endpoint'])
+        self.assertEqual(list((self.output/'completion-hook').glob('transport-readiness-*.json')),[])
+        self.assertEqual(len(self.calls.read_text().splitlines()),1)
+        self.assertTrue(hook.notify_completion(self.output,THREAD,self.codex,transport_ready_timeout_s=None,
+                                               retry_not_sent=True)['already_claimed'])
+        self.assertEqual(len(self.calls.read_text().splitlines()),1)
+
+    def test_default_readiness_window_is_recorded_with_the_command(self):
+        server=self.server()
+        receipt=self.notify(server.remote)
+        self.assertEqual(receipt['transport_ready_timeout_s'],.5)
+        self.assertEqual(json.loads((self.output/'completion-hook/command.json').read_text())
+                         ['transport_ready_timeout_s'],.5)
+        self.assertEqual(hook.notify_completion.__kwdefaults__['transport_ready_timeout_s'],
+                         hook.TRANSPORT_READY_TIMEOUT_S)
 
     def test_pinned_native_app_server_accepts_upgrade_without_application_rpc(self):
         from codex_cli_bin import bundled_codex_path

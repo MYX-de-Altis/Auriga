@@ -230,10 +230,13 @@ def _robocoliseum_definition(name, definition, config):
 
 
 def _robocoliseum_specs(specs, runtime, config):
-    """backend.environment='robocoliseum': the tools it publishes after the built-ins, in this order."""
+    """backend.environment='robocoliseum': the tools it adds under new names, appended after the built-ins in this
+    order: object_table (perception/depth/segmented_surface.py), then robot_base_move when
+    robocoliseum.chassis_control is on. No built-in is named object_table or robot_base_move, so neither replaces a
+    built-in or declares ToolSpec.replaces_builtin. robocoliseum.contact_geometry rewrites the entries it owns in
+    place, keeping their order. tool_specs plugins are appended after all of these (create_registry)."""
     from ...perception.depth.segmented_surface import make_tool
-    specs = [spec for spec in specs if spec.definition['name'] != 'object_table']
-    specs.append(make_tool(runtime))
+    specs = [*specs, make_tool(runtime)]
     rc = getattr(config, 'robocoliseum', None)
     if getattr(rc, 'contact_geometry', 'off') != 'off':
         from ...robot.backends.robocoliseum.contact_geometry import adjust_specs  # robocoliseum.contact_geometry

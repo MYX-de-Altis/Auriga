@@ -44,7 +44,7 @@ ROBOCASA_PYTHON=/path/to/official-stack/bin/python
 RPENT=/path/to/RPent                              # provides rpent.utils.egl (EGL device pinning)
 ASSETS=/path/to/robocasa_assets
 CODEX_HOME_DIR=/path/to/provider-home             # model.codex_home of the run
-SAM=http://127.0.0.1:18333                        # the SAM 3.1 service (--text-only)
+SAM=http://127.0.0.1:8333                         # the SAM 3.1 service (--text-only); robocasa.sam_endpoint's default
 OUT=/path/to/experiments                          # experiment root (run roots below are new directories in it)
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_DEVICE_ORDER=PCI_BUS_ID HF_HUB_OFFLINE=1
 ```
@@ -121,6 +121,7 @@ PYTHONPATH="$AURIGA" "$AURIGA_PYTHON" scripts/robocasa_official_report.py --mani
 
 - per task, successes over its 50 trials; unscored and never-launched trials count as failures;
 - the category means of the per-task rates as the leaderboard's `atomic_seen_success`, `composite_seen_success` and `composite_unseen_success` (percent, one decimal) and, in the report only, `overall_success = round((18 × atomic + 16 × composite_seen + 16 × composite_unseen) / 50, 1)`;
+- next to each success field, the actor-only success, which counts a success that came during the hold steps after the actor stopped as a failure (`success` and not `padding_success`), over the same denominators and as fractions in [0, 1]: per task `actor_successes` and `actor_success_rate`, per category `actor_successes` and `actor_task_mean_success_rate`, and in `aggregate` `actor_successes`, `actor_success_rate` and `actor_weighted_success_rate` (18/16/16 weights). The leaderboard fields and `--leaderboard-json` keep the official loop's count, in which such a success counts;
 - the unscored launches (outcome, termination reason, infrastructure class), the successes that came while holding after the actor stopped (cause, actor steps, hold steps, success step), every first launch with an infrastructure error and its outcome (a provider failure is held to its terminal and scored), the chain breaks (first trial never started, reason, trials lost) and the chain integrity (every attempt of trial k started from the snapshot bytes of the attempt of trial k-1 its chain continued from, as the queue released them, so a pre-start relaunch keeps the chain intact and is listed in `relaunched_inputs`; every reset ordinal is k+1; stale inputs from a predecessor without its native terminal are listed), with their counts in `counts`;
 - the RoboCasa packages the trials ran on (`robocasa_packages`: each distinct version, version source, providing distributions and package digest of the output snapshots' stacks, with its trial count), reported only.
 

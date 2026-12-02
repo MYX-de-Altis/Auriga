@@ -25,8 +25,8 @@ SWITCHES = dict(chunk_dispatch=True, w34_profile="v4a")
 class ConfigTests(unittest.TestCase):
     def test_defaults_are_off(self):
         rc = Config().robocoliseum
-        self.assertEqual((rc.inference_physics_note, rc.dispatch_accounting, rc.s2_manipulation_guidance_version),
-                         (False, False, "v1"))
+        self.assertEqual((rc.inference_physics_note, rc.dispatch_accounting, rc.s2_manipulation_guidance,
+                          rc.s2_manipulation_guidance_version), (False, False, False, "v3"))
 
 
 class TextTests(unittest.TestCase):
@@ -38,12 +38,14 @@ class TextTests(unittest.TestCase):
         self.assertIn("not pouring, not pressing against anything, nothing balanced", note)
         self.assertNotIn("task check", note)
 
-    def test_guidance_v3_is_v2_plus_item_six(self):
-        v2, v3 = s2_guidance.instructions("v2"), s2_guidance.instructions("v3")
-        self.assertTrue(v3.startswith(v2 + " (6) For hang and insert goals"))
+    def test_guidance_v3_ends_with_item_six(self):
+        v3 = s2_guidance.instructions("v3")
+        self.assertTrue(v3.startswith("Manipulation preferences (Season II; preferences, not rules): (1) "))
+        self.assertIn(" hold with a fresh view of the object lifted clear before carrying it. (6) For hang and insert "
+                      "goals", v3)
         self.assertIn("choose the grasp yaw from the final pose", v3)
         self.assertTrue(v3.endswith("so the carry needs little wrist rotation."))
-        self.assertEqual(sorted(s2_guidance.TEXTS), ["v1", "v2", "v3"])
+        self.assertEqual(sorted(s2_guidance.TEXTS), ["v3"])
 
 
 def _harness(test, **robocoliseum):
@@ -103,8 +105,7 @@ class DispatchAccountingTests(unittest.TestCase):
 
 
 class WorkbenchTests(unittest.TestCase):
-    BASE = dict(SWITCHES, keepalive_hold_s=85, keepalive_notice=True, s2_manipulation_guidance=True,
-                s2_manipulation_guidance_version="v2")
+    BASE = dict(SWITCHES, keepalive_hold_s=85, keepalive_notice=True, s2_manipulation_guidance=True)
 
     def test_explicit_off_values_equal_absent_switches(self):
         base = start_workbench(self, self.BASE, HANG)
@@ -115,9 +116,8 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_physics_note_and_guidance_v3_reach_the_instructions(self):
         _, off = start_workbench(self, self.BASE, HANG)
-        _, instructions = start_workbench(self, dict(self.BASE, s2_manipulation_guidance_version="v3",
-                                                     inference_physics_note=True), HANG)
-        paragraph = dispatch_budget.instructions(85, "v1")
+        _, instructions = start_workbench(self, dict(self.BASE, inference_physics_note=True), HANG)
+        paragraph = dispatch_budget.instructions(85)
         self.assertIn(dispatch_budget.physics_note(), instructions)
         self.assertNotIn(dispatch_budget.physics_note(), off)
         self.assertIn("(6) For hang and insert goals", instructions)

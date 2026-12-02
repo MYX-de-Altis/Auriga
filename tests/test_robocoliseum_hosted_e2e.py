@@ -21,13 +21,18 @@ import unittest
 import urllib.parse
 
 
-from test_robocoliseum_hosted_mode import (FAKE, PROFILES, fake_renderer, g2_request, newton_request, pack,
-                                           robot_request, unpack)
+from test_robocoliseum_hosted_mode import (FAKE, HAVE_MSGPACK, MSGPACK_EXTRA, PROFILES, fake_renderer, g2_request,
+                                           newton_request, pack, robot_request, unpack)
 
 OFFICIAL = os.environ.get("AURIGA_RC_OFFICIAL_SCRIPTS")
 GENIE = os.environ.get("AURIGA_GENIE36_ROOT")
 JOB_UUID = "00000000-0000-4000-8000-000000000001"
 TOKEN = "mock-private-credential-never-print"
+
+
+def setUpModule():
+    if not HAVE_MSGPACK:  # pack/unpack and the hosted session need msgpack (the `robocoliseum`/`hosted` extras)
+        raise unittest.SkipTest(MSGPACK_EXTRA)
 
 
 @unittest.skipUnless(OFFICIAL, "AURIGA_RC_OFFICIAL_SCRIPTS (official challenge-route-inference/scripts) is required")

@@ -41,19 +41,6 @@ from .schema import EffectorSpec, EmbodimentSpec
 # Native gripper wire values (both robots): -3.5 = fully open (q = stroke), 0 = closed.
 WIRE_OPEN = -3.5
 WIRE_CLOSED = 0.
-# Season II crsemb task folders (benchmark/config/llm_task/<sub_task>) per profile and skill.
-CRSEMB_SKILLS = ("hang_cups_on_cup_tree", "keyboard_keycap_swap", "open_short_trash_can_and_throw_garbage",
-                 "pour_50ml_into_graduated_cylinder", "scrape_chicken_bone_into_bin",
-                 "write_uppercase_letter_with_pen")
-SUB_TASK_SUFFIX = {"arx": "arxone", "agilex": "agilex"}
-SHARED_SUB_TASKS = {"open_short_trash_can_and_throw_garbage": "open_short_trash_can_and_throw_garbage_multi_robot"}
-
-
-def sub_task(profile, skill):
-    """llm_task folder of ``<prefix><skill>`` for ``profile`` ('arx' or 'agilex')."""
-    if skill not in CRSEMB_SKILLS:
-        raise ValueError("arx_agilex_crsemb_skill_unknown:" + str(skill))
-    return SHARED_SUB_TASKS.get(skill) or f"{skill}_{SUB_TASK_SUFFIX[profile]}"
 
 
 def _joints(prefix):

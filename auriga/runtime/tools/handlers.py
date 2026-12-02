@@ -267,7 +267,7 @@ def _env_origin_help(result):
 def geometry_query(runtime, args, correlation):
     req = args['request']
     if isinstance(req.get('queries'), list) and req.get('kind') in (None, 'batch'):
-        batch_results, extra_images, frames = [], [], []
+        batch_results, extra_images = [], []
         _kind_aliases = {'ray': 'pixel_ray', 'project': 'project_points'}
         for item in req['queries']:
             sub_req = dict(item) if isinstance(item, dict) else {}
@@ -286,7 +286,6 @@ def geometry_query(runtime, args, correlation):
             sub_data = sub_resp.data if isinstance(sub_resp.data, dict) else {}
             batch_results.append({k: sub_data[k] for k in ('query_type', 'status', 'reason', 'value', 'assumptions')
                                   if k in sub_data})
-            frames.append(sub_data.get('frame_id'))
             for part in sub_resp.content:
                 if isinstance(part, dict) and part.get('type') in ('inputImage', 'input_image', 'image'):
                     extra_images.append(part)

@@ -156,13 +156,24 @@ class ObservationPolicyTest(unittest.TestCase):
     def test_run_policy_names_what_a_backend_s_declared_queries_disclose(self):
         from auriga.robot.backends.factory import backend_class
         declared = backend_class("robocasa").query_disclosure            # the RoboCasa backend's declaration
-        self.assertEqual(dict(declared), {"back_project_batch": "world_map", "query_world_map": "world_map"})
+        # lift_masks (object_table) lifts SAM masks on the same depth world map, so it is declared with the two
+        # world-point reads; the robot_action stage field target_px is no query and is offered only with those reads.
+        self.assertEqual(dict(declared), {"back_project_batch": "world_map", "query_world_map": "world_map",
+                                          "lift_masks": "world_map"})
         recorded = dict(environment="robocasa", backend_queries=["back_project_batch", "query_world_map", "preview_stages",
                                                                  "lift_masks"])
         self.assertEqual(run_actor_policy(LEGACY_ACTOR_PROFILE, recorded, declared),
                          "robocasa-rgb-proprio-world-map-no-task-truth-v1")
         self.assertEqual(actor_information_disclosure(recorded, declared),
-                         dict(privileged_task_queries=[], world_map_queries=["back_project_batch", "query_world_map"]))
+                         dict(privileged_task_queries=[],
+                              world_map_queries=["back_project_batch", "query_world_map", "lift_masks"]))
+        # A run without object_table declares no lift_masks and lists only the world-point reads. The label is the
+        # same either way, so a run recorded before lift_masks was declared keeps its policy and can resume.
+        without_lift = dict(recorded, backend_queries=["back_project_batch", "query_world_map", "preview_stages"])
+        self.assertEqual(run_actor_policy(LEGACY_ACTOR_PROFILE, without_lift, declared),
+                         "robocasa-rgb-proprio-world-map-no-task-truth-v1")
+        self.assertEqual(actor_information_disclosure(without_lift, declared)["world_map_queries"],
+                         ["back_project_batch", "query_world_map"])
         # A backend declaring a privileged task query gets the label that names it (core names no backend's queries).
         privileged = dict(recorded, backend_queries=recorded["backend_queries"] + ["task_progress"])
         with_task = dict(declared, task_progress="privileged_task")
@@ -170,7 +181,7 @@ class ObservationPolicyTest(unittest.TestCase):
                          "robocasa-rgb-proprio-world-map-privileged-task-predicates-v1")
         self.assertEqual(actor_information_disclosure(privileged, with_task),
                          dict(privileged_task_queries=["task_progress"],
-                              world_map_queries=["back_project_batch", "query_world_map"]))
+                              world_map_queries=["back_project_batch", "query_world_map", "lift_masks"]))
         plain = dict(environment="robocasa", backend_queries=["preview_stages"])
         self.assertEqual(run_actor_policy(LEGACY_ACTOR_PROFILE, plain, declared), "robocasa-rgb-proprio-no-task-truth-v1")
         self.assertEqual(run_actor_policy(ACTOR_PROFILE, plain, declared),

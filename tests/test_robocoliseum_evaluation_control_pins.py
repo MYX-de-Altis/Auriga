@@ -33,7 +33,8 @@ class ControlPinTests(unittest.TestCase):
         self.urdf = self.root / "G2_NO_GRIPPER.urdf"
         self.urdf.write_text("<robot/>\n")
         self.template = self.root / "config.json"
-        self.config = {"robocoliseum": {"control_binding": str(self.control), "ik_sdk": str(self.root),
+        self.config = {"backend": {"environment": "robocoliseum"},
+                       "robocoliseum": {"control_binding": str(self.control), "ik_sdk": str(self.root),
                                       "ik_solver_config": str(self.solver)}}
         self.template.write_text(json.dumps(self.config))
         self.case["policy"].update(command=[sys.executable, "-m", "auriga.apps.gateway"], config=str(self.template),

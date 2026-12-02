@@ -267,23 +267,14 @@ def overlay_definition(definition, offset_m):
 
 
 # Sentence-level rewrites of the shared depth_query texts that would be false on a
-# registered G2 (some entries also cover an earlier wording of the same texts).
+# registered G2: the request.kind and request descriptions (runtime/tools/definitions.py).
+# Each entry matches a current text (tests/test_robocoliseum_contact_geometry.py).
 # geometry_query keeps its definition: its help text and results carry gripper_relative.
 _DEPTH_TEXT = (
-    ("grasp_candidates, place_candidates and skill_help require registered ARX contact geometry; G2 returns "
-     "unsupported for those operations. ",
-     "grasp_candidates and place_candidates use the registered G2 gripper geometry (gripper_center TCP, jaw axis "
-     "along flange x, approach along flange +z); skill_help returns unsupported on G2 (its skills use ARX motion "
-     "tools). "),
     ("Grasp/place candidates and the fixed skill_help catalogue require registered ARX contact geometry; G2 returns "
      "unsupported for those operations.",
      "Grasp/place candidates use the registered G2 gripper geometry; skill_help returns unsupported on G2."),
     ("Grasp/place candidates and skill_help require registered ARX contact geometry.",
-     "Grasp/place candidates use the registered G2 gripper geometry; skill_help returns unsupported on G2."),
-    ("grasp_candidates, place_candidates and skill_help return unsupported on G2: no gripper contact geometry is "
-     "registered.",
-     "Grasp/place candidates use the registered G2 gripper geometry; skill_help returns unsupported on G2."),
-    ("Grasp/place candidates and skill_help return unsupported on G2 (no gripper contact geometry is registered).",
      "Grasp/place candidates use the registered G2 gripper geometry; skill_help returns unsupported on G2."),
 )
 G2_YAW = ("place_candidates only: optional jaw-axis yaw -180..180 degrees about base_link +z, default 0 (jaw axis along "
@@ -329,17 +320,13 @@ def depth_definition(definition):
     return _with_input_guide(item) if marker else item
 
 
-# Sentence-level rewrites of the G2 robot_information texts (some entries also cover
-# an earlier wording) that would be false on a registered G2.
+# Sentence-level rewrites of the G2 robot_information texts that would be false on a
+# registered G2: the reply's geometry_scope (robocoliseum/backend.py) and the tool
+# description (runtime/tools/builtins.py, split over two literals there). Each entry
+# matches a current text (tests/test_robocoliseum_contact_geometry.py).
 _INFORMATION_TEXT = (
     ("Gripper/scoop contact geometry is not calibrated.",
      "The G2 gripper contact geometry is registered (contact_geometry); scoop contact geometry is not calibrated."),
-    ("Finger/scoop contact surfaces and task-object collision geometry are not modelled.",
-     "The G2 gripper finger geometry is registered (contact_geometry: closed and fully open jaw); scoop contact "
-     "surfaces and task-object collision geometry are not modelled."),
-    ("finger/scoop contact surfaces and task-object collision geometry are not modelled.",
-     "the registered G2 gripper geometry (closed and fully open jaw) is returned as contact_geometry in default and "
-     "all; scoop contact surfaces and task-object collision geometry are not modelled."),
     ("This IK-only URDF does not provide calibrated gripper/scoop contact offsets or task-object collision geometry.",
      "This IK-only URDF does not provide gripper/scoop contact offsets or task-object collision geometry; the "
      "registered G2 gripper geometry is returned as contact_geometry in default and all."),

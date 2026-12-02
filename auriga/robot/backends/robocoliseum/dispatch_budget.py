@@ -5,13 +5,10 @@ One chunk = one policy dispatch: the dispatch paragraph, its keepalive notice an
 from __future__ import annotations
 
 
-# robocoliseum.keepalive_notice_version: the last clause of the keepalive notice. 'v1' prefers direct mode
-# for any routine motion; 'v2' keeps direct mode for free-space transit and asks for a look before closing and
-# before large wrist or joint motions near the table or the target.
+# robocoliseum.keepalive_notice_version: the last clause of the keepalive notice. Only the version the Season II
+# evaluation (984582cd) ran is kept: 'v2' keeps direct mode for free-space transit and asks for a look before closing
+# and before large wrist or joint motions within about 10 cm of the tabletop or the target.
 KEEPALIVE_CLAUSES = {
-    "v1": ("decide the next motion promptly, inspect with read-only tools within that interval, and for a routine "
-           "motion prefer robot_action mode='direct' (the same preview checks, then execution in one call) over a "
-           "separate preview turn."),
     "v2": ("decide the next motion promptly and inspect with read-only tools within that interval. For free-space "
            "transit that stays well clear of the table and objects, prefer robot_action mode='direct' (the same "
            "preview checks, then execution in one call) over a separate preview turn. Near contact, use separate "
@@ -34,7 +31,7 @@ def physics_note():
     return PHYSICS_NOTE
 
 
-def instructions(keepalive_hold_s=0., keepalive_version="v1"):
+def instructions(keepalive_hold_s=0., keepalive_version="v2"):
     """One developer-instruction paragraph.
 
     ``keepalive_hold_s`` > 0 (``robocoliseum.keepalive_notice`` with ``keepalive_hold_s``) adds the

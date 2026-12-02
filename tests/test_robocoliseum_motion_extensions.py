@@ -88,7 +88,8 @@ class BackendCase(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         bridge = Bridge(); bridge.connect(); bridge.receive(payload or observed())
-        backend = RobotBackend(config=Config.from_dict({'robocoliseum': robocoliseum}), run_dir=temporary.name,
+        backend = RobotBackend(config=Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                                                        'robocoliseum': robocoliseum}), run_dir=temporary.name,
                                bridge=bridge, kinematics=kinematics, observation_profile='rgbd_proprio_calibrated_v1')
         self.addCleanup(backend.close)
         backend.start()
@@ -111,7 +112,8 @@ class SwitchOffIdentityTests(BackendCase):
         self.assertIs(prepared, arguments)
         self.assertIsNone(extension)
         # ik_seeds=multi is model-visible (with a per-call opt-out) and only through ik_seeds.
-        seeds_only = Config.from_dict({'robocoliseum': {'ik_seeds': 'multi'}}).robocoliseum
+        seeds_only = Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                                       'robocoliseum': {'ik_seeds': 'multi'}}).robocoliseum
         self.assertEqual(list(mx.schema_properties(seeds_only)), ['ik_seeds'])
         self.assertIsNone(g2_tool._motion_extensions(config.robocoliseum))
 
@@ -133,13 +135,15 @@ class SwitchOffIdentityTests(BackendCase):
                                command=eef_command([[.4, .2, .8, 0, 0, 0, 1]]), **extra), {'tool_call_id': 'p'}, role='actor')
 
     def test_config_lists_are_validated_and_json_lists_load(self):
-        config = Config.from_dict({'robocoliseum': {'ik_alternative_z_offsets_m': [0.02, -0.02]}})
+        config = Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                                   'robocoliseum': {'ik_alternative_z_offsets_m': [0.02, -0.02]}})
         self.assertEqual(config.robocoliseum.ik_alternative_z_offsets_m, (0.02, -0.02))
         for bad in ([0.0], [1.0], [0.01]*9):
             with self.assertRaises(ConfigError):
-                Config.from_dict({'robocoliseum': {'ik_alternative_z_offsets_m': bad}})
+                Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                                  'robocoliseum': {'ik_alternative_z_offsets_m': bad}})
         with self.assertRaises(ConfigError):
-            Config.from_dict({'robocoliseum': {'ik_seeds': 'many'}})
+            Config.from_dict({'backend': {'environment': 'robocoliseum'}, 'robocoliseum': {'ik_seeds': 'many'}})
 
 
 class SeedTests(BackendCase):
@@ -210,7 +214,8 @@ class SecondarySolverTests(BackendCase):
         action = self.action(eef_command([[.4, .2, .78, 0, 0, 0, 1]]), motion_extension=dict(max_alternatives=4))
         observation = backend.bridge.observation()
         preview(action['command'], observation, plain, action)
-        settings = mx.Settings(Config.from_dict({'robocoliseum': {'ik_seeds': 'multi', 'ik_alternatives': True}}).robocoliseum)
+        settings = mx.Settings(Config.from_dict({'backend': {'environment': 'robocoliseum'}, 'robocoliseum': {
+            'ik_seeds': 'multi', 'ik_alternatives': True}}).robocoliseum)
         result = mx.plan(action['command'], observation, primary, action, settings, [0.]*14, secondary)
         self.assertEqual(result['status'], 'rejected')
         self.assertEqual(primary.calls, plain.calls)
@@ -456,7 +461,8 @@ class ReviewFixTests(BackendCase):
         self.assertEqual(report['searched']['max_alternatives'], 1)
 
     def test_per_call_option_validation(self):
-        rc = Config.from_dict({'robocoliseum': {'ik_alternatives': True}}).robocoliseum
+        rc = Config.from_dict({'backend': {'environment': 'robocoliseum'},
+                               'robocoliseum': {'ik_alternatives': True}}).robocoliseum
         base = dict(mode='preview', observation_id='o', command=eef_command([[.4, .2, .8, 0, 0, 0, 1]]))
         for extra, reason in ((dict(alternative_tilt_deg=[0.]), 'invalid_g2_alternative_tilt_deg'),
                               (dict(alternative_yaw_deg=[10.]*9), 'invalid_g2_alternative_yaw_deg'),

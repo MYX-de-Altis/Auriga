@@ -25,13 +25,13 @@ mamba run -n Auriga python scripts/benchmark_queue.py \
   --wait-timeout-s 86400 --wake-thread MAIN_THREAD_UUID
 ```
 
-The queue resolves and freezes the recipient before launch and sends a single notification after execution and cleanup complete. Before invoking the native notification CLI, the completion process waits up to 120 seconds for its endpoint to accept a read-only WebSocket upgrade. This bounded wait handles a temporarily disconnected SSH socket forward without resubmitting a message. If the notification is not accepted (i.e., the receipt status is not `sent`), the queue exits with a non-zero code. GPU wait timeouts and per-benchmark budgets belong to the experiment configuration and are independent of the primary session's research turns.
+The queue resolves and freezes the recipient before launch and sends a single notification after execution and cleanup complete. Before invoking the native notification CLI, the completion process waits up to 120 seconds for its endpoint to accept a read-only WebSocket upgrade. This bounded wait handles a temporarily disconnected SSH socket forward without resubmitting a message. `--wake-transport-ready-timeout-s SECONDS` sets that window in `(0, 120]` seconds (default `120`); `--wake-transport-ready-timeout-s off` invokes the CLI once without the wait, for an endpoint that does not answer a plain WebSocket upgrade (one that needs extra headers, or a non-native receiver). The window is a command-line option, not a configuration key, and is recorded in `completion-hook/command.json` and the receipt as `transport_ready_timeout_s` (`null` for `off`). With the wait on, a `--wake-remote` the probe can never reach (another scheme, user info, a fragment, an invalid port or a control character) stops the queue before it starts instead of after it finishes. If the notification is not accepted (i.e., the receipt status is not `sent`), the queue exits with a non-zero code. GPU wait timeouts and per-benchmark budgets belong to the experiment configuration and are independent of the primary session's research turns.
 
 `--wake-codex /absolute/path/to/codex` (config field `queue.wake_codex`, defaulting to `codex` on `PATH`) specifies the Codex executable used to send the notification, and `--wake-remote unix:///path/to/app-server.sock` (config field `queue.wake_remote`) specifies the app-server endpoint hosting the recipient session. Both options apply exclusively to completion notifications and do not alter the experiment actor's model or environment. If a wrapper script on `PATH` injects `--no-daemon`, it will conflict with the notification's `--remote` flag; pass the native binary path explicitly in that case. When an interactive TUI runs against a standalone daemon, notifications can resume the same thread UUID through a verified endpoint, though this does not directly wake an unattached TUI process. Always verify notification delivery after switching machines or endpoints.
 
 GPU scheduling is handled by the background queue process: by default, every 90 seconds (configurable via `sample_interval_s` in the manifest) it inspects all visible GPUs, schedules pending cases based on utilization and available memory (allowing multiple cases per GPU), and re-verifies availability immediately before launching each case. By default, each case reserves `11264` MiB (11 GiB) with `0` MiB extra GPU headroom, adjustable via `memory_per_case_mib` and `gpu_headroom_mib` in the manifest. New queues default to `max_parallel=60`, with actual concurrency bounded by pending cases and resource admission; explicit config or manifest settings can override this ceiling. Completed case reclamation and stop signals are processed immediately without waiting for the next sampling interval.
 
-Messages are submitted to the current user's shared app-server via native `codex queue --thread UUID --message TEXT --remote unix://...`. The default socket is `~/.codex/app-server-control/app-server-control.sock`, and the hook CLI accepts `--remote` to target another verified endpoint. Specifying an explicit endpoint prevents an experiment actor's isolated `CODEX_HOME` from routing the message to the wrong daemon. An idle session starts a new turn automatically, while an active session processes the queued message once its current turn finishes.
+Messages are submitted to the current user's shared app-server via native `codex queue --thread UUID --message TEXT --remote unix://...`. The default socket is `~/.codex/app-server-control/app-server-control.sock` (`CONTROL_SOCKET` in `completion.py`, the only control socket name of the pinned CLI); an omitted remote passes that path to the CLI, and the readiness probe of a bare `unix://` connects to the same socket. The hook CLI accepts `--remote` to target another verified endpoint. Specifying an explicit endpoint prevents an experiment actor's isolated `CODEX_HOME` from routing the message to the wrong daemon. An idle session starts a new turn automatically, while an active session processes the queued message once its current turn finishes.
 
 ## Attaching to an Already Running Queue
 
@@ -61,10 +61,20 @@ readiness only; it never produces a `sent` receipt by itself. The pinned CLI
 Each attempt writes a separate `completion-hook/transport-readiness-*.json`
 record with timestamps, bounded attempt failures and the final readiness state.
 The default readiness window is 120 seconds; the standalone hook accepts
-`--transport-ready-timeout-s` in `(0, 120]`. Individual connections/handshakes
+`--transport-ready-timeout-s` and the queue `--wake-transport-ready-timeout-s`,
+each in `(0, 120]` seconds or `off`. Individual connections/handshakes
 have a deadline of at most five seconds, and unsuccessful probes wait at most
-one second before the next attempt. This is background transport supervision,
+one second before the next attempt. Only connection and handshake failures are
+retried: a malformed endpoint (another scheme, user info, a fragment, an invalid
+port or a control character) raises `ValueError` before anything is claimed, so
+it never waits out the window. This is background transport supervision,
 not model or experiment-status polling.
+
+With `off` there is no readiness record: the claim switches straight to
+`delivery_unknown` with `cli_invoked=true` and the CLI runs once, as before the
+readiness check existed. A failed submission is then `delivery_unknown`, never
+`not_sent`, so `--retry-not-sent` cannot recover it; keep the default window for
+SSH-forwarded sockets.
 
 The claim begins as `transport_preflight` with `cli_invoked=false`, protected by
 an exclusive process lock. If no handshake succeeds, the final receipt is
@@ -93,4 +103,4 @@ after a successful probe. No experiment, native worker or model is restarted.
 mamba run -n Auriga python -m unittest tests.test_experiment_hook -v
 ```
 
-The test suites `test_experiment_hook` and `test_experiment_hook_readiness` cover exact primary session targeting, post-success and post-failure notifications, duplicate/ambiguous delivery handling, real `pidfd` waiting, rejection of still-running queue records, actual local Unix/TCP WebSocket upgrades, reconnect windows, bounded stalls, concurrent claims and manual recovery before any CLI invocation.
+The test suites `test_experiment_hook` and `test_experiment_hook_readiness` cover exact primary session targeting, post-success and post-failure notifications, duplicate/ambiguous delivery handling, real `pidfd` waiting, rejection of still-running queue records, actual local Unix/TCP WebSocket upgrades (including a bare `unix://` reaching the default control socket), reconnect windows, bounded stalls, immediate refusal of malformed endpoints, the `off` window, concurrent claims and manual recovery before any CLI invocation. `test_queue_config` and `test_benchmark_queue` cover the queue's `--wake-transport-ready-timeout-s` (default, explicit value, `off`, invalid values) and the refusal of an unreachable `--wake-remote` before the queue runs.

@@ -65,7 +65,7 @@
 
 ### RoboCasa365 Target50
 
-[`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md) 的开发面板 `partition-t340`（`target` split；18 个 atomic 任务 × seed 1–10，32 个 composite 任务 × seed 1–5），开发条件 [`configs/robocasa-dev.json`](configs/robocasa-dev.json)：强制官方逐任务 horizon H，回合中不提供特权成功信号（合规档 `policy_observations_v2`），模型 `gpt-6.2-astra`（推理档位 `high`，每回合 100 次模型完成），每个 cell 取首次启动结果。
+[`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md) 的开发面板 `partition-t340`（`target` split；18 个 atomic 任务 × seed 1–10，32 个 composite 任务 × seed 1–5），开发条件 [`configs/robocasa-dev.json`](configs/robocasa-dev.json)：强制官方逐任务 horizon H，回合中不提供特权成功信号（合规档 `policy_observations_v2`），提示中列出由 RoboCasa `_check_success` 源码转述的各任务成功条件，观测超出官方仅 RGB 的策略观测（仿真渲染深度与相机参数换算的世界坐标点、SAM 3.1 掩码），模型 `gpt-6.2-astra`（推理档位 `high`，每回合 100 次模型完成），每个 cell 取首次启动结果。
 
 | 成功 cell | 任务加权（18/16/16） | Atomic | Composite-Seen | Composite-Unseen |
 | :---: | :---: | :---: | :---: | :---: |
@@ -121,7 +121,7 @@
 - **Node.js**：Node.js 22 和 `npm`（用于构建前端网页）。
 - **RoboDojo**：按 [RoboDojo 环境配置](docs/development/robodojo-setup.md) 固定版本并打好补丁的 RoboDojo、Isaac Sim、IsaacLab 与任务资产（使用其独立解释器）。
 - **可选 RoboCasa365**：带 RoboCasa 1.0.1 的 RPent checkout 及其独立的 Python 3.10 解释器（官方顺序协议需要 MuJoCo 3.3.1 官方栈），以及供 `object_table` 使用的 SAM 3.1 文本分割服务；见 [RoboCasa365 复现](docs/development/robocasa.md)。
-- **可选 RoboColiseum**：GenieSim checkout 及其原生 runner 与资产（使用其独立 Isaac 解释器），来自同一 GenieSim 源码的 G2 `ik_solver` wheel 与 `IK-SDK`，以及用于物体测量的 SAM 3.1 服务；托管任务还需要 `pip install -e '.[hosted]'` 和一个 robocoliseum.ai 任务。见 [RoboColiseum Integration](docs/development/robocoliseum.md) 与 [Hosted Mode](docs/development/robocoliseum-hosted.md)。
+- **可选 RoboColiseum**：GenieSim checkout 及其原生 runner 与资产（使用其独立 Isaac 解释器），来自同一 GenieSim 源码的 G2 `ik_solver` wheel 与 `IK-SDK`，以及用于物体测量的 SAM 3.1 服务。CoRobot 通信需要 `msgpack`：`pip install -e '.[robocoliseum]'`（环境的 `requirements.lock.txt` 已固定该版本）；托管任务需要 `pip install -e '.[hosted]'`（`msgpack==1.2.4` 与 `websockets>=15,<16`）和一个 robocoliseum.ai 任务。见 [RoboColiseum Integration](docs/development/robocoliseum.md) 与 [Hosted Mode](docs/development/robocoliseum-hosted.md)。
 - **Codex 配置**：默认 `~/.codex`，配置支持 Responses 协议的模型供应商凭据。默认模型为 `gpt-6.1-sol`（推理档位 `high`），SDK/CLI 版本固定在 `requirements.lock.txt`。
 - **可选 VGGT 感知服务**：[VGGT 感知服务](services/vggt_height/README.md)（默认访问 `http://127.0.0.1:8331`）提供三维对象表、点云与高度估计。服务未启动时相应附加结果标为不可用，运行继续；无需使用时可设 `"external_perception": false`。
 

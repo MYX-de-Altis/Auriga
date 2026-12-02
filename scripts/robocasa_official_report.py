@@ -8,7 +8,9 @@ The manifest is the ORIGINAL queue manifest of the group (scripts/benchmark_grou
 first launch. A trial's outcome is its first launch's summary.json through the shared scoring policy
 (``robocasa_report.first_attempt``); relaunches are never read, and unscored and never-launched trials count as
 failures. A trial whose success came while holding (``trial_protocol.padding.success`` in its summary) counts as a
-success, as in the official loop, and is listed.
+success, as in the official loop, and is listed. Next to each success field the report also gives the actor-only
+success (``actor_*`` in ``tasks``, ``categories`` and ``aggregate``, see ``actor_only``), which counts such a trial as a
+failure; the leaderboard fields stay the official loop's.
 
 ``--queue`` (repeatable: the first queue and every continuation; pass every one) adds the queues' chain records: each
 break with its reason and the trials it cost, every launched attempt of a trial, and the attempt whose snapshot each
@@ -358,6 +360,30 @@ def leaderboard_fields(values):
     return {field: values[field] for field in LEADERBOARD_FIELDS.values()}
 
 
+def actor_only(cells, weights, aggregate, categories, tasks, category_tasks=None):
+    """Add the actor-only success next to the official-loop success fields of ``summarize``'s ``aggregate``,
+    ``categories`` and ``tasks`` (in place). It counts a trial as a success only when its success came before the actor
+    stopped: ``success`` and not ``padding_success``. A success during the hold steps after the actor stopped (the
+    official loop's horizon padding) counts in the official-loop fields and the leaderboard, and is a failure here.
+    Denominators are unchanged (every cell of the task, unscored and never-launched trials as failures) and rates are
+    fractions in [0, 1]: per task ``actor_successes`` and ``actor_success_rate``; per category ``actor_successes`` and
+    ``actor_task_mean_success_rate`` (the mean of its tasks' actor-only rates); in the aggregate ``actor_successes``,
+    ``actor_success_rate`` and ``actor_weighted_success_rate`` (the category weights of ``weighted_success_rate``; None
+    when that is None)."""
+    actor_cells = [dict(cell, success=False) if cell["success"] is True and cell.get("padding_success") else cell
+                   for cell in cells]
+    actor_aggregate, actor_categories, actor_tasks = summarize(actor_cells, weights, category_tasks)
+    aggregate.update(actor_successes=actor_aggregate["successes"], actor_success_rate=actor_aggregate["success_rate"],
+                     actor_weighted_success_rate=actor_aggregate["weighted_success_rate"])
+    for name, category in categories.items():
+        category.update(actor_successes=actor_categories[name]["successes"],
+                        actor_task_mean_success_rate=actor_categories[name]["task_mean_success_rate"])
+    by_task = {task["task"]: task for task in actor_tasks}
+    for task in tasks:
+        task.update(actor_successes=by_task[task["task"]]["successes"],
+                    actor_success_rate=by_task[task["task"]]["success_rate"])
+
+
 def leaderboard(categories, weights):
     """The leaderboard fields (percent, one decimal) from the category means of per-task success rates."""
     values = {LEADERBOARD_FIELDS[name]: categories[name]["task_mean_success_rate"] * 100 for name in LEADERBOARD_FIELDS}
@@ -380,6 +406,8 @@ def build_report(manifest_path, *, queues=()):
         cell.update(trial_facts(cell))
     records = queue_chain_records(queues)
     aggregate, categories, tasks = summarize(cells, weights, protocol.get("categories"))
+    # Adds the actor_* fields only; the official-loop fields the leaderboard reads are unchanged.
+    actor_only(cells, weights, aggregate, categories, tasks, protocol.get("categories"))
     unscored = [dict(case_id=cell["case_id"], task=cell["task"], trial_index=cell["trial_index"], outcome=cell["outcome"],
                      termination_reason=cell.get("termination_reason"), infrastructure_error=cell.get("infrastructure_error"),
                      padding_cause=cell.get("padding_cause"))

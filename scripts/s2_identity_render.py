@@ -170,7 +170,8 @@ def render(task, profile, sections, root):
     note = None
     if rc.get("native_runtime", "isaac") != "isaac":
         from auriga.robot.backends.robocoliseum.embodiments.wuji import note as wuji_note
-        note = wuji_note(Config.from_dict({name: sections[name] for name in SECTIONS}).robocoliseum)
+        note = wuji_note(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                           **{name: sections[name] for name in SECTIONS}}).robocoliseum)
         rc.update(native_runtime="isaac", native_episode_rows=None)
     payload, kinematics, robot_model_id = robot_fixture("g2_crsb_wuji" if profile in NATIVE_WUJI else profile)
     config = Config.from_dict({"backend": {"environment": "robocoliseum", "robot_model_id": robot_model_id},
@@ -249,7 +250,8 @@ def render_all(configs, overlay=None):
                         sections = (hosted_sections(configs, profile, "identity_gate_task", Path(scratch), native_root,
                                                     overlay)
                                     if path == "hosted" else local_sections(configs, profile, overlay))
-                        Config.from_dict({name: sections[name] for name in SECTIONS})
+                        Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                          **{name: sections[name] for name in SECTIONS}})
                         result["sections"][key] = section_record(sections)
                     except Exception as error:  # recorded, compared like any field
                         result["sections"][key] = {"error": f"{type(error).__name__}: {error}"}

@@ -32,7 +32,8 @@ class ConfigDefaultsTests(unittest.TestCase):
                           rc.s2_manipulation_guidance),
                          (False, False, "measured", False))
         with self.assertRaises(Exception):
-            Config.from_dict({"robocoliseum": {"keepalive_hold_gripper": "zero"}})
+            Config.from_dict({"backend": {"environment": "robocoliseum"},
+                              "robocoliseum": {"keepalive_hold_gripper": "zero"}})
 
 
 class SegmentsTests(unittest.TestCase):

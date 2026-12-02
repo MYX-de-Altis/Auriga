@@ -2,7 +2,7 @@
 and replies: recording, the write-only collector, the sealed unix-socket export and the session integration.
 
 CPU only, loopback and unix sockets only: no simulator, model, GPU or platform. The end-to-end test through the
-official tunnel client is in test_robocoliseum_hosted_e2e.py.
+official tunnel client is in test_robocoliseum_hosted_e2e.py. Skipped without msgpack (the robocoliseum/hosted extras).
 """
 import base64
 import http.client
@@ -19,13 +19,20 @@ import threading
 import time
 import unittest
 
-import msgpack
-
 from auriga.apps.robocoliseum_hosted import replay
 from auriga.apps.robocoliseum_hosted.episode import Settings
 from auriga.apps.robocoliseum_hosted.routing import TaskIndex
-from auriga.apps.robocoliseum_hosted.session import HostedBackend
-from test_robocoliseum_hosted_mode import FAKE, fake_renderer, g2_request, pack, unpack
+from test_robocoliseum_hosted_mode import FAKE, HAVE_MSGPACK, MSGPACK_EXTRA, fake_renderer, g2_request, pack, unpack
+
+if HAVE_MSGPACK:  # session imports msgpack at module level
+    import msgpack
+
+    from auriga.apps.robocoliseum_hosted.session import HostedBackend
+
+
+def setUpModule():
+    if not HAVE_MSGPACK:
+        raise unittest.SkipTest(MSGPACK_EXTRA)
 
 
 def short_tmp(test):

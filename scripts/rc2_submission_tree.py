@@ -7,11 +7,19 @@ accepts:
 ``--out``: the Auriga episode tree. ``git archive <rev>`` filtered by ``EXPORT_PATHS`` (the package, the
 deployment files under ``third_party/robocoliseum``, the submission configs, the hosted launcher, the vendored
 RoboProbe client the model proxy imports), without ``HARNESS_PRIVATE`` (development history, docs, tests,
-results, benchmarks). Every Python source outside ``cortex/session/actor_source.published_files("robocoliseum")``
-(the snapshot a sandboxed actor sees unchanged) and ``VERBATIM_PATHS`` (digest-checked vendored code) loses its
-comments and docstrings, so development notes do not travel; code, string literals and line numbers stay.
-``SUBMISSION_TREE.json`` records the revision, the removed paths and every file's sha256; the guard and the hosted
-agent check and record it.
+results, benchmarks) and without the RoboDojo task recipes of that client (``submission_host_guard.task_recipe``:
+``third_party/roboprobe/.../RoboDojo_Agent_L3_Inspect/recipes/*.md``; ``recipes/__init__.py`` stays). Every Python
+source outside ``cortex/session/actor_source.published_files("robocoliseum")`` (the snapshot a sandboxed actor sees
+unchanged) and ``VERBATIM_PATHS`` (digest-checked vendored code) loses its comments and docstrings, so development
+notes do not travel; code, string literals and line numbers stay. ``SUBMISSION_TREE.json`` records the revision,
+the removed paths (each left-out recipe by its path) and every file's sha256; the guard and the hosted agent check
+and record it.
+
+The model proxy of ``<rev>`` checks the vendored client against ``api-provenance.json``
+(``apps/reference/reference_api.upstream``), which lists the recipes. Only a revision whose ``reference_api.py``
+accepts the recipes this export leaves out (it calls ``removed_task_recipes``) is exported; an older revision
+(such as 59e0cb8, the revision of evaluation 984582cd) is refused, since its episodes would fail at model-proxy start:
+build such a revision's tree from a checkout of it, with its own copy of this script.
 
 ``--native-root GENIE --native-out DIR``: the policy-host Genie root (``export_native_root``): ``app/robot_cfg``,
 ``utils/IK-SDK`` and every preset yaml reduced to its ``task_name``/``sub_task_name`` lines (no step limits,
@@ -40,8 +48,11 @@ EXPORT_PATHS = ("auriga/", "third_party/robocoliseum/", "third_party/codex/", "c
                 "scripts/robocoliseum_hosted.sh", "pyproject.toml", "LICENSE", "requirements.lock.txt",
                 "third_party/roboprobe/")
 # Exported unchanged: the model proxy (cortex/session/model_proxy.py) imports the vendored RoboProbe client through
-# apps/reference/reference_api.upstream, which checks every file's sha256 against api-provenance.json.
+# apps/reference/reference_api.upstream, which checks every file's sha256 against api-provenance.json (all but the
+# task recipes this export leaves out).
 VERBATIM_PATHS = ("third_party/roboprobe/",)
+# The module of the exported revision that checks the vendored client (see the module docstring).
+REFERENCE_API = "auriga/apps/reference/reference_api.py"
 
 
 def _guard():
@@ -59,6 +70,12 @@ def _private(name, private):
 
 def _exported(name):
     return any(name == item or (item.endswith("/") and name.startswith(item)) for item in EXPORT_PATHS)
+
+
+def accepts_removed_recipes(text):
+    """Whether ``text``, a revision's ``REFERENCE_API``, accepts the task recipes an export leaves out: it calls
+    ``submission_host_guard.removed_task_recipes``."""
+    return any(isinstance(node, ast.Name) and node.id == "removed_task_recipes" for node in ast.walk(ast.parse(text)))
 
 
 def strip_source(text):
@@ -102,9 +119,15 @@ def export(out, rev="HEAD", repo=ROOT):
     out = Path(out)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
-    out.mkdir(parents=True, exist_ok=True)
     revision = subprocess.run(["git", "-C", str(repo), "rev-parse", rev], check=True, capture_output=True,
                               text=True).stdout.strip()
+    reference = subprocess.run(["git", "-C", str(repo), "show", f"{revision}:{REFERENCE_API}"], capture_output=True,
+                               text=True)
+    if reference.returncode != 0 or not accepts_removed_recipes(reference.stdout):
+        raise SystemExit(f"{revision}: its {REFERENCE_API} checks every vendored RoboProbe file, so a tree without "
+                         "the task recipes would fail at model-proxy start; export it from a checkout of that "
+                         "revision with its own scripts/rc2_submission_tree.py")
+    out.mkdir(parents=True, exist_ok=True)
     private = tuple(PurePosixPath(item) for item in guard.HARNESS_PRIVATE)
     removed, stripped = set(), []
     archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", revision], stdout=subprocess.PIPE)
@@ -118,6 +141,9 @@ def export(out, rev="HEAD", repo=ROOT):
                 continue
             if not _exported(member.name):
                 continue
+            if guard.task_recipe(member.name):
+                removed.add(member.name)
+                continue
             if member.issym() or member.islnk() or not member.isfile():
                 raise SystemExit(f"unexpected archive member {member.name}")
             data = stream.extractfile(member).read()
@@ -129,6 +155,7 @@ def export(out, rev="HEAD", repo=ROOT):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             target.chmod(0o755 if member.mode & 0o111 else 0o644)
+    archive.stdout.close()
     if archive.wait() != 0:
         raise SystemExit("git archive failed")
     record = guard.tree_record(out, source_revision=revision, removed=removed, stripped=stripped)

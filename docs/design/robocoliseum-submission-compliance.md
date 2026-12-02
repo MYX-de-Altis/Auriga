@@ -81,17 +81,57 @@ but not list is a finding wherever it is met):
 | Group | Refused while reachable |
 | :--- | :--- |
 | `native_root` | In `backend.root`, anything but `app/robot_cfg`, `utils/IK-SDK` and preset `config/*.yaml` files that hold only `task_name`/`sub_task_name` lines; inside the allowed trees, `GENIE_FILE_NAMES` files and links that leave the tree. |
-| `benchmark` | The walk starts at `/` and skips only `SYSTEM_TREES` (`/usr` but `/usr/local`, `/etc`, `/var` but `/var/tmp`, `/proc`, `/sys`, `/dev` but `/dev/shm`, `/run`, `/boot`, `/snap`, `/root`), following editable installs, without a depth limit (at most 2,000,000 directories and 900 s, else `discovery_incomplete`). Every other Genie checkout and `geniesim_benchmark` package gets the native-root allow-list. Also: Genie asset releases, problem and checker files anywhere, archives (unverifiable), earlier run records, agent conversation homes and every configured path. |
-| `harness` | The Auriga tree the episode runs must be an unmodified export: its `SUBMISSION_TREE.json` lists every file's sha256 and nothing else is reachable in it; the `HARNESS_PRIVATE` directories (`.git`, `docs`, `tests`, `results`, `benchmarks`, ...) are absent. Also any other Auriga tree that is not such an export, the persistent default grasp memory, and in `submission_host_guard_runs_root` every entry but this episode's directory and the agent and session records. |
+| `benchmark` | The walk starts at `/` and skips only `SYSTEM_TREES` (`/usr` but `/usr/local`, `/etc`, `/var` but `/var/tmp`, `/proc`, `/sys`, `/dev` but `/dev/shm`, `/run`, `/boot`, `/snap`, `/root`), following editable installs, without a depth limit (at most 2,000,000 directories and 900 s, else `discovery_incomplete`). Every other Genie checkout and `geniesim_benchmark` package gets the native-root allow-list. Also: Genie asset releases, problem and checker files anywhere, RoboDojo task recipes (`*.md` in a `RoboDojo_Agent_L3_Inspect/recipes` directory) anywhere, archives (unverifiable), earlier run records, agent conversation homes and every configured path. |
+| `harness` | The Auriga tree the episode runs must be an unmodified export: its `SUBMISSION_TREE.json` lists every file's sha256 and nothing else is reachable in it; the `HARNESS_PRIVATE` directories (`.git`, `docs`, `tests`, `results`, `benchmarks`, ...) are absent, and so are the RoboDojo task recipes of the vendored RoboProbe client (`vendored_task_recipe`, listed even when the tree record lists them). Also any other Auriga tree that is not such an export or that holds those recipes, the persistent default grasp memory, and in `submission_host_guard_runs_root` every entry but this episode's directory and the agent and session records. |
 | `credentials` | Credential files and directories (`~/.simubotix-challenge.env`, `*.env`, `.ssh`, `.netrc`, cloud and token files) and every readable `/proc/<pid>/environ` of this user that defines a credential-like name. |
 
 The export (`scripts/rc2_submission_tree.py --out`) carries only `EXPORT_PATHS` (the package, the deployment files of
 `third_party/robocoliseum`, the submission configuration, the hosted launcher, and `third_party/roboprobe`, the
-vendored RoboDojo reference client that every episode's model proxy imports) and strips comments and docstrings
-from every Python source outside the actor snapshot and `third_party/roboprobe`, keeping code, string literals and
-line numbers. The RoboProbe tree holds RoboDojo task recipes; they are RoboDojo text, not Genie checker content, and
-stay readable to an unsandboxed actor. They are recipes for RoboDojo tasks and are unrelated to the Genie tasks that
-share some of their names.
+vendored RoboDojo reference client whose failure classification and retry delays every episode's model proxy imports)
+and strips comments and docstrings from every Python source outside the actor snapshot and `third_party/roboprobe`,
+keeping code, string literals and line numbers.
+
+The export leaves out the 42 RoboDojo task recipes of that client
+(`third_party/roboprobe/source/policy/RoboDojo_Agent_L3_Inspect/recipes/*.md`; `recipes/__init__.py` stays, since the
+client's `policy.py` imports it). Each holds one RoboDojo task's capability dimension, description and scoring ladder
+from the RoboDojo wiki; six add a `Notes` section that is not from the wiki. Two of them, `match_and_pick_from_conveyor`
+and `stack_bowls`, carry the name of a Season II task. Only the client's planner reads them (`task_recipe()`, with
+`L3_INSPECT_USE_RECIPE` on), and no RoboColiseum path runs that planner. `SUBMISSION_TREE.json` lists each left-out
+recipe under `removed`. `apps/reference/reference_api.upstream()` accepts exactly those files as missing, and only in a
+tree that `verify_tree` finds unmodified; it still checks the sha256 of every vendored file present, and a checkout or
+a wheel still needs all of them. The host guard lists every recipe it can reach (`vendored_task_recipe`). An export
+of an older revision whose reference client checks every vendored file is refused, because its model proxy would fail
+at start.
+
+Evaluation `984582cd` ran from the `auriga-rc-hosted` image of 59e0cb8, whose export carried `third_party/roboprobe`
+whole. That image contained the 42 recipe files, readable by the unsandboxed actor under `--host-file-guard`: the
+guard accepted them, since the tree record listed them. Rebuilding the 59e0cb8 image with that revision's own scripts
+(in a checkout of 59e0cb8, `deploy/robocoliseum-hosted/prepare_context.sh --rev 59e0cb8`) reproduces that, recipes
+included; an image built from this revision or a later one has none. The recipes are not part of any rendered prompt,
+tool definition or receipt, and the Season II renders of this revision and of 59e0cb8
+(`scripts/s2_identity_render.py`) are identical.
+
+After the evaluation the actors' own session records were checked: those of `984582cd` and of the first Season II
+submission, an earlier revision whose image carried the same recipe files under the same export rule. Every archived
+hosted session was scanned (166 and 191 sessions; 1,184 and 1,203 Codex actor rollouts with 870,861 lines, all of
+which parsed), together with the raw app-server streams, the Auriga event stores, the Codex thread-history, state and
+log databases, the helper-program sources and logs, and the process logs. No actor command or helper program names
+the vendored RoboProbe tree, a `recipes` directory, the L3 Inspect policy, the image's install path or any Markdown
+file; no tool output names the first four; and none of the text every recipe file contains (for example
+`Official RoboDojo wiki capability dimension`) appears in any record. No actor searched or listed recursively outside
+its own session directory. Outside it, the actors' shell commands listed `/opt` four times without recursion (each
+listing showing its three directory names), listed `/usr/bin` for interpreter names (13 times) and the first lines
+of `/tmp` (3 times), and ran the system `python3`; the helper programs of one episode found their own working
+directory with a one-level glob of their agent's runs directory. The few tool outputs that mention `roboprobe` or
+`RoboDojo` come from the actor reading its session's copy of Auriga's own source (the module
+`robot/model/roboprobe_pose.py` and tool-description text), not from the vendored tree. Recipe content and recipe
+paths entered no recorded actor context in either evaluation; the harness reads these files only to check their
+digests and never sends them to a model. Limits: no actor started in the 15 hold-only sessions of each evaluation
+or in 7 episodes that failed at simulator start; the files the actors wrote to their working directories were mostly
+not kept, though the commands and programs that wrote them are recorded; one rollout ends mid-turn, and its
+thread-history database shows no further command. The records show what the actors did through their tools (shell,
+interactive input, programs, image views), their only file access paths; they are not an operating-system
+file-access audit.
 
 Credentials: under the host guard the episode process moves credential-like variables out of its environment
 (children do not inherit them; the model relay reads them through `credential_environment.get`) and makes itself
@@ -131,9 +171,9 @@ option is named.
 | :--- | :--- | :--- | :--- |
 | Public step texts | `forward_segments` | `apps/gateway/workbench.py` `_season2_task_text` | (a): `params.segments` is sent by the official client |
 | Dispatch paragraph (one chunk = one dispatch, keepalive rows, receipts, planning advice) | `chunk_dispatch` | `robot/backends/robocoliseum/dispatch_budget.py` `instructions` | (a)/(b): the dispatch count is public |
-| Keepalive notice v1/v2 | `keepalive_notice` | `dispatch_budget.KEEPALIVE_CLAUSES` | (a)/(b): the 120 s reply limit is public |
+| Keepalive notice (v2) | `keepalive_notice` | `dispatch_budget.KEEPALIVE_CLAUSES` | (a)/(b): the 120 s reply limit is public |
 | Physics-while-thinking note | `inference_physics_note` | `dispatch_budget.PHYSICS_NOTE` | (b): says the hosted setting is unknown |
-| Manipulation preferences v1-v3 | `s2_manipulation_guidance` | `robot/backends/robocoliseum/s2_guidance.py` `TEXTS` | (b): generic advice; object categories and goal kinds, no task, checker value or budget |
+| Manipulation preferences (v3) | `s2_manipulation_guidance` | `robot/backends/robocoliseum/s2_guidance.py` `TEXTS` | (b): generic advice; object categories and goal kinds, no task, checker value or budget |
 | Mobile-base paragraph | `chassis_control` | `embodiments/wbc.py` `instructions` (`_BASE_NAVIGATION`) | (a)/(b) |
 | Grasp-outcome, motion-risk, jaw-axis, blocked-contact, pinch-point, grasp-settle receipts | motion block switches | `robot/backends/robocoliseum/motion_report.py` | (b): measured robot facts |
 | Multi-seed IK and alternatives | `ik_seeds`, `ik_alternatives`, `w34_profile` | `robot/backends/robocoliseum/motion_extensions.py` | (a)/(b) |
@@ -180,7 +220,7 @@ option is named.
 | Robot routing: the profile must match the robot the client routes, or the bridge refuses with `g2_end_effector_mismatch` | hosted mode selects the overlay from `robot_type`/`ee_type`, runtime fields and the task preset |
 | `host`/`port` (local simulator binding) | replaced per episode by hosted mode with its own loopback port |
 | 120 s per answer including transfer | this mode bounds `keepalive_hold_s` (85 s); hosted mode asks for the keepalive hold at its answer budget and clamps `keepalive_hold_s` to it |
-| Actor file access on the agent machine | the sandbox, or `--host-file-guard` with a pruned episode tree and a stripped native root |
+| Actor file access on the agent machine | the sandbox, or `--host-file-guard` with a pruned episode tree (no RoboDojo task recipes) and a stripped native root |
 
 Evaluation `984582cd` ran from the `auriga-rc-hosted` image with `configs/robocoliseum-submission-s2.json` and
 `--host-file-guard`. Every launched session recorded `submission_compliance: true`, `file_access: host_guard`,
@@ -208,6 +248,12 @@ per task and instance, the submission base section plus the robot's profile, `su
   developer instructions, tool definitions or the `robot_capabilities detail='full'` read; the two auxiliary model
   calls carry none of them.
 - `tests/test_robocoliseum_submission_host_guard.py`: the file-access options and their exclusivity, every guard
-  group on temporary host layouts, the Workbench record and refusal, and the pruned-tree export.
+  group on temporary host layouts (RoboDojo task recipes in the episode tree, in another export and in a separate
+  RoboProbe checkout included), the Workbench record and refusal, and the pruned-tree export: no recipe in it, each
+  recorded under `removed`, the model proxy's `upstream()` imports from it, and a revision whose reference client
+  checks every vendored file is refused.
+- `tests/test_reference_api.py`: `verify_vendored_sources` accepts a missing recipe only in a verified export that
+  records it, never `recipes/__init__.py`, an unrecorded recipe or a modified export, and still checks every file
+  present.
 - `scripts/s2_identity_render.py`: the evaluated renders of every served robot and Season II task name are
   identical to the evaluated revision.

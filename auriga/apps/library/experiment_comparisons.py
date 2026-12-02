@@ -61,6 +61,24 @@ def _recorded_agent(manifest):
     return {("agent_backend" if key == "kind" else key): value for key, value in result.items() if isinstance(value, str) and value}
 
 
+def _model_request_limit(budget, recorded):
+    """The condition ``model_request_limit`` of one recorded or configured episode budget of delivered usable model
+    completions: the integer, ``"unlimited"`` for a recorded null (no cap), None (unknown) when nothing is recorded
+    (``recorded`` False) or the value is neither."""
+    return budget if type(budget) is int else "unlimited" if recorded and budget is None else None
+
+
+def _recorded_conditions(manifest):
+    """Conditions a run's own manifest recorded: the agent facts of ``_recorded_agent`` and the episode's model budget
+    (top-level ``model_request_limit``, written by every run since Auriga 0.2.0 from model.max_completed_responses, as
+    ``_model_request_limit`` reads it). Absent or unreadable facts are omitted, so the configured reading stays."""
+    result = _recorded_agent(manifest)
+    budget = _model_request_limit(manifest.get("model_request_limit"), "model_request_limit" in manifest)
+    if budget is not None:
+        result["model_request_limit"] = budget
+    return result
+
+
 def _identity(value):
     allowed = _scalars(value, CASE_FIELDS)
     result = {key: allowed.get(key) for key in CASE_FIELDS}
@@ -271,7 +289,8 @@ class ExperimentGroups:
                         attempt = _run(entry)
                         if attempt["id"] not in {run["id"] for run in row["attempts"]}:
                             row["attempts"].append(attempt)
-                            recorded_by_path[attempt["id"]] = self._read(run_path / "manifest.json", project=_recorded_agent)
+                            recorded_by_path[attempt["id"]] = self._read(run_path / "manifest.json",
+                                                                         project=_recorded_conditions)
                 except (KeyError, ValueError, TypeError):
                     row["warnings"].append("run_path_unavailable")
             for row in rows.values():
@@ -294,15 +313,15 @@ class ExperimentGroups:
             conditions["agent_backend"] = _scalars(_object(config.get("agent")), ("backend",)).get("backend", "codex")
             conditions.update(_scalars(_object(config.get("features")), CONDITION_FIELDS))
             conditions.update(_scalars(model, ("native_memories",)))
-            # The model the relay forwards (model.request_model_aliases may rewrite model.name) and the episode's
-            # model budget are run conditions too, so aliased and unaliased arms, or arms with different budgets,
-            # never merge. Archives that recorded neither keep them unknown (None). An explicit null budget (no cap)
-            # is "unlimited", so an uncapped arm never merges with an archive that recorded no budget.
+            # The model the relay forwards (model.request_model_aliases may rewrite model.name; without aliases it is
+            # model.name) and the episode's budget of delivered usable model completions are run conditions too:
+            # execution groups whose known values differ never merge. The budget read here is the configured one
+            # (model.max_completed_responses; an explicit null, no cap, is "unlimited"); the runs' own records
+            # replace it below. A budget neither the configuration nor any run recorded stays unknown (None), which
+            # merges with any value.
             conditions["forwarded_model"] = _forwarded_model(conditions["model"], model.get("request_model_aliases"))
-            budget = model.get("max_completed_responses")
-            conditions["model_request_limit"] = (budget if type(budget) is int
-                                                 else "unlimited" if "max_completed_responses" in model and budget is None
-                                                 else None)
+            conditions["model_request_limit"] = _model_request_limit(model.get("max_completed_responses"),
+                                                                     "max_completed_responses" in model)
             information = _object(manifest.get("information_conditions"))
             conditions.update(_scalars(information, (*CONDITION_FIELDS, "model")))
             if "effort" in _scalars(information, ("effort",)):
@@ -323,9 +342,10 @@ class ExperimentGroups:
                     "codex_agent" if backend == "codex" and client in (None, "native") else "relay")
             # What the runs themselves recorded is the true provenance: a value shared by every recorded attempt
             # replaces the configured reading, disagreeing attempts make the condition unknown (None), and runs
-            # without a record (archives from before backend selection) keep the configured/default reading.
+            # without a record (archives from before backend selection, or from before Auriga 0.2.0 for the model
+            # budget) keep the configured/default reading.
             recorded = [recorded_by_path[run["id"]] for row in rows.values() for run in row["attempts"] if run["id"] in recorded_by_path]
-            for field in ("agent_backend", "evidence_client", "native_effort"):
+            for field in ("agent_backend", "evidence_client", "native_effort", "model_request_limit"):
                 values = {entry[field] for entry in recorded if field in entry}
                 if len(values) > 1:
                     conditions[field] = None

@@ -163,7 +163,7 @@ class ConfigTests(unittest.TestCase):
                    {"submission_host_guard_paths": ["/x"]}, {"submission_host_guard_runs_root": "/x"}):
             with self.subTest(rc=rc), self.assertRaisesRegex(
                     ConfigError, "submission_file_access_options_require_submission_compliance"):
-                Config.from_dict({"robocoliseum": rc})
+                Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": rc})
         with self.assertRaisesRegex(ConfigError, "submission_host_guard_paths_require_submission_host_guard"):
             Config.from_dict(unsandboxed(submission_allow_unsandboxed_actor=True, submission_host_guard_paths=["/x"]))
         with self.assertRaisesRegex(ConfigError, "submission_host_guard_runs_root_requires_submission_host_guard"):
@@ -390,6 +390,55 @@ class GuardTests(unittest.TestCase):
                                      (str(persistent), "persistent_grasp_memory"),
                                      (str(other), "auriga_tree_that_is_not_a_verified_export")})
 
+    def test_roboprobe_task_recipes_are_refused_wherever_they_are_reachable(self):
+        recipes = guard.VENDORED_TASK_RECIPES
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Layout(tmp)
+            # The episode tree and another export of a revision that still carried the recipes (as 59e0cb8 did):
+            # both verify against their records, and the recipes in them are listed all the same.
+            touch(layout.tree / recipes / "__init__.py", "")
+            own = touch(layout.tree / recipes / "stack_bowls.md", "# stack_bowls\n")
+            seal_tree(layout.tree)
+            other = pruned_tree(layout.home / "work/export")
+            touch(other / "auriga/robot/backends/robocoliseum/__init__.py", "")
+            elsewhere = touch(other / recipes / "match_and_pick_from_conveyor.md")
+            seal_tree(other)
+            # A RoboProbe checkout anywhere else (its own layout); other recipes/ directories are not concerned.
+            loose = touch(layout.home / "src/RoboProbe/policy/RoboDojo_Agent_L3_Inspect/recipes/fold_clothes.md")
+            touch(loose.parent / "__init__.py", "")
+            touch(layout.home / "notes/recipes/readme.md")
+            self.assertEqual(layout.reasons(), {(str(own), "vendored_task_recipe"),
+                                                (str(elsewhere), "vendored_task_recipe"),
+                                                (str(loose), "vendored_task_recipe")})
+            if not AS_ROOT:
+                with modes((loose, 0o000)):
+                    self.assertNotIn((str(loose), "vendored_task_recipe"), layout.reasons())
+            # The export of this tree leaves them out and records that: nothing to list.
+            own.unlink()
+            elsewhere.unlink()
+            loose.unlink()
+            seal_tree(layout.tree)
+            seal_tree(other)
+            self.assertEqual(layout.reasons(), set())
+
+    def test_only_a_verified_export_vouches_for_left_out_recipes(self):
+        recipes = guard.VENDORED_TASK_RECIPES
+        left_out = recipes + "/stack_bowls.md"
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            touch(tree / recipes / "__init__.py", "")
+            # Only *.md recipes directly in VENDORED_TASK_RECIPES count, whatever else "removed" lists.
+            removed = ["docs", left_out, recipes + "/__init__.py",
+                       "third_party/other/RoboDojo_Agent_L3_Inspect/recipes/build_tower.md"]
+            (tree / guard.TREE_RECORD).write_text(json.dumps(guard.tree_record(tree, source_revision="test",
+                                                                               removed=removed)))
+            self.assertEqual(guard.removed_task_recipes(tree), {left_out})
+            self.assertTrue(guard.task_recipe(left_out) and guard.task_recipe(Path(tmp) / left_out))
+            self.assertFalse(guard.task_recipe(recipes + "/__init__.py") or guard.task_recipe("notes/recipes/a.md"))
+            touch(tree / "notes.md")  # no longer the export its record describes
+            self.assertEqual(guard.removed_task_recipes(tree), frozenset())
+        self.assertEqual(guard.removed_task_recipes(ROOT), frozenset())  # a checkout has no record
+
     def test_the_harness_tree_must_be_an_unmodified_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             layout = Layout(tmp)
@@ -541,6 +590,47 @@ class PrunedTreeTests(unittest.TestCase):
         self.assertIs(exported_guard, guard)
         self.assertEqual(sorted(snapshot), reference["robocoliseum"])
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_the_export_leaves_out_task_recipes_only_of_a_revision_that_accepts_it(self):
+        # A scratch repository: one revision with a reference API that checks every vendored file (as 59e0cb8's
+        # does), then one with this tree's reference API.
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from rc2_submission_tree import REFERENCE_API, accepts_removed_recipes, export
+        recipes = guard.VENDORED_TASK_RECIPES
+        verifies_everything = ('def upstream():\n'
+                               '    for name, info in provenance["files"].items():\n'
+                               '        if sha256((source / name).read_bytes()).hexdigest() != info["sha256"]:\n'
+                               '            raise ValueError("reference_source_digest_mismatch:" + name)\n')
+        self.assertFalse(accepts_removed_recipes(verifies_everything))
+        self.assertTrue(accepts_removed_recipes((ROOT / REFERENCE_API).read_text()))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            touch(repo / "auriga/__init__.py", "")
+            touch(repo / recipes / "__init__.py", "")
+            touch(repo / recipes / "stack_bowls.md", "# stack_bowls\n")
+            touch(repo / REFERENCE_API, verifies_everything)
+
+            def commit(message):
+                for args in (("add", "-A"), ("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                                             "commit", "-q", "-m", message)):
+                    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+            commit("verifies every vendored file")
+            with self.assertRaises(SystemExit) as refused:
+                export(Path(tmp) / "old", "HEAD", repo=repo)
+            self.assertIn("own scripts/rc2_submission_tree.py", str(refused.exception))
+            self.assertFalse((Path(tmp) / "old").exists())
+            touch(repo / REFERENCE_API, (ROOT / REFERENCE_API).read_text())
+            commit("accepts left-out recipes")
+            out = Path(tmp) / "new"
+            export(out, "HEAD", repo=repo)
+            record, problems = guard.verify_tree(out)
+            self.assertEqual(problems, [])
+            self.assertIn(recipes + "/stack_bowls.md", record["removed"])
+            self.assertEqual(set(record["files"]), {REFERENCE_API, "auriga/__init__.py", recipes + "/__init__.py"})
+            self.assertEqual(guard.removed_task_recipes(out), {recipes + "/stack_bowls.md"})
+
     @unittest.skipUnless((ROOT / ".git").exists() and shutil.which("git"), "needs a git checkout")
     def test_the_export_is_verified_stripped_and_renders_like_this_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -554,6 +644,15 @@ class PrunedTreeTests(unittest.TestCase):
             for relative in guard.HARNESS_PRIVATE:
                 self.assertFalse((out / relative).exists(), relative)
             self.assertTrue((out / "scripts/robocoliseum_hosted.sh").is_file())
+            # The RoboDojo task recipes of the vendored client are left out and recorded (recipes/__init__.py stays).
+            provenance = json.loads((out / "third_party/roboprobe/api-provenance.json").read_text())
+            recipes = {provenance["vendored_root"] + "/" + name for name in provenance["files"]
+                       if guard.task_recipe(name)}
+            self.assertEqual(len(recipes), 42)
+            self.assertEqual({item for item in record["removed"] if guard.task_recipe(item)}, recipes)
+            self.assertEqual(guard.removed_task_recipes(out), recipes)
+            self.assertEqual([path.name for path in (out / guard.VENDORED_TASK_RECIPES).iterdir()], ["__init__.py"])
+            self.assertFalse([path for path in out.rglob("*.md") if guard.task_recipe(path)])
             # Every episode's model proxy imports the vendored RoboProbe client from the tree (digest-checked):
             # an export without it fails at session start (found running the hosted image against a real model).
             probe = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, '.'); "

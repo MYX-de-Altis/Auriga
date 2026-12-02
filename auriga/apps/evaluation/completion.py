@@ -21,9 +21,14 @@ from auriga.cortex.session.pidfd import pidfd_open
 
 
 TERMINAL = {"finished", "failed", "interrupted", "gpu_wait_timeout"}
+# Readiness window (s) before the single CLI submission: the default and the upper bound of
+# --transport-ready-timeout-s / the queue's --wake-transport-ready-timeout-s ('off' skips the wait).
 TRANSPORT_READY_TIMEOUT_S = 120.0
 TRANSPORT_PROBE_TIMEOUT_S = 5.0
 TRANSPORT_PROBE_INTERVAL_S = 1.0
+# The shared app-server control socket below the user's home: the endpoint of an omitted remote and of a bare
+# 'unix://' (the only control socket name of the pinned Codex CLI).
+CONTROL_SOCKET = Path(".codex/app-server-control/app-server-control.sock")
 _WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 
@@ -133,23 +138,55 @@ def prompt_for(output, state, process_exited, queue_stopped=False):
     return f"实验已结束，结果目录：{output}"
 
 
-def _websocket_handshake(remote, timeout_s):
-    """Check only transport readiness; send no application RPC or user message."""
+def default_control_socket():
+    """The current user's shared app-server control socket: CONTROL_SOCKET below the home directory."""
+    return Path.home() / CONTROL_SOCKET
+
+
+def transport_ready_timeout(text):
+    """argparse type of the readiness window before the single CLI submission: seconds in (0, 120], or 'off' (None:
+    invoke the native queue CLI once without a readiness wait, for endpoints that do not answer a plain WebSocket
+    upgrade; a failed submission is then delivery_unknown, never not_sent)."""
+    if text == 'off':
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or not 0 < value <= TRANSPORT_READY_TIMEOUT_S:
+        raise argparse.ArgumentTypeError("expected 'off' or seconds in (0, 120]")
+    return value
+
+
+def check_remote(remote):
+    """The endpoint a readiness probe connects to: ``('unix', path)`` for ``unix://<path>`` (a bare ``unix://`` names
+    default_control_socket()), or ``('websocket', urlsplit(remote))`` for ``ws://`` / ``wss://`` with a host, a valid
+    port, no user info and no fragment. Anything else raises ``ValueError`` at once: a malformed endpoint is a
+    deterministic error that waiting cannot repair."""
     if not isinstance(remote, str) or any(ord(char) < 32 for char in remote):
         raise ValueError('invalid_completion_remote')
+    if remote.startswith('unix://'):
+        return 'unix', Path(remote[len('unix://'):] or default_control_socket()).expanduser()
+    endpoint = urlsplit(remote)
+    if endpoint.scheme not in ('ws','wss') or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.fragment:
+        raise ValueError('completion_remote_requires_unix_or_websocket')
+    if endpoint.port == 0:  # .port itself raises ValueError for a non-numeric or out-of-range port
+        raise ValueError('completion_remote_invalid_port')
+    return 'websocket', endpoint
+
+
+def _websocket_handshake(remote, timeout_s):
+    """Check only transport readiness; send no application RPC or user message."""
+    kind, endpoint = check_remote(remote)
     deadline = time.monotonic() + timeout_s
     connection = None
     try:
-        if remote.startswith('unix://'):
-            path = remote[len('unix://'):] or str(Path.home()/'.codex/app-server-control/app-server.sock')
+        if kind == 'unix':
             connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             connection.settimeout(timeout_s)
-            connection.connect(str(Path(path).expanduser()))
+            connection.connect(str(endpoint))
             host, target = 'localhost', '/'
         else:
-            endpoint = urlsplit(remote)
-            if endpoint.scheme not in ('ws','wss') or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.fragment:
-                raise ValueError('completion_remote_requires_unix_or_websocket')
             port = endpoint.port or (443 if endpoint.scheme=='wss' else 80)
             connection = socket.create_connection((endpoint.hostname,port),timeout=timeout_s)
             if endpoint.scheme=='wss':
@@ -202,9 +239,11 @@ def _websocket_handshake(remote, timeout_s):
 
 
 def wait_transport_ready(remote, evidence_path, *, timeout_s=TRANSPORT_READY_TIMEOUT_S):
-    """Bounded read-only handshakes before the single native queue submission."""
+    """Bounded read-only handshakes before the single native queue submission. A malformed ``remote`` raises
+    ``ValueError`` (check_remote) before the first attempt; only connection and handshake failures are retried."""
     if type(timeout_s) not in (int,float) or not math.isfinite(timeout_s) or not 0 < timeout_s <= TRANSPORT_READY_TIMEOUT_S:
         raise ValueError('transport_ready_timeout_must_be_in_0_to_120_seconds')
+    check_remote(remote)
     started=time.monotonic()
     evidence={'status':'waiting','remote':remote,'started_at':datetime.now(timezone.utc).isoformat(),
               'timeout_s':timeout_s,'attempts':[],'application_messages_sent':0,
@@ -237,16 +276,24 @@ def wait_transport_ready(remote, evidence_path, *, timeout_s=TRANSPORT_READY_TIM
 def notify_completion(output: Path, thread_id: str, codex="codex", *, process_exited=False, remote=None,
                       queue_stopped=False, transport_ready_timeout_s=TRANSPORT_READY_TIMEOUT_S,
                       retry_not_sent=False):
-    """Submit one notification; uncertain delivery is retained and never retried."""
+    """Submit one notification; uncertain delivery is retained and never retried.
+
+    ``remote``: the main session's app-server endpoint (default ``unix://`` + default_control_socket()).
+    ``transport_ready_timeout_s``: seconds in (0, 120] (default 120) to wait for a read-only WebSocket upgrade before
+    the single CLI submission; when none succeeds the receipt is ``not_sent`` and the CLI was never invoked. None
+    ('off') invokes the CLI once without that wait. With the wait on, a malformed ``remote`` raises ``ValueError``
+    before anything is claimed."""
     output = Path(output).resolve()
     thread_id = str(uuid.UUID(thread_id))
-    remote = remote or "unix://" + str(Path.home() / ".codex/app-server-control/app-server-control.sock")
+    remote = remote or "unix://" + str(default_control_socket())
     claim = output / ".main-session-wake.json"
     artifacts = output / "completion-hook"
 
-    if (type(transport_ready_timeout_s) not in (int,float) or not math.isfinite(transport_ready_timeout_s)
-            or not 0 < transport_ready_timeout_s <= TRANSPORT_READY_TIMEOUT_S):
-        raise ValueError('transport_ready_timeout_must_be_in_0_to_120_seconds')
+    if transport_ready_timeout_s is not None:
+        if (type(transport_ready_timeout_s) not in (int,float) or not math.isfinite(transport_ready_timeout_s)
+                or not 0 < transport_ready_timeout_s <= TRANSPORT_READY_TIMEOUT_S):
+            raise ValueError('transport_ready_timeout_must_be_in_0_to_120_seconds')
+        check_remote(remote)
 
     # This lock distinguishes an active preflight from one interrupted before
     # the CLI. A manual recovery can only reuse a provably unsubmitted claim.
@@ -305,17 +352,20 @@ def _notify_locked(output,thread_id,codex,*,process_exited,remote,queue_stopped,
     artifacts.mkdir(exist_ok=True)
     (artifacts / "prompt.txt").write_text(prompt)
     save_json(artifacts / "queue-state.json", state)
-    save_json(artifacts / "command.json", {"argv": args})
-    readiness_path=artifacts/('transport-readiness-'+uuid.uuid4().hex+'.json')
-    receipt['transport_readiness']=str(readiness_path)
-    save_json(claim,receipt)
-    readiness=wait_transport_ready(remote,readiness_path,timeout_s=transport_ready_timeout_s)
-    if readiness['status']!='ready':
-        receipt.update(status='not_sent',returncode=None,finished_at=datetime.now(timezone.utc).isoformat(),
-            reason='Transport did not become ready before deadline; native queue CLI was not invoked')
-        save_json(artifacts/'receipt.json',receipt)
+    # The readiness window (None: 'off', no wait) is part of how this submission was made.
+    save_json(artifacts / "command.json", {"argv": args, "transport_ready_timeout_s": transport_ready_timeout_s})
+    receipt['transport_ready_timeout_s']=transport_ready_timeout_s
+    if transport_ready_timeout_s is not None:
+        readiness_path=artifacts/('transport-readiness-'+uuid.uuid4().hex+'.json')
+        receipt['transport_readiness']=str(readiness_path)
         save_json(claim,receipt)
-        return receipt
+        readiness=wait_transport_ready(remote,readiness_path,timeout_s=transport_ready_timeout_s)
+        if readiness['status']!='ready':
+            receipt.update(status='not_sent',returncode=None,finished_at=datetime.now(timezone.utc).isoformat(),
+                reason='Transport did not become ready before deadline; native queue CLI was not invoked')
+            save_json(artifacts/'receipt.json',receipt)
+            save_json(claim,receipt)
+            return receipt
     # Persist ambiguity before starting a process: a crash after this point must
     # never cause automatic submission, even if the actual failure was connect.
     receipt.update(status='delivery_unknown',cli_invoked=True,
@@ -342,8 +392,9 @@ def main():
     parser.add_argument("--thread", required=True)
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--remote", help="The main session app-server endpoint")
-    parser.add_argument('--transport-ready-timeout-s',type=float,default=TRANSPORT_READY_TIMEOUT_S,
-        help='Wait more than 0 and at most 120 seconds (default 120) for a read-only WebSocket upgrade before invoking the queue CLI once.')
+    parser.add_argument('--transport-ready-timeout-s',type=transport_ready_timeout,default=TRANSPORT_READY_TIMEOUT_S,
+        help="Seconds in (0, 120] (default 120) to wait for a read-only WebSocket upgrade before invoking the queue "
+             "CLI once; 'off' invokes it once without waiting (for endpoints that do not answer a plain upgrade).")
     parser.add_argument('--retry-not-sent',action='store_true',
         help='Explicitly retry preflight only when a saved receipt proves the queue CLI was never invoked.')
     parser.add_argument("--pid", type=int)

@@ -97,8 +97,13 @@ class RobotBackend(RobotProcess):
     arx_operation_notes = False
     public_task_rules = False
     # What its read-only queries disclose beyond the formal observations (core/observation_policy.py run_actor_policy):
-    # world points computed from rendered depth.
-    query_disclosure = MappingProxyType({"back_project_batch": "world_map", "query_world_map": "world_map"})
+    # world points computed from rendered depth and per-frame camera parameters. back_project_batch and
+    # query_world_map read them directly; lift_masks (robocasa.object_table, reached by the actor only through the
+    # object_table tool) lifts SAM masks onto the same world map. The robot_action stage field target_px is no query:
+    # the worker resolves it on the same world map, and the tool offers it only when the run publishes world points,
+    # i.e. together with back_project_batch and query_world_map, so the world-map label already covers it.
+    query_disclosure = MappingProxyType({"back_project_batch": "world_map", "query_world_map": "world_map",
+                                         "lift_masks": "world_map"})
     # The published Harness source documents the ARX/RoboDojo tool implementation, not these tools: the actor gets no
     # /harness mount and no pointer to the staged copy.
     actor_harness_source = False

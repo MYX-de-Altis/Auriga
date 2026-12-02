@@ -4,6 +4,7 @@ The SAM HTTP contract is shared with Auriga-Robocasa. No native scene or evaluat
 query is involved. Results describe visible surfaces, not complete object poses.
 """
 import base64
+import binascii
 import json
 import urllib.request
 
@@ -38,6 +39,42 @@ def lift_mask(mask, depth, valid, k, transform, distortion=None):
                 centroid_pixel_xy=[float(np.median(cols)), float(np.median(rows))])
 
 
+def segmentation_masks(answer, labels, max_per_label, width, height):
+    """Decode a SAM /segment reply into [(phrase, score, mask)], in reply order.
+
+    answer: the decoded JSON reply, {status:'ok', image_size:[width, height], phrases:[{phrase, instances:[{mask_b64,
+    score}]}]}; mask_b64 is the bit-packed (numpy.packbits) row-major mask of the RGB raster.
+    labels: the phrases requested from SAM; every reply phrase must be one of them.
+    max_per_label: instances kept per phrase (count); later instances are ignored.
+    width, height: the RGB raster of the saved observation, pixels.
+    Returns mask as a bool array of shape (height, width) and score as SAM sent it (match confidence, [0,1]).
+
+    A reply of the wrong status or image size, an unrequested phrase or a truncated mask raises ValueError with that
+    reason. A reply that is not this shape at all (a missing key, a wrong JSON type, invalid base64) raises
+    ValueError('segmentation_reply_malformed:<error type>:<error>'). The object_table tool reports either as status
+    'unavailable' with the reason.
+
+    >>> segmentation_masks({'status': 'ok', 'image_size': [2, 1], 'phrases': [{'phrase': 'cup', 'instances': [
+    ...     {'mask_b64': 'gA==', 'score': .9}]}]}, ['cup'], 5, 2, 1)[0][2].tolist()
+    [[True, False]]
+    """
+    try:
+        if answer.get('status') != 'ok' or answer.get('image_size') != [width, height]:
+            raise ValueError('segmentation_image_or_status_mismatch')
+        masks, count = [], height * width
+        for phrase in answer.get('phrases', []):
+            if phrase.get('phrase') not in labels:
+                raise ValueError('segmentation_label_mismatch')
+            for instance in phrase.get('instances', [])[:max_per_label]:
+                bits = np.unpackbits(np.frombuffer(base64.b64decode(instance['mask_b64'], validate=True), dtype=np.uint8))
+                if bits.size < count:
+                    raise ValueError('segmentation_mask_truncated')
+                masks.append((phrase['phrase'], instance['score'], bits[:count].reshape(height, width).astype(bool)))
+        return masks
+    except (AttributeError, KeyError, TypeError, binascii.Error) as error:
+        raise ValueError(f'segmentation_reply_malformed:{type(error).__name__}:{error}') from error
+
+
 def make_tool(runtime):
     schema = dict(type='object', additionalProperties=False, required=['observation_id', 'camera_id', 'labels'], properties={
         'observation_id': dict(type='string', description='Saved formal RGB-D observation reference. No new frame or physical action is acquired.'),
@@ -52,6 +89,11 @@ def make_tool(runtime):
     def invoke(context, args, correlation):
         base = dict(observation_id=args['observation_id'], camera_id=args['camera_id'],
                     physical_steps_executed=0, geometry_scope='visible mask surface only; no hidden object pose or task success')
+
+        def unavailable(error):
+            return ToolOutput(dict(base, status='unavailable', reason=str(error)[:200])).response()
+        # Saved observation: the core Store reports an unknown observation, calibration or artifact as KeyError, and
+        # malformed saved metadata as KeyError/TypeError/ValueError; each is 'unavailable' with that reason.
         try:
             camera = runtime.geometry.camera(runtime.identity, args['observation_id'], args['camera_id'])
             frame = camera['frame']
@@ -63,6 +105,12 @@ def make_tool(runtime):
             cfg = runtime.config.robocoliseum
             if not cfg.sam_endpoint:
                 return ToolOutput(dict(base, status='unavailable', reason='sam_service_not_configured')).response()
+        except (ValueError, KeyError, OSError, TypeError) as error:
+            return unavailable(error)
+        # SAM service: a transport failure (OSError), an undecodable or malformed reply (ValueError, see
+        # segmentation_masks) and a mask without usable depth or lens (lift_mask ValueError) are 'unavailable' with
+        # the reason. Any other error is a Harness defect and propagates.
+        try:
             key = digest([frame['rgb_ref'], frame['depth_ref'], args])
             cached = runtime.store.read_state('segmented_surface', key)
             if cached is not None:
@@ -74,26 +122,17 @@ def make_tool(runtime):
                 data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'}, method='POST')
             with urllib.request.urlopen(request, timeout=cfg.sam_timeout_s) as response:
                 answer = json.loads(response.read())
-            if answer.get('status') != 'ok' or answer.get('image_size') != [frame['width'], frame['height']]:
-                raise ValueError('segmentation_image_or_status_mismatch')
+            masks = segmentation_masks(answer, args['labels'], args.get('max_per_label', 5), frame['width'],
+                                       frame['height'])
             distortion = camera.get('D')
-            surfaces = []
-            for phrase in answer.get('phrases', []):
-                if phrase.get('phrase') not in args['labels']:
-                    raise ValueError('segmentation_label_mismatch')
-                for instance in phrase.get('instances', [])[:args.get('max_per_label', 5)]:
-                    bits = np.unpackbits(np.frombuffer(base64.b64decode(instance['mask_b64'], validate=True), dtype=np.uint8))
-                    count = frame['height'] * frame['width']
-                    if bits.size < count:
-                        raise ValueError('segmentation_mask_truncated')
-                    mask = bits[:count].reshape(frame['height'], frame['width']).astype(bool)
-                    value = lift_mask(mask, depth, valid, camera['K'], camera['T'], distortion)
-                    surfaces.append(dict(label=phrase['phrase'], mask_confidence=instance['score'], **value))
+            surfaces = [dict(label=phrase, mask_confidence=score,
+                             **lift_mask(mask, depth, valid, camera['K'], camera['T'], distortion))
+                        for phrase, score, mask in masks]
             result = dict(base, status='available', frame_id=camera['reference_frame_id'], surfaces=surfaces)
             runtime.store.set_state('segmented_surface', key, result)
             return ToolOutput(result).response()
-        except (ValueError, KeyError, OSError, TypeError) as error:
-            return ToolOutput(dict(base, status='unavailable', reason=str(error)[:200])).response()
+        except (ValueError, OSError) as error:
+            return unavailable(error)
     return ToolSpec(dict(type='function', name='object_table', inputSchema=schema,
         description='Segment your labels in saved RGB and measure each visible surface using that same formal depth and calibration. Read-only; missing calibration remains unavailable.'),
         invoke, frozenset({'actor', 'program'}), 'read', api_version='1.0',

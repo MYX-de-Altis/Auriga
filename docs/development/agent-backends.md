@@ -308,7 +308,9 @@ hacking). Every backend runs its native agent in the same bubblewrap namespace (
 - Host requirement: Linux with `bwrap` (`features.sandbox_bwrap` names a pinned build; >= 0.8 for
   `--disable-userns`) and system `python3`; unprivileged user namespaces are preferred, otherwise the rootful
   `sudo -n bwrap` + `setpriv --clear-groups` fallback is used (also on hosts where the gateway user has supplementary
-  groups). The evaluation queue's sandbox preflight accepts only the unprivileged path
+  groups). The evaluation queue's sandbox preflight accepts only the unprivileged path for compliance conditions
+  (`robocasa.compliance`, `robocoliseum.submission_compliance`); other sandboxed queues also accept this rootful
+  fallback and record it (`rootful_fallback=true`)
   ([host requirements](configuration.md#host-requirements-and-the-queue-preflight)). The launch gate cannot probe
   this, so a host without bubblewrap fails at session start with
   `codex_sandbox_bubblewrap_not_found_on_path_or_os_defpath` (Codex) or

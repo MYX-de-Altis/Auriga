@@ -483,13 +483,15 @@ class RoboColiseumConfig(Section):
     # Generic Season II manipulation preferences appended to the execution contract
     # (auriga/robot/backends/robocoliseum/s2_guidance.py).
     s2_manipulation_guidance: bool = False
-    # Text versions; 'v1' keeps every text byte-identical.
-    # With keepalive_notice: 'v2' keeps direct mode for free-space transit and asks for a look before closing
-    # and before large wrist or joint motions near the table or the target (dispatch_budget.KEEPALIVE_CLAUSES).
-    keepalive_notice_version: str = option('v1', choices=('v1', 'v2'))
-    # With s2_manipulation_guidance: 'v2' rewords items 2, 3 and 5 (s2_guidance.TEXTS).
-    # 'v3' adds item 6, the grasp-for-insertion sentence.
-    s2_manipulation_guidance_version: str = option('v1', choices=('v1', 'v2', 'v3'))
+    # Text versions of the two switches above; each keeps only the version the Season II evaluation (984582cd) ran,
+    # and is read only while its switch is on.
+    # keepalive_notice_version 'v2' (dispatch_budget.KEEPALIVE_CLAUSES): the notice's last clause keeps direct mode
+    # for free-space transit and asks for a look before closing and before large wrist or joint motions near the
+    # table or the target.
+    keepalive_notice_version: str = option('v2', choices=('v2',))
+    # s2_manipulation_guidance_version 'v3' (s2_guidance.TEXTS): items 1-5 of the preferences plus item 6, the
+    # grasp-for-insertion sentence.
+    s2_manipulation_guidance_version: str = option('v3', choices=('v3',))
     # One developer-instruction sentence (dispatch_budget.PHYSICS_NOTE): physics may keep running while
     # the policy thinks (local Genie default pause_physics_during_inference=false; the hosted setting is unknown).
     inference_physics_note: bool = False
@@ -559,7 +561,9 @@ class RoboColiseumConfig(Section):
     grasp_settle_rows: int = option(0, minimum=0, maximum=200)
     # Receipts label each gripper whose command changed or is closed: closed_to_limit_empty,
     # stalled_holding_at <rad>, still_moving, opened or opening_blocked_at <rad> (Auriga gripper radians,
-    # measured vs commanded; thresholds below hold for the OmniPicker and the CTEK 90d alike).
+    # measured vs commanded; thresholds below hold for the OmniPicker and the CTEK 90d alike). still_moving judges
+    # the hold by grasp_settle_rows (60 rows when grasp_settle_rows is 0), which receipts report as
+    # thresholds.settle_rows (motion_report.DEFAULT_LABEL_SETTLE_ROWS).
     grasp_outcome_receipts: bool = False
     # A settled empty close stops nearer its target than a close on a thin held object; the default 0.02 can
     # label such a hold empty, while 0.003 separates them.
@@ -971,8 +975,9 @@ ROBOCASA_COMPLIANT_SETTINGS = ('compliance', 'success_check', 'horizon', 'camera
 # The run fields of a sequential trial protocol (RunConfig); null outside one, which a checkout without them runs as.
 TRIAL_RUN_FIELDS = ('trial_index', 'inherited_artifact', 'inherited_artifact_sha256')
 # Settings each compliance profile requires, as (dotted setting, required value, why). policy_observations_v2: the
-# actor sees policy observations only (the official cameras, their depth-derived world points and camera parameters,
-# robot proprioception, the instruction), no success signal reaches it while the episode runs, its shell and helper
+# actor sees the official cameras and robot proprioception plus depth-derived world points, camera parameters and
+# SAM 3.1 masks (more than the official RGB-only policy observation; see the compliance field below) and the
+# instruction, no success signal reaches it while the episode runs, its shell and helper
 # programs are sandboxed without package egress (a package index could serve simulator or task code), no operator
 # text or auxiliary model adds to what it reads, and nothing persists across episodes (no resumed thread;
 # validate_launch checks the grasp-memory directory).
@@ -1027,12 +1032,14 @@ class RoboCasaConfig(Section):
     # The RoboCasa365 domain guidance (auriga/cortex/context/robocasa_guidance.py) appended to the actor instructions
     # with the run's model-response budget; its rules follow the published tools.
     guidance: bool = False
-    # Fail-closed compliance profile: 'none' (no profile) or 'policy_observations_v2' (the compliant condition;
-    # RoboCasa365 leaderboard agentic rule: policy observations only, no ground-truth success signal during the
-    # episode, no memory across episodes). Checked whenever the configuration is built: the profile never changes a
-    # setting, every setting it forbids is refused (robocasa_compliance_violations) and validate_launch also checks the
-    # run's grasp-memory directory. While the run executes, evaluator fields are rejected at any depth of actor- and
-    # program-readable data and the model relay closes admission at the native terminal.
+    # Fail-closed compliance profile: 'none' (no profile) or 'policy_observations_v2' (the compliant condition; no
+    # ground-truth success signal during the episode, no memory across episodes). Its observations are the official
+    # RGB cameras and proprioception plus simulator-rendered metric depth and per-frame camera intrinsics/extrinsics
+    # (as world points) and SAM 3.1 masks, more than the official RGB-only policy observation; the name is kept for
+    # the archives of the evaluated revision 48f64ee. Checked whenever the configuration is built: the profile never
+    # changes a setting, every setting it forbids is refused (robocasa_compliance_violations) and validate_launch also
+    # checks the run's grasp-memory directory. While the run executes, evaluator fields are rejected at any depth of
+    # actor- and program-readable data and the model relay closes admission at the native terminal.
     compliance: str = option('none', choices=ROBOCASA_COMPLIANCE_PROFILES)
     # When the worker reads RoboCasa's success predicate (env._check_success). 'action_end': through RPent's env
     # client when a receipt or the evaluation is built, i.e. at the end of each stage program. 'every_step': exactly
@@ -1277,16 +1284,21 @@ def _legacy_environment(environ):
 
 # Sections Config.to_dict() omits while they equal their defaults, so snapshots of runs that do not use them keep the
 # bytes of a checkout without them (agent has its own rule, with its nested evidence section). Value: (section class,
-# the backend.environment whose snapshots always carry the section, or None). robocasa is omitted at its default even
-# under backend.environment='robocasa'. A RoboColiseum snapshot always carries robocoliseum and storage, so its
-# policy-config.json pins their defaults when Config.load layers configs/auriga*.json under it.
+# the backend.environment whose snapshots always carry the section, or None). robocasa and storage are omitted at
+# their defaults in every environment (robocasa even under backend.environment='robocasa'); a RoboColiseum snapshot
+# always carries its robocoliseum section.
 OMITTED_DEFAULT_SECTIONS = {'robocasa': (RoboCasaConfig, None), 'robocoliseum': (RoboColiseumConfig, 'robocoliseum'),
-                            'storage': (StorageConfig, 'robocoliseum')}
-# The same rule one level down, for fields RoboColiseum added to shared sections: (section, field) -> the
-# backend.environment whose snapshots always carry the field. Another environment's snapshot omits the field while it
-# equals its default, so RoboDojo and RoboCasa snapshots keep the keys of a checkout without it; a RoboColiseum
-# snapshot always carries it. default_document() restores the defaults.
-OMITTED_DEFAULT_FIELDS = {('model', 'route_failover'): 'robocoliseum'}
+                            'storage': (StorageConfig, None)}
+# The same rule one level down, for fields of shared sections: (section, field) -> the backend.environment whose
+# snapshots always carry the field, or None. Every snapshot omits model.route_failover while it equals its default, so
+# snapshots keep the keys of a checkout without it (RoboDojo and RoboCasa: a74e905). default_document() restores the
+# defaults.
+OMITTED_DEFAULT_FIELDS = {('model', 'route_failover'): None}
+# What a RoboColiseum policy-config.json keeps at its defaults too (Config.to_dict(keep=...); written by
+# apps/robocoliseum/runner.py and apps/robocoliseum_hosted/episode.py): the gateway's Config.load layers
+# configs/auriga.json and configs/auriga.local.json under that file, so writing these out keeps a host file's storage
+# or route_failover values out of the run.
+POLICY_CONFIG_KEPT_DEFAULTS = ('storage', 'model.route_failover')
 
 
 @dataclass(frozen=True)
@@ -1308,7 +1320,14 @@ class Config(Section):
     robocasa: RoboCasaConfig = field(default_factory=RoboCasaConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
 
-    def to_dict(self):
+    def to_dict(self, *, keep=()):
+        """The snapshot document: the agent section and the entries of OMITTED_DEFAULT_SECTIONS and
+        OMITTED_DEFAULT_FIELDS are left out while they equal their defaults. ``keep`` (default: none) names entries of
+        those two tables, such as 'storage' or 'model.route_failover', that stay in place at their defaults; the
+        RoboColiseum policy-config.json writers pass POLICY_CONFIG_KEPT_DEFAULTS. An unknown name raises ValueError."""
+        unknown = set(keep) - set(OMITTED_DEFAULT_SECTIONS) - {'.'.join(key) for key in OMITTED_DEFAULT_FIELDS}
+        if unknown:
+            raise ValueError('config_to_dict_keep_names_no_omitted_default:' + ','.join(sorted(unknown)))
         # Unused agent sections are omitted so Codex-only manifests and snapshots stay byte-identical.
         value = super().to_dict()
         if self.agent == AgentConfig():
@@ -1318,12 +1337,13 @@ class Config(Section):
         # Likewise the environment and storage sections at their defaults, except in the environment that always
         # carries them (OMITTED_DEFAULT_SECTIONS).
         for name, (section, carried_by) in OMITTED_DEFAULT_SECTIONS.items():
-            if self.backend.environment != carried_by and getattr(self, name) == section():
+            if name not in keep and self.backend.environment != carried_by and getattr(self, name) == section():
                 value.pop(name, None)
         # And single fields of shared sections at their defaults (OMITTED_DEFAULT_FIELDS).
         for (name, key), carried_by in OMITTED_DEFAULT_FIELDS.items():
             section = getattr(self, name)
-            if self.backend.environment != carried_by and getattr(section, key) == getattr(type(section)(), key):
+            if (f'{name}.{key}' not in keep and self.backend.environment != carried_by
+                    and getattr(section, key) == getattr(type(section)(), key)):
                 value[name].pop(key, None)
         return value
 
@@ -1382,6 +1402,10 @@ class Config(Section):
             raise ConfigError('trim_max_inline_images_requires_0_or_at_least_24')
         if self.robocasa != RoboCasaConfig() and self.backend.environment != 'robocasa':
             raise ConfigError('robocasa_settings_require_robocasa_backend')
+        if self.robocoliseum != RoboColiseumConfig() and self.backend.environment != 'robocoliseum':
+            # Symmetric: robocoliseum.* (including submission_compliance and contact_geometry) is read by the
+            # RoboColiseum backend, Workbench and Harness hooks; outside that environment it is refused, not ignored.
+            raise ConfigError('robocoliseum_settings_require_robocoliseum_backend')
         if self.backend.environment in CODEX_ONLY_ENVIRONMENTS and self.agent.backend != 'codex':
             # The RoboCasa conditions, their tool presentation and their identity gates are defined for the Codex agent
             # backend only. RoboColiseum's relay and session settings (route failover, hosted mode) exist only in the

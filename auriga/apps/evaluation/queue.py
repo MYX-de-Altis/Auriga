@@ -21,8 +21,8 @@ from auriga.apps.library.scoring import load_effective_summary
 from auriga.cortex.agents.factory import agent_backend, backend_requirements, evidence_client
 from auriga.cortex.session.pidfd import pidfd_open, pidfd_send_signal
 from auriga.core.config import (EXTERNAL_PERCEPTION_FIELDS, MOTION_THRESHOLD_FIELDS, ROBOCASA_COMPLIANT_SETTINGS,
-                               TRIAL_RUN_FIELDS, AgentConfig, Config, QueueConfig, RoboCasaConfig, cli_overrides,
-                               section_classes)
+                               TRIAL_RUN_FIELDS, AgentConfig, Config, QueueConfig, RoboCasaConfig, RoboColiseumConfig,
+                               cli_overrides, section_classes)
 from auriga.core.presentation.actor_payload import ACTOR_PAYLOAD_PROFILES, DEFAULT_ACTOR_PAYLOAD_PROFILE
 from auriga.core.observation_policy import ACTOR_PROFILES, has_calibration
 from auriga.apps.library.experiments import atomic_json
@@ -99,6 +99,10 @@ FORCED_KILL_GRACE_S = 5
 GPU_LOCK_DIR = Path.home() / ".cache/auriga/gpu-locks"
 EXPERIMENT_SETTINGS = Path.home() / ".config/auriga/experiments.json"
 WAKE_THREAD_FILE = Path.home() / ".config/auriga/completion-thread"
+# backend.environment -> the class of the Config section of the same name that holds that environment's own settings
+# (RoboDojo keeps its settings in the shared sections). run_queue refuses a target checkout whose section declares a
+# field this tree lacks; sandbox_preflight.queue_hidden_paths hides the section's path-valued settings.
+ENVIRONMENT_SECTIONS = {"robocasa": RoboCasaConfig, "robocoliseum": RoboColiseumConfig}
 
 
 def trial_finish_grace_s(entry, environment):
@@ -852,12 +856,14 @@ def run_queue(manifest, output, wait_timeout_s=None, *, recovery=None):
                                 if case["cwd"] == cwd)):
                     # A checkout without the sequential trial fields cannot run a trial or inherit its predecessor.
                     raise ValueError("unified_config_incompatible:run.trial_index")
-                extra = (set(schema.get("RoboCasaConfig", ()))
-                         - {item.name for item in dataclasses.fields(RoboCasaConfig)})
-                if extra and config.backend.environment == "robocasa":
-                    # A checkout that declares RoboCasa settings this tree does not know would fill them with its own
-                    # defaults, which the configuration sent from here can neither set nor record.
-                    raise ValueError("unified_config_incompatible:robocasa." + min(extra))
+                section = ENVIRONMENT_SECTIONS.get(config.backend.environment)
+                extra = (set(schema.get(section.__name__, ())) - {item.name for item in dataclasses.fields(section)}
+                         if section is not None else ())
+                if extra:
+                    # A checkout that declares settings of the configured environment's section (RoboCasaConfig,
+                    # RoboColiseumConfig) this tree does not know would fill them with its own defaults, which the
+                    # configuration sent from here can neither set nor record.
+                    raise ValueError(f"unified_config_incompatible:{config.backend.environment}.{min(extra)}")
         schemas = [schema for _, schema in compatibility]
         omissions = []
         effective_document = project_config_for_runtimes(effective_document, schemas, omissions)
@@ -935,18 +941,21 @@ def run_queue(manifest, output, wait_timeout_s=None, *, recovery=None):
         raise ValueError("Queue output, case run and memory directories must be distinct and non-nested"
                          if isolation else "Queue output and case run directories must be distinct and non-nested")
     # A sandboxed case needs a host that can isolate it: check once before any GPU or case, failing closed with the
-    # host fix (sandbox_preflight.SandboxPreflightError) instead of failing every case at its start.
+    # host fix (sandbox_preflight.SandboxPreflightError) instead of failing every case at its start. A compliance
+    # condition (sandbox_preflight.strict_admission) admits only the unprivileged sandbox; any other sandboxed case
+    # also accepts the rootful fallback its AgentSandbox would use.
     sandbox_preflight_reports = []
     sandboxed = [launch_config for launch_config in launch_configs
                  if launch_config is not None and launch_config.features.sandbox_enabled]
     if sandboxed:
-        from .sandbox_preflight import queue_hidden_paths, sandbox_preflight
+        from .sandbox_preflight import queue_hidden_paths, sandbox_preflight, strict_admission
         hidden = queue_hidden_paths([entry["case"] for entry in entries], output, sandboxed)
         checked = {}
         for launch_config in sandboxed:
-            key = (launch_config.features.sandbox_bwrap, launch_config.features.sandbox_package_egress)
+            strict = strict_admission(launch_config)
+            key = (launch_config.features.sandbox_bwrap, launch_config.features.sandbox_package_egress, strict)
             if key not in checked:
-                checked[key] = sandbox_preflight(launch_config, hidden_paths=hidden)
+                checked[key] = sandbox_preflight(launch_config, hidden_paths=hidden, strict=strict)
         sandbox_preflight_reports = list(checked.values())
     output.mkdir(parents=True, exist_ok=False)
     config_path = output.resolve() / "effective_config.json" if config is not None else None
@@ -1433,6 +1442,7 @@ def run_queue(manifest, output, wait_timeout_s=None, *, recovery=None):
 
 
 def main():
+    from .completion import TRANSPORT_READY_TIMEOUT_S, check_remote, transport_ready_timeout
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, nargs="?")
     parser.add_argument("--config", type=Path, help="Unified Auriga JSON configuration")
@@ -1446,9 +1456,16 @@ def main():
     parser.add_argument("--wake-codex", help="Codex executable for completion notification; use an absolute path to bypass CLI wrappers")
     parser.add_argument("--wake-remote", help="Completion notification app-server endpoint; defaults to the user's shared socket")
     parser.add_argument("--wake-enabled", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--wake-transport-ready-timeout-s", type=transport_ready_timeout, default=argparse.SUPPRESS,
+                        help="Seconds in (0, 120] (default 120) the completion notification waits for the wake remote "
+                             "to accept a read-only WebSocket upgrade before invoking the notification CLI once (no "
+                             "upgrade: not_sent, retryable with experiment_hook.py --retry-not-sent); 'off' invokes "
+                             "the CLI once without waiting, for endpoints that do not answer a plain upgrade. "
+                             "Recorded in <output>/completion-hook/command.json")
     args = parser.parse_args()
     if args.set_max_parallel is not None:
-        if any(getattr(args, key) is not None for key in ("manifest", "config", "recover_oom_from", "continue_from",
+        if hasattr(args, "wake_transport_ready_timeout_s") or any(getattr(args, key) is not None for key in (
+                "manifest", "config", "recover_oom_from", "continue_from",
                 "wait_timeout_s", "wake_thread", "wake_codex", "wake_remote", "wake_enabled")):
             parser.error("--set-max-parallel accepts only --output; no launch or configuration options")
         try:
@@ -1485,6 +1502,13 @@ def main():
         thread_id = str(uuid.UUID(WAKE_THREAD_FILE.read_text().strip()))
     if thread_id: uuid.UUID(thread_id)
     args.wake_thread = thread_id
+    ready_timeout_s = getattr(args, "wake_transport_ready_timeout_s", TRANSPORT_READY_TIMEOUT_S)
+    if thread_id and ready_timeout_s is not None and args.wake_remote:
+        # A remote the readiness probe can never reach is refused now, not after the queue has run.
+        try:
+            check_remote(args.wake_remote)
+        except ValueError as error:
+            parser.error(f"wake remote {args.wake_remote!r}: {error}")
     if not args.recover_oom_from:
         config = config.with_overrides({"queue": {key: getattr(args, key) for key in
             ("wait_timeout_s", "wake_thread", "wake_codex", "wake_remote", "wake_enabled")}})
@@ -1497,8 +1521,8 @@ def main():
         # The queue has cleaned up its gateways. Notify the existing main session;
         # no developer process, response schema, iteration cap or waiting model.
         from .completion import notify_completion
-        receipt = notify_completion(args.output, thread_id, codex=args.wake_codex,
-                                    remote=args.wake_remote, queue_stopped=True)
+        receipt = notify_completion(args.output, thread_id, codex=args.wake_codex, remote=args.wake_remote,
+                                    queue_stopped=True, transport_ready_timeout_s=ready_timeout_s)
         if receipt["status"] != "sent": return result or 1
     return result
 

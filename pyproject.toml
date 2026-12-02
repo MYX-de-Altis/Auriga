@@ -9,12 +9,15 @@ description = "Agent harness for embodied manipulation: a model-led agent sessio
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["aiohttp==3.13.2", "openai-codex==0.160.0", "numpy==2.5.3", "scipy==1.18.1", "opencv-python-headless==5.0.0.93", "jsonschema==4.26.0", "Pillow==12.1.1", "msgpack==1.2.4"]
+dependencies = ["aiohttp==3.13.2", "openai-codex==0.160.0", "numpy==2.5.3", "scipy==1.18.1", "opencv-python-headless==5.0.0.93", "jsonschema==4.26.0", "Pillow==12.1.1"]
 
 [project.optional-dependencies]
 claude = ["claude-agent-sdk==0.2.180"]
-# RoboColiseum hosted mode (auriga/apps/robocoliseum_hosted): the official tunnel client uses the websockets 15 API.
-hosted = ["websockets>=15,<16"]
+# RoboColiseum (auriga/robot/backends/robocoliseum): the CoRobot wire is msgpack; requirements.lock.txt pins the same.
+robocoliseum = ["msgpack==1.2.4"]
+# RoboColiseum hosted mode (auriga/apps/robocoliseum_hosted): the CoRobot wire, and the official tunnel client uses
+# the websockets 15 API.
+hosted = ["msgpack==1.2.4", "websockets>=15,<16"]
 
 [project.scripts]
 auriga = "auriga.apps.gateway.cli:main"

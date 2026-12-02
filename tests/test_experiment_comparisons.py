@@ -124,6 +124,42 @@ class ComparisonCheck(unittest.TestCase):
                                  [] if merged else ['comparison_execution_merge_conflict'])
                 self.assertEqual(len(result['groups']), 1 if merged else 2)
 
+    def test_the_runs_recorded_model_budget_replaces_the_configured_reading(self):
+        """Every run manifest since Auriga 0.2.0 records model_request_limit (model.max_completed_responses; 180 before
+        the setting existed). A queue configuration without the key, as RoboDojo queues wrote before the setting,
+        takes the budget its runs recorded, so such an archive and a newer one that configured 180 show one value;
+        agreeing attempts give it, disagreeing attempts make it unknown, and nothing recorded stays unknown."""
+        first, _ = self.protocol
+
+        def recorded(name, **fields):
+            case = self.run_case(name, 'candidate', first, 1)
+            atomic_json(Path(case['run_dir']) / 'manifest.json', dict(task='pick', seed=0, layout_id=0, **fields))
+            return case
+
+        def group():
+            found, = self.snapshot()['groups']
+            return found['conditions']['model_request_limit'], [w for w in found['warnings'] if 'model_request_limit' in w]
+        self.write([recorded('candidate-one', model_request_limit=180)])          # no max_completed_responses key
+        self.assertEqual(group(), (180, []))
+        configured = {'model': {'name': 'fixture-model', 'effort': 'high', 'max_completed_responses': 180}}
+        self.write([recorded('candidate-one', model_request_limit=180)], auriga_config=configured)
+        self.assertEqual(group(), (180, []))
+        # A recorded null is no cap.
+        self.write([recorded('candidate-null', model_request_limit=None)])
+        self.assertEqual(group(), ('unlimited', []))
+        # The run's record is the provenance when the configuration says otherwise, with a warning.
+        self.write([recorded('candidate-one', model_request_limit=180)],
+                   auriga_config={'model': dict(configured['model'], max_completed_responses=100)})
+        self.assertEqual(group(), (180, ['recorded_model_request_limit_differs_from_configured']))
+        # Attempts that disagree make it unknown.
+        self.write([recorded('candidate-one', model_request_limit=180), recorded('candidate-retry', model_request_limit=100)])
+        self.assertEqual(group(), (None, ['recorded_model_request_limit_differs_between_attempts']))
+        # A run manifest without the field (an archive from before 0.2.0) keeps the configured reading: unknown here.
+        self.write([recorded('candidate-old')])
+        self.assertEqual(group(), (None, []))
+        self.write([recorded('candidate-old')], auriga_config=configured)
+        self.assertEqual(group(), (180, []))
+
     def test_unscored_zero_and_scored_zero_stay_distinct(self):
         self.write([self.run_case('unscored', 'candidate', self.protocol[0], 0, scored=False),
                     self.run_case('zero', 'candidate', self.protocol[1], 0)])

@@ -60,7 +60,6 @@
     "object_table": true,
     "guidance": true,
     "public_task_rules": true,
-    "sam_endpoint": "http://127.0.0.1:18333",
     "sam_timeout_s": 30,
     "object_table_max_rows": 20
   }

@@ -28,10 +28,10 @@ def backend_class(environment):
     (retryable_native_failures), ``read_native_verdict`` (recorded_native_verdict), ``chain_artifacts``
     (chain_artifacts), ``finish_trial_timeout_s`` (trial_finish_timeout_s), ``actor_harness_source``
     (actor_harness_source), ``actor_harness_source_files`` (actor_harness_source_files), ``run_provenance``
-    (run_provenance), ``native_terminal_authority`` (native_terminal_authority), ``relay_transport_evidence`` and
-    ``relay_pinned_status_retry`` (model_relay_options), ``model_budget_frozen_before_requests``
-    (model_budget_frozen_before_requests), ``per_robot_frames`` (per_robot_frames), ``query_disclosure`` (what its
-    read-only queries disclose, core/observation_policy.py run_actor_policy) and the startup facts of the Workbench:
+    (run_provenance), ``relay_transport_evidence`` and ``relay_pinned_status_retry`` (model_relay_options),
+    ``model_budget_frozen_before_requests`` (model_budget_frozen_before_requests), ``per_robot_frames``
+    (per_robot_frames), ``query_disclosure`` (what its read-only queries disclose, core/observation_policy.py
+    run_actor_policy) and the startup facts of the Workbench:
     ``benchmark_name`` (the benchmark the native task prompt names), ``arx_operation_notes`` (the default operation
     notes, written for the ARX X5 unified actions, apply to its robot) and ``public_task_rules`` (the RoboDojo public
     task-rule catalogue and instruction overrides apply to its tasks)."""
@@ -130,17 +130,6 @@ def run_provenance(environment, capabilities=None):
     capabilities = capabilities if isinstance(capabilities, dict) else {}
     return (capabilities.get("data_origin", "robodojo_runtime"),
             capabilities.get("runtime_protocol", "robodojo-native-v1"))
-
-
-def native_terminal_authority(environment):
-    """The authority an ended native terminal of the backend of ``environment`` names when the terminal itself
-    declares none (its class's ``native_terminal_authority``): the episode summary records it on that terminal
-    (apps/evaluation/episode.py episode_summary), and scoring.terminal_authority then uses it instead of deriving
-    one from the run's runtime protocol. None for an unregistered environment or a backend that declares none
-    (RoboDojo, RoboCasa: derived from the protocol)."""
-    backend = backend_class(environment)
-    declared = getattr(backend, "native_terminal_authority", None) if backend is not None else None
-    return declared if isinstance(declared, str) and declared else None
 
 
 def model_budget_frozen_before_requests(environment):

@@ -15,7 +15,8 @@ from test_robocoliseum_protocol import request
 
 
 def settings(**rc):
-    return motion_report.Settings(Config.from_dict({"robocoliseum": rc}).robocoliseum)
+    return motion_report.Settings(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                    "robocoliseum": rc}).robocoliseum)
 
 
 class ConfigTests(unittest.TestCase):
@@ -25,9 +26,10 @@ class ConfigTests(unittest.TestCase):
                           rc.grasp_empty_gap_rad),
                          ("v1", "route_end", False, .02))
         for key, value in (("grasp_outcome_version", "v2"), ("motion_risk_near_reference", "descent")):
-            self.assertEqual(getattr(Config.from_dict({"robocoliseum": {key: value}}).robocoliseum, key), value)
+            self.assertEqual(getattr(Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                       "robocoliseum": {key: value}}).robocoliseum, key), value)
             with self.assertRaises(Exception):
-                Config.from_dict({"robocoliseum": {key: "v9"}})
+                Config.from_dict({"backend": {"environment": "robocoliseum"}, "robocoliseum": {key: "v9"}})
         self.assertFalse(settings(grasp_outcome_version="v2", motion_risk_near_reference="descent",
                                   ik_jaw_symmetry_after_preview=True).active)
 

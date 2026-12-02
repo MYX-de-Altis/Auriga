@@ -173,7 +173,7 @@ def render_config(settings, embodiment, runtime, task, session_dir, port, *, hos
 
     ``host_guard`` reuses a host-guard record of this agent instead of scanning again (``HostedBackend.check``
     renders every robot against one scan); a launch always scans."""
-    from auriga.core.config import Config, ConfigError
+    from auriga.core.config import POLICY_CONFIG_KEPT_DEFAULTS, Config, ConfigError
     from auriga.apps.robocoliseum.runner import _endpoint, _environment_provider, _robot_model_id
     base_path = Path(settings.base_config).resolve()
     document = json.loads(base_path.read_text())
@@ -232,7 +232,9 @@ def render_config(settings, embodiment, runtime, task, session_dir, port, *, hos
               "submission_guard": guard}
     if overrides:
         record["runtime_overrides"] = dict(overrides)
-    return config.to_dict(), record
+    # The episode's policy-config.json (EpisodeProcess): storage and route failover are written even at their
+    # defaults (POLICY_CONFIG_KEPT_DEFAULTS), since the gateway layers configs/auriga*.json under that file.
+    return config.to_dict(keep=POLICY_CONFIG_KEPT_DEFAULTS), record
 
 
 MUJOCO_TIMEOUT_S_PER_ROW_RANGE = (.5, 10.)

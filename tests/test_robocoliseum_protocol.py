@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import asyncio
 from copy import deepcopy
+import importlib.util
 from io import BytesIO
 import threading
 import unittest
@@ -131,6 +132,7 @@ class CoRobotProtocolTests(unittest.TestCase):
                 result.result(timeout=1)
         self.assertEqual(bridge.confirmed_rows, 0)
 
+    @unittest.skipUnless(importlib.util.find_spec("msgpack"), "msgpack (the robocoliseum extra) is required")
     def test_live_websocket_handles_ping_while_waiting_and_releases_on_close(self):
         import msgpack
         from aiohttp import ClientSession, WSMsgType
@@ -314,6 +316,7 @@ class DeferredFinalizationHoldTests(unittest.TestCase):
         self.assertEqual(bridge.wait_hold(lambda: False, 1), "cap_reached")
         self.assertEqual(bridge.hold_status, "terminal_hold_cap_reached")
 
+    @unittest.skipUnless(importlib.util.find_spec("msgpack"), "msgpack (the robocoliseum extra) is required")
     def test_live_websocket_keeps_deferred_request_and_serves_holds(self):
         import msgpack
         from aiohttp import ClientSession, WSMsgType

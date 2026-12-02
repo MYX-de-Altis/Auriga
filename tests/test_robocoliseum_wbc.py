@@ -61,7 +61,8 @@ def backend(test, **rc):
     temporary = tempfile.TemporaryDirectory()
     test.addCleanup(temporary.cleanup)
     bridge = Bridge()
-    robot = RobotBackend(config=Config.from_dict({"robocoliseum": rc}), run_dir=temporary.name, bridge=bridge,
+    robot = RobotBackend(config=Config.from_dict({"backend": {"environment": "robocoliseum"},
+                                                  "robocoliseum": rc}), run_dir=temporary.name, bridge=bridge,
                          kinematics=Kinematics(), observation_profile="rgbd_proprio_calibrated_v1")
     test.addCleanup(robot.close)
     bridge.connect()
@@ -127,7 +128,8 @@ class ArmsOnlyTests(unittest.TestCase):
         (cfg / "G2_crsB_90d_wbc.json").write_text(json.dumps({"robot": {
             "urdf_name": "/G2_crsB_90D/G2_crsB_90D.urdf",
             "robot_usd": "robot/G2_crsB_90d/robot_full_body_collision.usda"}}))
-        config = Config().with_overrides({"backend": {"root": str(root)}, "robocoliseum": {
+        config = Config().with_overrides({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                          "robocoliseum": {
             **WBC, "control_binding": str(WBC_BINDING), "gripper_center_offset_m": .185}})
         bridge = Bridge()
         robot = RobotBackend(config=config, run_dir=str(root / "run"), bridge=bridge,
@@ -140,7 +142,8 @@ class ArmsOnlyTests(unittest.TestCase):
         self.assertEqual(robot.kinematics.urdf_path, (cfg / "G2_crsB_90D/G2_crsB_90D.urdf").resolve())
         self.assertNotIn("base_note", robot.robot_information())
         # The finemanip binding names robot_fix.usda: refused for the wbc robot USD.
-        config = Config().with_overrides({"backend": {"root": str(root)}, "robocoliseum": {
+        config = Config().with_overrides({"backend": {"environment": "robocoliseum", "root": str(root)},
+                                          "robocoliseum": {
             **WBC, "control_binding": str(CRSB_BINDING)}})
         other = RobotBackend(config=config, run_dir=str(root / "run2"), bridge=Bridge())
         self.addCleanup(other.close)
@@ -156,8 +159,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((rc.chassis_control, rc.chassis_engage_hold), (False, False))
 
     def test_chassis_switches_need_the_wbc_robot_and_chunk_dispatch(self):
-        Config().with_overrides({"robocoliseum": CHASSIS})
-        Config().with_overrides({"robocoliseum": {**WBC, "chassis_engage_hold": True}})
+        Config().with_overrides({"backend": {"environment": "robocoliseum"}, "robocoliseum": CHASSIS})
+        Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                 "robocoliseum": {**WBC, "chassis_engage_hold": True}})
         for change, error in (({**WBC, "chassis_control": True}, "chassis_control_requires_chunk_dispatch"),
                               ({**CHASSIS, "native_robot_config": "G2_crsB_90d.json"},
                                "chassis_control_requires_g2_crsb_90d_wbc"),
@@ -165,12 +169,13 @@ class ConfigTests(unittest.TestCase):
                                "chassis_control_requires_g2_crsb_90d_wbc"),
                               ({"chassis_engage_hold": True}, "chassis_control_requires_g2_crsb_90d_wbc")):
             with self.subTest(change=change), self.assertRaisesRegex(ConfigError, error):
-                Config().with_overrides({"robocoliseum": change})
+                Config().with_overrides({"backend": {"environment": "robocoliseum"}, "robocoliseum": change})
 
 
 class ChassisPlanTests(unittest.TestCase):
     def setUp(self):
-        self.chassis = wbc.Chassis(Config().with_overrides({"robocoliseum": CHASSIS}).robocoliseum)
+        self.chassis = wbc.Chassis(Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                                            "robocoliseum": CHASSIS}).robocoliseum)
 
     def test_row_budget(self):
         self.assertEqual(self.chassis.required_rows([0., 0., 0.]), 1)
@@ -287,18 +292,21 @@ class ChassisControlTests(unittest.TestCase):
 
     def test_tool_texts(self):
         from auriga.runtime.actions.robocoliseum import definition
-        on = Config().with_overrides({"robocoliseum": CHASSIS}).robocoliseum
-        off = Config().with_overrides({"robocoliseum": {**WBC, "chunk_dispatch": True}}).robocoliseum
+        on = Config().with_overrides({"backend": {"environment": "robocoliseum"}, "robocoliseum": CHASSIS}).robocoliseum
+        off = Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                       "robocoliseum": {**WBC, "chunk_dispatch": True}}).robocoliseum
         self.assertEqual(definition(on)["inputSchema"]["properties"]["command"]["properties"]["wheels"]["description"],
                          CHASSIS_WHEELS_DESCRIPTION)
-        self.assertEqual(definition(off), definition(Config().with_overrides({"robocoliseum": {
+        self.assertEqual(definition(off), definition(Config().with_overrides({
+            "backend": {"environment": "robocoliseum"}, "robocoliseum": {
             "embodiment_profile": "g2_crsb_90d", "native_robot_config": "G2_crsB_90d.json",
             "chunk_dispatch": True}}).robocoliseum))
         tool = wbc.tool_definition(on)
         self.assertEqual(tool["name"], "robot_base_move")
         self.assertEqual(tool["inputSchema"]["required"], ["observation_id"])
         self.assertIn("one dispatch", wbc.instructions(on))
-        self.assertIn("held in place", wbc.instructions(Config().with_overrides({"robocoliseum": {
+        self.assertIn("held in place", wbc.instructions(Config().with_overrides({
+            "backend": {"environment": "robocoliseum"}, "robocoliseum": {
             **CHASSIS, "chassis_engage_hold": True}}).robocoliseum))
         self.assertIn("unavailable", wbc.robot_note(off))
         self.assertIn("robot_base_move", wbc.robot_note(on))
@@ -430,9 +438,11 @@ class ActorEntryTests(unittest.TestCase):
 
 class RobotNoteTests(unittest.TestCase):
     def test_robot_note_names_the_base_control(self):
-        arms = wbc.robot_note(Config().with_overrides({"robocoliseum": WBC}).robocoliseum)
+        arms = wbc.robot_note(Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                                       "robocoliseum": WBC}).robocoliseum)
         self.assertIn("base motion is unavailable", arms)
-        chassis = wbc.robot_note(Config().with_overrides({"robocoliseum": CHASSIS}).robocoliseum)
+        chassis = wbc.robot_note(Config().with_overrides({"backend": {"environment": "robocoliseum"},
+                                                          "robocoliseum": CHASSIS}).robocoliseum)
         self.assertIn("robot_base_move", chassis)
         self.assertNotIn("unavailable", chassis)
 

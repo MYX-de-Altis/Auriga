@@ -6,30 +6,42 @@ manifest whose launch configuration has ``features.sandbox_enabled=true``, so a 
 with one message naming the host fix instead of failing every case. The check uses this checkout's sandbox code on
 this host; a case checkout older than it is not re-checked.
 
+Admission is strict or compatible (``strict``; the queue passes ``strict_admission(config)``). Strict admission, for a
+compliance condition (``robocasa.compliance`` set, e.g. the RoboCasa ``policy_observations_v2`` conditions, or
+``robocoliseum.submission_compliance``), accepts only the unprivileged sandbox. Compatible admission, for every other
+sandboxed case (e.g. a RoboDojo queue with ``features.sandbox_enabled=true``), also accepts the rootful fallback
+``AgentSandbox.prepare`` itself uses when the unprivileged probe fails (``sudo -n bwrap`` with ``setpriv
+--clear-groups``, as before this preflight existed).
+
 Checks, in order; the first failure raises ``SandboxPreflightError`` naming the check and the host fix:
 
-1. ``bubblewrap``: ``features.sandbox_bwrap``, else ``bwrap`` on PATH, then os.defpath, reporting version >= 0.8
-   (the sandbox passes ``--disable-userns``).
+1. ``bubblewrap``: ``features.sandbox_bwrap``, else ``bwrap`` on PATH, then os.defpath; strict admission also requires
+   it to report version >= 0.8 (the unprivileged sandbox passes ``--disable-userns``).
 2. ``python3``: the system ``python3`` (>= 3.10) on os.defpath and its runtime files (the in-namespace supervisor and
    the actor's shell run it).
 3. ``user_namespace``: the production probe (``AgentSandbox._probe_user_namespace``) starts python3 in new
    user/pid/net/ipc/uts namespaces with no capabilities, no supplementary groups and nested user namespaces disabled.
-   The rootful ``sudo -n`` fallback of ``AgentSandbox`` is not accepted here: it cannot disable nested user namespaces.
+   Strict admission refuses the rootful ``sudo -n`` fallback of ``AgentSandbox``: it cannot disable nested user
+   namespaces. Compatible admission accepts it when ``sudo`` and ``setpriv`` are found (whether ``sudo -n`` runs
+   bubblewrap without a password shows in check 5).
 4. ``landlock``: a Landlock ABI >= 1 (helper programs; below ABI 4 seccomp alone denies their TCP connections).
 5. ``actor_boundary``: a real ``AgentSandbox`` with the run's bubblewrap and package egress, for a probe episode laid
    out like a run (its actor directory and Codex home inside; its own summary and private state, a sibling episode
    and a memory directory outside), runs python3, which must find none of those outside paths and none of the hidden
-   host paths, see only its own path components in their parent directories, write its workspace and fail to create
-   a nested user namespace.
+   host paths, see only its own path components in their parent directories, write its workspace and, in the
+   unprivileged sandbox, fail to create a nested user namespace (the rootful fallback records the outcome).
 6. ``program_boundary``: the bounded-program launcher (Landlock + seccomp, the runner's policy and runtime) runs
    python3, which must get PermissionError reading every probe file and hidden host path and creating a socket.
 
 The report (``sandbox_preflight`` in the queue's ``config.json`` and ``state.json`` scheduling record) is observer
-data: kernel release, bubblewrap path and version, Landlock ABI, the programs' effective network isolation and the
-number of paths each boundary probe checked.
+data: kernel release, bubblewrap path and version (null when unreadable under compatible admission), the admission
+(``strict``), whether the unprivileged sandbox runs (``user_namespace``) or the rootful fallback
+(``rootful_fallback``), Landlock ABI, the programs' effective network isolation and the number of paths each boundary
+probe checked.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -57,7 +69,8 @@ HOST_FIXES = {
     "user_namespace": ("allow unprivileged user namespaces (kernel.unprivileged_userns_clone=1 and "
                        "user.max_user_namespaces > 0; on Ubuntu 23.10 and later also "
                        "kernel.apparmor_restrict_unprivileged_userns=0), start the queue as a user without "
-                       "supplementary groups, and " + _CONTAINER),
+                       "supplementary groups, and " + _CONTAINER + "; outside a compliance condition, the rootful "
+                       "fallback instead needs sudo and setpriv on PATH and sudo -n allowed to run bubblewrap"),
     "landlock": ("boot a kernel with Landlock enabled (Linux 5.13 or later with landlock in the lsm= list); in a "
                  "container the seccomp profile must admit landlock_create_ruleset, landlock_add_rule and "
                  "landlock_restrict_self"),
@@ -87,11 +100,33 @@ def bubblewrap_version(bwrap):
     return tuple(int(part or 0) for part in match.groups()) if result.returncode == 0 and match else None
 
 
+def strict_admission(config):
+    """True when the launch ``config`` declares a compliance condition, whose sandbox must be the unprivileged one
+    (strict admission, module doc): ``robocasa.compliance`` set (``observation_policy.compliance_profile``; the RoboCasa
+    ``policy_observations_v2`` conditions) or ``robocoliseum.submission_compliance``. False for every other sandboxed
+    case, which also accepts the rootful fallback."""
+    from ...core.observation_policy import compliance_profile
+    return compliance_profile(config) is not None or bool(config.robocoliseum.submission_compliance)
+
+
+def environment_paths(config):
+    """The set path-valued settings (``option(path=True)``) of the launch ``config``'s environment section
+    (``queue.ENVIRONMENT_SECTIONS``): RoboCasa's ``assets_path``; RoboColiseum's ``ik_sdk``, ``ik_solver_config``,
+    ``control_binding`` and ``ik_urdf``; none for RoboDojo."""
+    from .queue import ENVIRONMENT_SECTIONS
+    if config.backend.environment not in ENVIRONMENT_SECTIONS:
+        return []
+    section = getattr(config, config.backend.environment)
+    return [Path(value) for item in dataclasses.fields(section)
+            if item.metadata.get("path") and isinstance(value := getattr(section, item.name), str) and value]
+
+
 def queue_hidden_paths(cases, output, configs):
     """Existing host paths no actor or program of these queue ``cases`` may read: each case's source checkout and the
     parents of its run and memory directories (other episodes), the queue output's parent, every launch config's
-    backend root, RoboCasa asset tree, backend interpreter prefix and Codex home (host credentials), this checkout,
-    the harness interpreter prefix and the user's home."""
+    backend root, environment paths (``environment_paths``: RoboCasa assets, RoboColiseum IK and control files),
+    backend interpreter prefix and Codex home (host credentials), this checkout, the harness interpreter prefix and
+    the user's home."""
     import auriga
     candidates = [Path(output).resolve().parent, Path(auriga.__file__).resolve().parents[1], Path(sys.prefix),
                   Path.home()]
@@ -101,9 +136,8 @@ def queue_hidden_paths(cases, output, configs):
         if isinstance(case.get("grasp_memory_dir"), str):
             candidates.append(Path(case["grasp_memory_dir"]).parent)
     for config in configs:
-        candidates.extend(Path(value) for value in (config.backend.root, config.model.codex_home,
-                                                    getattr(getattr(config, "robocasa", None), "assets_path", None))
-                          if value)
+        candidates.extend(Path(value) for value in (config.backend.root, config.model.codex_home) if value)
+        candidates.extend(environment_paths(config))
         candidates.append(Path(config.features.grasp_memory_dir).parent)
         if config.backend.python:
             candidates.append(Path(config.backend.python).parent.parent)
@@ -218,7 +252,9 @@ def _report(result):
         return None, f"probe exited with status {result.returncode}: {tail}"
 
 
-def _actor_boundary(config, paths, hidden):
+def _actor_boundary(config, paths, hidden, *, rootful_fallback=False):
+    """Check 5. ``rootful_fallback``: the sandbox runs through ``sudo -n`` (compatible admission), which cannot disable
+    nested user namespaces, so the probe's outcome is recorded instead of required."""
     from ...cortex.session.agent_sandbox import AgentSandbox
     sandbox = AgentSandbox(paths["private"], paths["ipc"], paths["actor"],
                            state_dirs=[(paths["codex_home"], paths["codex_home"])],
@@ -241,6 +277,8 @@ def _actor_boundary(config, paths, hidden):
         sandbox.close()
     report, problem = _report(result)
     if report is None:
+        if rootful_fallback:
+            problem += " (rootful fallback: sudo -n must run bubblewrap without a password)"
         raise SandboxPreflightError("actor_boundary", "the actor probe did not run in the sandbox: " + problem)
     leaks = report["visible"] + [f"{path} lists {', '.join(extra)}"
                                  for path, extra in report["unexpected_entries"].items()]
@@ -248,9 +286,9 @@ def _actor_boundary(config, paths, hidden):
         raise SandboxPreflightError("actor_boundary", "the actor sandbox exposed " + "; ".join(leaks))
     if not report["workspace_writable"]:
         raise SandboxPreflightError("actor_boundary", "the actor could not write its own workspace")
-    if report["nested_user_namespace"] != "refused":
+    if report["nested_user_namespace"] != "refused" and not rootful_fallback:
         raise SandboxPreflightError("actor_boundary", "the actor created a nested user namespace")
-    return dict(paths_checked=len(absent) + len(skeleton), nested_user_namespace="refused")
+    return dict(paths_checked=len(absent) + len(skeleton), nested_user_namespace=report["nested_user_namespace"])
 
 
 def _program_boundary(paths, hidden):
@@ -283,10 +321,12 @@ def _program_boundary(paths, hidden):
     return dict(paths_checked=len(unreadable), network_isolation=policy["network_isolation"])
 
 
-def sandbox_preflight(config, *, hidden_paths=()):
+def sandbox_preflight(config, *, hidden_paths=(), strict=True):
     """Run checks 1-6 (module doc) for ``config`` (a launch ``Config`` with ``features.sandbox_enabled``) on this
-    host; ``hidden_paths`` are existing host paths no actor or program may read (``queue_hidden_paths``). Returns the
-    report; raises ``SandboxPreflightError`` at the first failed check."""
+    host; ``hidden_paths`` are existing host paths no actor or program may read (``queue_hidden_paths``). ``strict``
+    (default True): strict admission, only the unprivileged sandbox; False: compatible admission, which also accepts
+    AgentSandbox's rootful fallback (the queue passes ``strict_admission(config)``). Returns the report; raises
+    ``SandboxPreflightError`` at the first failed check."""
     from ...cortex.session.agent_sandbox import AgentSandbox
     from ...cortex.session.system_runtime import system_runtime_mounts
     from ...runtime.programs.isolation import landlock_abi
@@ -297,7 +337,7 @@ def sandbox_preflight(config, *, hidden_paths=()):
     except RuntimeError as error:
         raise SandboxPreflightError("bubblewrap", str(error)) from error
     version = bubblewrap_version(bwrap)
-    if version is None or version[:2] < MINIMUM_BUBBLEWRAP:
+    if strict and (version is None or version[:2] < MINIMUM_BUBBLEWRAP):
         found = "an unreadable version" if version is None else "version " + ".".join(map(str, version))
         raise SandboxPreflightError("bubblewrap", f"{bwrap} reports {found}; the sandbox needs >= 0.8 "
                                                   "(--disable-userns)")
@@ -306,12 +346,19 @@ def sandbox_preflight(config, *, hidden_paths=()):
         runtime_mounts = system_runtime_mounts()
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         raise SandboxPreflightError("python3", str(error) or type(error).__name__) from error
-    if not AgentSandbox._probe_user_namespace(bwrap, python, os.getuid(), os.getgid(), runtime_mounts):
+    user_namespace = AgentSandbox._probe_user_namespace(bwrap, python, os.getuid(), os.getgid(), runtime_mounts)
+    if not user_namespace:
         groups = sorted(set(os.getgroups()) - {os.getgid()})
         detail = "bubblewrap could not start a process in new user, pid, net, ipc and uts namespaces"
         if groups:
             detail += f" (this user carries supplementary groups {groups}, which a user namespace cannot drop)"
-        raise SandboxPreflightError("user_namespace", detail)
+        if strict:
+            raise SandboxPreflightError("user_namespace", detail)
+        # The fallback AgentSandbox.prepare takes on this host: sudo -n bwrap, then setpriv --clear-groups.
+        missing = [name for name in ("sudo", "setpriv") if not AgentSandbox._find_host_tool(name)]
+        if missing:
+            raise SandboxPreflightError("user_namespace", detail + "; the rootful fallback needs "
+                                        + " and ".join(missing) + ", which this host does not provide")
     abi = landlock_abi()
     if abi < 1:
         raise SandboxPreflightError("landlock", f"the kernel ({platform.release()}) reports no Landlock ABI")
@@ -319,8 +366,9 @@ def sandbox_preflight(config, *, hidden_paths=()):
     # A short root keeps the run IPC socket paths within the 107-byte Unix socket limit.
     with tempfile.TemporaryDirectory(prefix="auriga-sandbox-preflight-", dir="/tmp") as temporary:
         paths = _probe_layout(Path(temporary).resolve())
-        actor = _actor_boundary(config, paths, hidden)
+        actor = _actor_boundary(config, paths, hidden, rootful_fallback=not user_namespace)
         program = _program_boundary(paths, hidden)
-    return dict(status="passed", kernel=platform.release(), bwrap=bwrap, bwrap_version=".".join(map(str, version)),
-                user_namespace=True, landlock_abi=abi, package_egress=config.features.sandbox_package_egress,
-                actor_boundary=actor, program_boundary=program)
+    return dict(status="passed", kernel=platform.release(), bwrap=bwrap,
+                bwrap_version=".".join(map(str, version)) if version is not None else None, strict=strict,
+                user_namespace=user_namespace, rootful_fallback=not user_namespace, landlock_abi=abi,
+                package_egress=config.features.sandbox_package_egress, actor_boundary=actor, program_boundary=program)
