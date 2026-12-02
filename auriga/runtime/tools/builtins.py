@@ -131,12 +131,12 @@ def create_registry(extra_specs=(), *, runtime=None):
         observe3d = (*observe3d, obs3d_action_overlay(runtime))
     pose_skill = pose_skill_enabled(runtime)
     config = getattr(runtime, 'config', None)
-    # backend.environment='robocoliseum' selects the RoboColiseum contracts. They also build from a bare Config (the
-    # gateway cli.py disabled_tools check passes one), so the backend is read from runtime.config or the runtime itself.
+    # 兼容仅传入 Config 的校验调用（如 gateway cli.py 检查 disabled_tools），从 runtime.config 或 runtime 读取环境配置。
     backend_config = getattr(runtime, 'config', runtime)
     environment = getattr(getattr(backend_config, 'backend', None), 'environment', None)
-    robocoliseum = environment == 'robocoliseum'
-    # Robots that report their own calibrated frames get the per-robot-frame geometry/depth texts.
+    from ..backends import get_adapter
+    adapter = get_adapter(environment)
+    # 自行声明参考坐标系的机器人发布 per-robot-frame 的 geometry/depth 文案。
     from ...robot.backends.factory import per_robot_frames as backend_per_robot_frames
     per_robot_frames = backend_per_robot_frames(environment)
     # Under a compliance profile operation memory is the episode's own (no memory across episodes).
@@ -168,17 +168,15 @@ def create_registry(extra_specs=(), *, runtime=None):
         history_view_observation=True, history_read_trace=True, program_status=True, vision_compare=True,
         pose_plan=True)
     extra_specs = tuple(extra_specs)
-    # The selected backend's own implementations of built-in names, bound to this runtime (RoboColiseum: its native
-    # robot_action); each declares ToolSpec.replaces_builtin. tool_specs plugins (RoboCasa's robot_action) are bound
-    # by their caller.
-    backend_specs = _robocoliseum_replacements(runtime) if robocoliseum else ()
+    # 环境适配器通过 ToolContribution 声明原位替换、末尾追加、定义改写与目录后处理，保持各环境工具顺序不变。
+    contribution = adapter.contribute_tools(runtime, backend_config)
+    backend_specs = contribution.in_place_replacements
     if any(spec.replaces_builtin is not True for spec in backend_specs):
         raise ValueError('backend_tool_must_replace_builtin')
-    # A spec declaring ToolSpec.replaces_builtin takes over that built-in's name; the built-in is not registered. A
-    # backend implementation keeps the built-in's catalog position; a tool_specs plugin registers in its own
-    # tool_specs position, after the built-ins.
+    appended_replacements = contribution.appended_replacements
     in_place = {spec.name: spec for spec in backend_specs}
-    replaced = {spec.name for spec in (*backend_specs, *extra_specs) if getattr(spec, 'replaces_builtin', False) is True}
+    replaced = {spec.name for spec in (*backend_specs, *appended_replacements, *extra_specs)
+                if getattr(spec, 'replaces_builtin', False) is True}
     if replaced - definitions.keys():
         raise ValueError('replaces_unknown_builtin:' + ','.join(sorted(replaced - definitions.keys())))
     specs = []
@@ -187,8 +185,8 @@ def create_registry(extra_specs=(), *, runtime=None):
             if name in in_place:
                 specs.append(in_place[name])
             continue
-        if robocoliseum:
-            definition = _robocoliseum_definition(name, definition, backend_config)
+        if contribution.definition_modifier is not None:
+            definition = contribution.definition_modifier(name, definition, backend_config)
         roles = {'actor', 'program', 'trusted_legacy'}
         if name in {'program_run', 'program_status', 'robot_policy_step', 'robot_policy_delegate'}:
             roles.remove('program')
@@ -200,48 +198,10 @@ def create_registry(extra_specs=(), *, runtime=None):
             effects.get(name, 'read'), partial(unavailable, name), legacy_schema,
             api_version='1.1' if name == 'robot_action' else '1.0',
             output_schemas=output_schemas(name), parallel=parallel.get(name, False)))
-    if robocoliseum:
-        specs = _robocoliseum_specs(specs, runtime, backend_config)
+    if appended_replacements:
+        specs.extend(appended_replacements)
+    if contribution.extra_specs:
+        specs.extend(contribution.extra_specs)
+    if contribution.spec_postprocessor is not None:
+        specs = list(contribution.spec_postprocessor(specs, runtime, backend_config))
     return ToolRegistry([*specs, *extra_specs])
-
-
-def _robocoliseum_replacements(runtime):
-    """backend.environment='robocoliseum': its implementation of the built-in robot_action (native G2 commands)."""
-    from ..actions.robocoliseum import make_tool
-    return (make_tool(runtime),)
-
-
-def _robocoliseum_definition(name, definition, config):
-    """backend.environment='robocoliseum': the G2 contract of a built-in declaration it keeps."""
-    if name == 'robot_wait':
-        from ...robot.backends.robocoliseum.wait_contract import wait_definition
-        definition = wait_definition(config)
-    if name == 'robot_information':
-        definition = deepcopy(definition)
-        definition['inputSchema']['properties']['section']['enum'] = ['default', 'kinematics', 'control', 'all', 'calibration']
-        definition['inputSchema']['properties'].pop('resource_id', None)
-        definition['inputSchema']['examples'] = [{}, {'section': 'calibration'}, {'section': 'kinematics'}]
-        definition['description'] = ('Read G2 robot-only kinematics and native command conventions without moving. '
-            'default supplies the IK URDF and interface conventions; kinematics supplies its parsed joint tree; '
-            'control supplies units and solver objective; all repeats the full reference. calibration reads the latest '
-            'formal camera calibration, preserving unavailable cameras. This IK-only URDF does not provide calibrated '
-            'gripper/scoop contact offsets or task-object collision geometry. Omit robot_id for the current robot.')
-    return definition
-
-
-def _robocoliseum_specs(specs, runtime, config):
-    """backend.environment='robocoliseum': the tools it adds under new names, appended after the built-ins in this
-    order: object_table (perception/depth/segmented_surface.py), then robot_base_move when
-    robocoliseum.chassis_control is on. No built-in is named object_table or robot_base_move, so neither replaces a
-    built-in or declares ToolSpec.replaces_builtin. robocoliseum.contact_geometry rewrites the entries it owns in
-    place, keeping their order. tool_specs plugins are appended after all of these (create_registry)."""
-    from .plugins.segmented_surface import make_tool
-    specs = [*specs, make_tool(runtime)]
-    rc = getattr(config, 'robocoliseum', None)
-    if getattr(rc, 'contact_geometry', 'off') != 'off':
-        from .plugins.robocoliseum_contact import adjust_specs  # robocoliseum.contact_geometry
-        specs = adjust_specs(specs, runtime)
-    if getattr(rc, 'chassis_control', False):  # robocoliseum.chassis_control: robot_base_move tool (wbc robot)
-        from ..actions.robocoliseum_base_move import make_tool as make_base_move_tool
-        specs.append(make_base_move_tool(runtime))
-    return specs

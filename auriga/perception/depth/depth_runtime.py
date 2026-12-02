@@ -85,11 +85,21 @@ def request_schema(*, per_robot_frames=False):
 
 
 class DepthRuntime:
-    def __init__(self, harness):
+    def __init__(self, harness, *, contact_model=None, depth_help=None, contact_injected=False):
         self.harness = harness
         self._engine = None
         self._scene = None
         self._lock = threading.RLock()
+        self._contact_model = contact_model
+        self._depth_help = depth_help
+        self._contact_injected = contact_injected
+
+    def _contact_hooks(self):
+        """优先使用外部（Harness / EnvironmentAdapter）显式注入的接触回调；直接构造时按感知层注册表解析。"""
+        if self._contact_injected or self._contact_model is not None or self._depth_help is not None:
+            return self._contact_model, self._depth_help
+        from ..overlays import resolve_depth_contact
+        return resolve_depth_contact(self.harness)
 
     def _next_id(self, kind):
         key = "depth_sequence_" + kind
@@ -118,9 +128,9 @@ class DepthRuntime:
             from .depth_geometry import DepthGeometryTools
             self._scene = self.harness.scene
             self._engine = DepthGeometryTools(self._scene)
-            if self._g2_contact():  # G2 grasp/place candidates from the registered gripper geometry
-                from ..overlays.robocoliseum_contact import contact_model
-                self._engine.contact_model = contact_model(self.harness)
+            contact_model, _ = self._contact_hooks()
+            if contact_model is not None:
+                self._engine.contact_model = contact_model(self.harness) if callable(contact_model) else contact_model
         return self._engine
 
 
@@ -150,8 +160,8 @@ class DepthRuntime:
     def query(self, request, correlation=None):
         with self._lock:
             result = self._query(request, correlation)
-            if self._g2_contact() and isinstance(request, dict) and request.get("kind") in ("help", "skill_help"):
-                from ..overlays.robocoliseum_contact import depth_help
+            _, depth_help = self._contact_hooks()
+            if depth_help is not None and isinstance(request, dict) and request.get("kind") in ("help", "skill_help"):
                 result = depth_help(request["kind"], result, self.harness)
             return result
 
@@ -163,12 +173,6 @@ class DepthRuntime:
         from ...robot.backends.factory import per_robot_frames
         config = getattr(self.harness, "config", None)
         return per_robot_frames(getattr(getattr(config, "backend", None), "environment", None))
-
-    def _g2_contact(self):
-        """robocoliseum.contact_geometry='registered' (robot/backends/robocoliseum/contact_geometry.py)."""
-        config = getattr(self.harness, "config", None)
-        return (getattr(getattr(config, "backend", None), "environment", None) == "robocoliseum"
-                and getattr(getattr(config, "robocoliseum", None), "contact_geometry", "off") == "registered")
 
     def _query(self, request, correlation=None):
         self.require_enabled()

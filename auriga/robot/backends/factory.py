@@ -1,6 +1,8 @@
 """Explicit environment construction; injected backends use the same Harness port."""
 from types import MappingProxyType
 
+from .base import BackendFacts
+
 
 def _robodojo():
     from .robodojo.robodojo import RobotBackend
@@ -17,26 +19,30 @@ def _robocoliseum():
     return RobotBackend
 
 
-# Environment name -> loader of its backend class. A backend module is imported only when its environment is used.
+# 环境名 -> 后端类惰性加载器，仅在使用该环境时导入具体后端模块。
 ENVIRONMENT_BACKENDS = MappingProxyType({"robodojo": _robodojo, "robocasa": _robocasa, "robocoliseum": _robocoliseum})
 
 
 def backend_class(environment):
     """The backend class of ``environment`` (its module imported on use), or None for an unregistered environment.
 
-    Besides its operations a backend class declares the facts others read without starting it: ``native_failures``
-    (retryable_native_failures), ``read_native_verdict`` (recorded_native_verdict), ``chain_artifacts``
-    (chain_artifacts), ``finish_trial_timeout_s`` (trial_finish_timeout_s), ``actor_harness_source``
-    (actor_harness_source), ``actor_harness_source_files`` (actor_harness_source_files), ``run_provenance``
-    (run_provenance), ``relay_transport_evidence`` and ``relay_pinned_status_retry`` (model_relay_options),
+    Besides its operations a backend class declares the facts others read without starting it (exposed as typed
+    ``BackendFacts`` via ``facts(environment)``): ``native_failures`` (retryable_native_failures),
+    ``read_native_verdict`` (recorded_native_verdict), ``chain_artifacts`` (chain_artifacts),
+    ``finish_trial_timeout_s`` (trial_finish_timeout_s), ``actor_harness_source`` (actor_harness_source),
+    ``actor_harness_source_files`` (actor_harness_source_files), ``run_provenance`` (run_provenance),
+    ``relay_transport_evidence`` and ``relay_pinned_status_retry`` (model_relay_options),
     ``model_budget_frozen_before_requests`` (model_budget_frozen_before_requests), ``per_robot_frames``
     (per_robot_frames), ``query_disclosure`` (what its read-only queries disclose, core/observation_policy.py
-    run_actor_policy) and the startup facts of the Workbench:
-    ``benchmark_name`` (the benchmark the native task prompt names), ``arx_operation_notes`` (the default operation
-    notes, written for the ARX X5 unified actions, apply to its robot) and ``public_task_rules`` (the RoboDojo public
-    task-rule catalogue and instruction overrides apply to its tasks)."""
+    run_actor_policy) and the startup facts of the Workbench: ``benchmark_name``, ``arx_operation_notes`` and
+    ``public_task_rules``."""
     loader = ENVIRONMENT_BACKENDS.get(environment)
     return loader() if loader is not None else None
+
+
+def facts(environment=None) -> BackendFacts:
+    """返回 ``environment`` 的强类型静态后端事实；未注册环境返回默认 ``BackendFacts``。"""
+    return BackendFacts.from_backend(backend_class(environment), environment=environment)
 
 
 def create_backend(*, config, **kwargs):
@@ -57,11 +63,10 @@ def retryable_native_failures(environment=None):
     ``None`` returns every registered backend's declarations, each once, in registry order.
     """
     if environment is not None:
-        backend = ENVIRONMENT_BACKENDS.get(environment)
-        return tuple(getattr(backend(), "native_failures", ())) if backend is not None else ()
+        return facts(environment).native_failures
     declared = []
-    for backend in ENVIRONMENT_BACKENDS.values():
-        declared += [failure for failure in getattr(backend(), "native_failures", ()) if failure not in declared]
+    for name in ENVIRONMENT_BACKENDS:
+        declared += [failure for failure in facts(name).native_failures if failure not in declared]
     return tuple(declared)
 
 
@@ -70,11 +75,11 @@ def recorded_native_verdict(worker_dir, environment=None):
     (the backend class's ``read_native_verdict``; RoboCasa's ``native_verdict.json``), or None. ``environment`` names
     the backend; None asks every registered backend that declares the reader. Needs neither a live worker nor a
     backend instance: the evaluation queue reads ``<run>/private/robot`` after the gateway exited."""
-    loaders = (ENVIRONMENT_BACKENDS.values() if environment is None
-               else [ENVIRONMENT_BACKENDS[environment]] if environment in ENVIRONMENT_BACKENDS else [])
-    for loader in loaders:
-        read = getattr(loader(), "read_native_verdict", None)
-        verdict = read(worker_dir) if callable(read) else None
+    names = (ENVIRONMENT_BACKENDS.keys() if environment is None
+             else [environment] if environment in ENVIRONMENT_BACKENDS else [])
+    for name in names:
+        read = facts(name).read_native_verdict
+        verdict = read(worker_dir) if read is not None else None
         if verdict is not None:
             return verdict
     return None
@@ -84,17 +89,15 @@ def chain_artifacts(environment):
     """The files of a finished run that a chained evaluation-queue case may inherit from its predecessor (the backend
     class's ``chain_artifacts``: paths relative to the run directory, e.g. RoboCasa's private trial snapshot); empty
     for an unregistered environment or a backend that declares none."""
-    backend = backend_class(environment)
-    return tuple(getattr(backend, "chain_artifacts", ())) if backend is not None else ()
+    return facts(environment).chain_artifacts
 
 
 def trial_finish_timeout_s(environment, native_step_limit):
     """s the backend of ``environment`` allows the observer end of a sequential trial (its class's
     ``finish_trial_timeout_s``: the hold steps to a horizon of ``native_step_limit`` steps); 0 for an unregistered
     environment or a backend without sequential trials. The evaluation queue extends a stopping trial's grace by it."""
-    backend = backend_class(environment)
-    timeout = getattr(backend, "finish_trial_timeout_s", None) if backend is not None else None
-    return float(timeout(native_step_limit)) if callable(timeout) else 0.0
+    timeout = facts(environment).finish_trial_timeout_s
+    return float(timeout(native_step_limit)) if timeout is not None else 0.0
 
 
 def actor_harness_source(environment=None):
@@ -104,8 +107,7 @@ def actor_harness_source(environment=None):
     its own declares False, and its actor gets neither the mount nor the pointer (Codex session and Workbench). An
     unregistered environment keeps the source (the historical behaviour).
     """
-    backend = backend_class(environment)
-    return bool(getattr(backend, "actor_harness_source", True)) if backend is not None else True
+    return facts(environment).actor_harness_source
 
 
 def actor_harness_source_files(environment=None):
@@ -114,8 +116,7 @@ def actor_harness_source_files(environment=None):
     ``cortex/session/actor_source.SOURCE_FILES`` (``actor_source.published_files``), e.g. RoboColiseum's own actor
     tool modules that its published tools import. Empty for an unregistered environment or a backend that declares
     none (RoboDojo, RoboCasa), so their snapshot is exactly ``SOURCE_FILES``."""
-    backend = backend_class(environment)
-    return tuple(getattr(backend, "actor_harness_source_files", ())) if backend is not None else ()
+    return facts(environment).actor_harness_source_files
 
 
 def run_provenance(environment, capabilities=None):
@@ -123,10 +124,9 @@ def run_provenance(environment, capabilities=None):
     records its declaration (RoboColiseum: robocoliseum_runtime / robocoliseum-native-v1, while its capabilities name
     the GenieSim CoRobot wire); every other run records what its ``capabilities`` declare (RoboCasa:
     robocasa_runtime / robocasa-native-v1), defaulting to RoboDojo's robodojo_runtime / robodojo-native-v1."""
-    backend = backend_class(environment)
-    declared = getattr(backend, "run_provenance", None) if backend is not None else None
+    declared = facts(environment).run_provenance
     if declared is not None:
-        return tuple(declared)
+        return declared
     capabilities = capabilities if isinstance(capabilities, dict) else {}
     return (capabilities.get("data_origin", "robodojo_runtime"),
             capabilities.get("runtime_protocol", "robodojo-native-v1"))
@@ -140,8 +140,7 @@ def model_budget_frozen_before_requests(environment):
     or a backend that declares nothing (RoboDojo, RoboCasa): the ledger appears with the first relay event, and a run
     without one resumes under the configured budget. A run without a budget (model.max_completed_responses null)
     records it first whatever the backend declares (cortex/session/codex.py CodexSession._prepare)."""
-    backend = backend_class(environment)
-    return bool(getattr(backend, "model_budget_frozen_before_requests", False)) if backend is not None else False
+    return facts(environment).model_budget_frozen_before_requests
 
 
 def per_robot_frames(environment):
@@ -152,8 +151,7 @@ def per_robot_frames(environment):
     (runtime/tools/handlers.geometry_query) and the capability-dependent depth help (perception/depth/depth_runtime.py).
     False for an unregistered environment or a backend that declares nothing (RoboDojo, RoboCasa): every
     observation uses env_origin, and the env_origin texts are published."""
-    backend = backend_class(environment)
-    return bool(getattr(backend, "per_robot_frames", False)) if backend is not None else False
+    return facts(environment).per_robot_frames
 
 
 def model_relay_options(environment):
@@ -162,6 +160,6 @@ def model_relay_options(environment):
     private transport diagnostics) and ``pinned_status_retry`` (its ``relay_pinned_status_retry``: an HTTP failure
     whose provider error is a configuration error keeps the pinned status classifier's retry verdict). Both are False
     for an unregistered environment or a backend that declares neither (RoboDojo, RoboCasa)."""
-    backend = backend_class(environment)
-    return dict(transport_evidence=bool(getattr(backend, "relay_transport_evidence", False)),
-                pinned_status_retry=bool(getattr(backend, "relay_pinned_status_retry", False)))
+    declared = facts(environment)
+    return dict(transport_evidence=declared.relay_transport_evidence,
+                pinned_status_retry=declared.relay_pinned_status_retry)

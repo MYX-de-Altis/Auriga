@@ -18,50 +18,16 @@ from ..library.scoring import classify_episode_result
 from ...cortex.session.usage import account_usage
 from ...cortex.agents.base import session_backend_kind
 
-BENCHMARK_CONTINUATION = "任务还没完成，请继续。"
-# Continues from the actor's own observations and receipts without asserting whether the task is finished.
-NEUTRAL_CONTINUATION = "请依据当前观察和工具回执继续。"
-# RoboColiseum (backend.environment='robocoliseum'): asserts no task state; names robot_wait for settling or a
-# native check.
-G2_CONTINUATION = "尚未收到环境终态。请依据当前观察和工具回执继续判断；需要落稳或等待原生检查时，可自主调用 robot_wait。"
+from ...runtime.backends.base import (
+    BENCHMARK_CONTINUATION,
+    G2_CONTINUATION,
+    NEUTRAL_CONTINUATION,
+    ContinuationPolicy,
+)
 # Harness task-limit reason when an actor turn ends and the run sends no continuation (ContinuationPolicy(None)).
 ACTOR_FINISHED_REASON = "actor_finished"
 # Backends that declare no runtime protocol in their capabilities are RoboDojo workers.
 DEFAULT_RUNTIME_PROTOCOL = "robodojo-native-v1"
-
-
-@dataclass(frozen=True)
-class ContinuationPolicy:
-    """The generic continuation turn of one run, chosen once by the assembly owner (the Workbench, from the run's
-    configuration) and recorded in its task prompt before any continuation is sent.
-
-    text: the generic continuation text (``BENCHMARK_CONTINUATION``, ``NEUTRAL_CONTINUATION`` or
-        ``G2_CONTINUATION``); a state-aware completion hook may replace it with the home reminder. None: no
-        continuation turn is sent; an actor turn that ends before the native terminal ends the episode as the harness
-        task-limit failure ``actor_finished`` (``ACTOR_FINISHED_REASON``).
-        unbudgeted_recovery: the bounded-continuation recovery advice uses the wording without native-step budgets
-        when the backend declares no native-step limit (``recovery_guidance(..., unbudgeted_wording=True)``).
-        neutral_recovery: the advice uses the neutral wording, which names no success, completion or termination rule
-        (``recovery_guidance(..., neutral_wording=True)``). The two wordings exclude each other; neither applies
-        without a text. home_reminder: whether the state-aware completion hook's home reminder may replace the text
-        (False for RoboColiseum: G2 has no home-pose completion rule, so the G2 text is sent whatever the home check
-        measured); it cannot be withdrawn without a text.
-    """
-    text: str | None = BENCHMARK_CONTINUATION
-    unbudgeted_recovery: bool = False
-    neutral_recovery: bool = False
-    home_reminder: bool = True
-
-    def __post_init__(self):
-        if (type(self.unbudgeted_recovery) is not bool or type(self.neutral_recovery) is not bool
-                or type(self.home_reminder) is not bool):
-            raise ValueError("invalid_continuation_policy")
-        if self.text is None:
-            if self.unbudgeted_recovery or self.neutral_recovery or not self.home_reminder:
-                raise ValueError("invalid_continuation_policy")
-            return
-        if not isinstance(self.text, str) or not self.text.strip() or (self.unbudgeted_recovery and self.neutral_recovery):
-            raise ValueError("invalid_continuation_policy")
 
 
 def _capabilities(harness):

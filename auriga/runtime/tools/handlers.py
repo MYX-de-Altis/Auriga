@@ -239,11 +239,6 @@ def _environment(runtime):
     return getattr(getattr(getattr(runtime, 'config', None), 'backend', None), 'environment', None)
 
 
-def _robocoliseum(runtime):
-    """backend.environment='robocoliseum': its own settings (robocoliseum.contact_geometry) apply."""
-    return _environment(runtime) == 'robocoliseum'
-
-
 def _per_robot_frames(runtime):
     """Robots report their own calibrated frames (robot/backends/factory.per_robot_frames)."""
     from ...robot.backends.factory import per_robot_frames
@@ -333,9 +328,10 @@ def geometry_query(runtime, args, correlation):
             {**req, **runtime.identity, 'schema_version': '0.1'})
         if req.get('kind') == 'help' and not _per_robot_frames(runtime):
             result = _env_origin_help(result)
-    if _robocoliseum(runtime) and getattr(getattr(runtime.config, 'robocoliseum', None), 'contact_geometry', 'off') == 'registered':
-        from .plugins.robocoliseum_contact import attach_gripper_relative  # G2 gripper_relative
-        result = attach_gripper_relative(runtime, req, result)
+    from ..backends import get_adapter
+    contact_hooks = get_adapter(runtime).contact_geometry_hooks(runtime, getattr(runtime, 'config', None))
+    if contact_hooks is not None and contact_hooks.attach_gripper_relative is not None:
+        result = contact_hooks.attach_gripper_relative(runtime, req, result)
     content = ToolOutput(result, projection="geometry_result").content_parts()
     if isinstance(result.get('value'), dict) and result['value'].get('overlay_ref'):
         reference = result["value"]["overlay_ref"]

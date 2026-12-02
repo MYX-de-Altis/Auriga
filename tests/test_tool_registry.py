@@ -435,8 +435,8 @@ class ToolRegistryTests(unittest.TestCase):
             with self.subTest(robocoliseum=rc):
                 config = Config().with_overrides({'backend': {'environment': 'robocoliseum'}, 'robocoliseum': rc})
                 runtime = SimpleNamespace(config=config)
-                with patch('auriga.runtime.tools.builtins._robocoliseum_specs',
-                           lambda specs, runtime, config: list(specs)):
+                with patch('auriga.runtime.backends.robocoliseum.RoboColiseumAdapter._extra_specs',
+                           staticmethod(lambda runtime, config: ())):
                     builtin = list(create_registry(runtime=runtime)._specs)
                 names = list(create_registry(runtime=runtime)._specs)
                 self.assertEqual(names, builtin + added)

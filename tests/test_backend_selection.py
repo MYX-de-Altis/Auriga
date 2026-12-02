@@ -153,3 +153,40 @@ class BackendSelectionTests(unittest.TestCase):
                      'codex_turn_failed: robot_render_corrupted: model text'):
             with self.subTest(text=text):
                 self.assertIsNone(RENDER_CORRUPTED.evidence(text))
+
+    def test_typed_backend_facts_and_environment_adapter_registry(self):
+        from dataclasses import FrozenInstanceError
+        from auriga.robot.backends.base import BackendFacts
+        from auriga.robot.backends import factory
+        from auriga.runtime.backends import EnvironmentAdapter, get_adapter
+        from auriga.runtime.backends.robodojo import RoboDojoAdapter
+        from auriga.runtime.backends.robocasa import RoboCasaAdapter
+        from auriga.runtime.backends.robocoliseum import RoboColiseumAdapter
+
+        dojo_facts = factory.facts('robodojo')
+        casa_facts = factory.facts('robocasa')
+        g2_facts = factory.facts('robocoliseum')
+        unknown_facts = factory.facts('other-simulator')
+        for item in (dojo_facts, casa_facts, g2_facts, unknown_facts):
+            self.assertIsInstance(item, BackendFacts)
+        with self.assertRaises(FrozenInstanceError):
+            dojo_facts.benchmark_name = 'mutated'
+        self.assertEqual((dojo_facts.benchmark_name, dojo_facts.arx_operation_notes, dojo_facts.public_task_rules),
+                         ('RoboDojo', True, True))
+        self.assertEqual((casa_facts.benchmark_name, casa_facts.arx_operation_notes, casa_facts.actor_harness_source),
+                         ('RoboCasa365', False, False))
+        self.assertEqual((g2_facts.benchmark_name, g2_facts.per_robot_frames, g2_facts.model_budget_frozen_before_requests),
+                         ('RoboColiseum', True, True))
+        self.assertEqual(unknown_facts.benchmark_name, 'RoboDojo')
+
+        self.assertIsInstance(get_adapter('robodojo'), RoboDojoAdapter)
+        self.assertIsInstance(get_adapter('robocasa'), RoboCasaAdapter)
+        self.assertIsInstance(get_adapter('robocoliseum'), RoboColiseumAdapter)
+        self.assertIs(type(get_adapter('other-simulator')), EnvironmentAdapter)
+        self.assertIs(get_adapter(Config()), get_adapter('robodojo'))
+        self.assertFalse(get_adapter('robocasa').states_episode_terminal())
+        self.assertFalse(get_adapter('robocasa').states_episode_terminal(Config()))
+        report_cfg = Config.load(Path(__file__).resolve().parents[1] / 'configs' / 'robocasa-report.json')
+        self.assertTrue(get_adapter('robocasa').states_episode_terminal(report_cfg))
+        self.assertTrue(get_adapter('robodojo').states_episode_terminal())
+        self.assertTrue(get_adapter('robocoliseum').states_episode_terminal())

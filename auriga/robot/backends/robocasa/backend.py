@@ -110,6 +110,9 @@ class RobotBackend(RobotProcess):
     # The published Harness source documents the ARX/RoboDojo tool implementation, not these tools: the actor gets no
     # /harness mount and no pointer to the staged copy.
     actor_harness_source = False
+    # 默认 RoboCasa 契约不声明跨臂交接与 ARX 阶段语义；实例化时若开启 legacy_observation_contract 会覆盖。
+    cross_arm_handoff = False
+    stage_execution = None
     # Files of a finished run a chained queue case may inherit (manifest inherit_artifact, relative to the run
     # directory): the trial's random-state snapshot of robocasa.trial_protocol='official_sequential'.
     chain_artifacts = (trial_protocol.CHAIN_ARTIFACT,)

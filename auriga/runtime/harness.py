@@ -14,7 +14,7 @@ from ..robot.model.grasp_contact import contact_target_feedback
 from .actions.home_check import HomePoseCheck
 from ..robot.motion.motion_speed import SPEED_INPUT_FIELDS, SPEED_EFFECTIVE_FIELDS
 from ..robot.motion.action_compilation import validate_backend_action
-from ..robot.backends.robodojo.robot_process import NativeEpisodeEnded
+from ..robot.backends.process import NativeEpisodeEnded
 from ..cortex.context.task_planning import TaskPlanning, decision_reminder_text
 from ..cortex.agents.base import read_agent_identity
 from ..core.action_validation import NATIVE_POLICY_ACTION_TYPES
@@ -95,7 +95,9 @@ class Harness:
                  observation_profile=None, motion_review=None, grasp_memory_store=None, vision_compare=_UNSET, config=None,
                  task_plan_required=False, tool_specs=()):
         from ..core.config import Config
+        from .backends import get_adapter
         self.config = config if config is not None else Config.load()
+        self._adapter = get_adapter(self.config)
         actor_payload_profile = self.config.features.actor_payload_profile if actor_payload_profile is _UNSET else actor_payload_profile
         enable_wait = self.config.features.enable_wait if enable_wait is _UNSET else enable_wait
         vision_compare = self.config.features.vision_compare if vision_compare is _UNSET else vision_compare
@@ -179,7 +181,13 @@ class Harness:
         self.identity = store.identity
         self.scene = SceneStore(store.root / "scene", store.resolve_artifact, store.put_artifact)
         self.geometry = GeometryTools(self.scene, settings=self.image_settings)
-        self.depth = DepthRuntime(self)
+        contact_hooks = self._adapter.contact_geometry_hooks(self, self.config)
+        self.depth = DepthRuntime(
+            self,
+            contact_model=contact_hooks.contact_model if contact_hooks is not None else None,
+            depth_help=contact_hooks.depth_help if contact_hooks is not None else None,
+            contact_injected=True,
+        )
         self.scene_artifacts = store
         self.programs = None
         self.action_policy = None
@@ -494,6 +502,11 @@ class Harness:
         native policy-input capture returned by an EEChunkAction is appended to
         it instead of entering the receipt, the store or any actor projection.
         """
+        result = self._execute(action, correlation, policy_capture=policy_capture)
+        self._adapter.after_execute(self, result, correlation)
+        return result
+
+    def _execute(self, action, correlation=None, *, policy_capture=None):
         from ..robot.motion.motion_speed import resolve_action_speed
         original_speed = {key: action[key] for key in SPEED_INPUT_FIELDS if key in action}
         action = resolve_action_speed(action, self.config.features.default_motion_speed_scale)
@@ -1154,9 +1167,10 @@ class Harness:
             reader = getattr(getattr(self, 'robot', None), 'robot_information', None)
             native_reference = selected == current and callable(reader)
             result = reader(section) if native_reference else robot_information(selected, section)
-            if native_reference and getattr(getattr(self.config, "robocoliseum", None), "contact_geometry", "off") == "registered":
-                from .tools.plugins.robocoliseum_contact import robot_information_result  # G2 geometry
-                result = robot_information_result(self, section, result)
+            if native_reference:
+                hooks = self._adapter.contact_geometry_hooks(self, self.config)
+                if hooks is not None and hooks.robot_information_result is not None:
+                    result = hooks.robot_information_result(self, section, result)
             if section == "default":
                 result["calibration"] = calibration
                 if result.get("available") and not native_reference:
@@ -1260,13 +1274,9 @@ class Harness:
         return wire_response(self.invoke(name, args, correlation, role="trusted_legacy"))
 
     def _program_default_timeout(self, name):
-        rc = getattr(self.config, 'robocoliseum', None)
-        environment = getattr(getattr(self.config, 'backend', None), 'environment', None)
-        if (name == 'robot_action' and environment == 'robocoliseum'
-                and getattr(rc, 'default_timeout_policy', 'fixed') == 'rows'):
-            # The row-scaled deadline is known only after preview; programs
-            # supply their remaining time as its cap.
-            return min(300., rc.action_timeout_s)
+        override = self._adapter.program_default_timeout(name, self.config)
+        if override is not None:
+            return override
         return self.tool_registry.spec(name, role='program').definition[
             'inputSchema'].get('properties', {}).get('timeout_s', {}).get('default')
 

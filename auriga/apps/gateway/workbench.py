@@ -16,17 +16,17 @@ from ...cortex.agents.factory import EVIDENCE_CLIENT_RELAY, backend_requirements
 from ...cortex.session.model_proxy import DEFAULT_MAX_RETRIES, RETRY_POLICY
 from ...core.contracts import canonical, new_id, digest, IDENTITY
 from ...core.presentation.actor_payload import ACTOR_PAYLOAD_PROFILES
+from ...runtime.backends import get_adapter
 from ...runtime.harness import Harness, REMINDER_IN_COMPACT_REQUEST, REMINDER_IN_TOOL_RESULT
 from ...runtime.tools.builtins import create_registry, CONFIG_TOOL_NAMES
-from ...robot.backends.factory import backend_class, create_backend, run_provenance
+from ...robot.backends.factory import create_backend, facts as backend_facts, run_provenance
 from ...core.storage.store import Store
 from ...cortex.session.terminal import Terminal
 from ...runtime.programs.runner import ProgramRunner
 from ...perception.scene.scene_service import SceneService, TERMINAL as JOB_TERMINAL
 from ...cortex.session.usage import load_price_card
 from ...core.observation_policy import (ACTOR_PROFILES, LEGACY_ACTOR_PROFILE, actor_information_disclosure, actor_policy,
-                                         has_calibration, allows_depth, compliance_profile, run_actor_policy)
-from ...perception.depth.depth_runtime import INSTRUCTIONS as DEPTH_INSTRUCTIONS
+                                         has_calibration, compliance_profile, run_actor_policy)
 from ...cortex.supervision.completion_guidance import (COMPLETION_GUIDANCE_MODES, COMPLETION_GUIDANCE_SOURCE,
                                   COMPLETION_GUIDANCE_TRIGGER, INITIAL_COMPLETION_GUIDANCE,
                                   hook_completion_guidance)
@@ -35,16 +35,14 @@ from ...runtime.actions.home_check import HOME_CHECK_POLICY
 from ...cortex.supervision.actor_stall import ACTOR_STALL_POLICY, ACTOR_PROGRESS_POLICY, ACTOR_EVIDENCE_POLICY
 from ..library.scoring import SCORING_POLICY
 from ...runtime.supervision import INACTIVITY_TIMEOUT_S
-from ..evaluation.episode import (BENCHMARK_CONTINUATION, G2_CONTINUATION, NEUTRAL_CONTINUATION, ContinuationPolicy,
-                                  record_evaluation, record_video)
+from ..evaluation.episode import record_evaluation, record_video
 
 from ...core.config import Config, cli_overrides, default_grasp_memory_dir, namespace_values
 from ...core.storage.images import store_image_settings
 
 from ...cortex.context.task_planning import PLANNING_VERSION
-from ...cortex.context.public_task_rules import public_task_rules, robocasa_public_task_rules
-from ...cortex.context.task_instruction_overrides import apply_task_instruction_override, task_instruction_override
-from ...cortex.context.actor_instructions import CALIBRATED_OBSERVATION_INSTRUCTIONS, LEGACY_OBSERVATION_INSTRUCTIONS
+from ...cortex.context.public_task_rules import public_task_rules
+from ...cortex.context.task_instruction_overrides import apply_task_instruction_override
 from .routes import WorkbenchRoutes
 
 _UNSET = object()
@@ -72,73 +70,20 @@ def _configured_tool_specs(config, tool_specs=(), owner=None):
             return read_stereo_guide(owner.harness, arguments, correlation)
 
         tool_specs = (*tool_specs, make_stereo_guide_tool(read_stereo))
-    if config.backend.environment == "robocasa":
-        tool_specs = (*tool_specs, *_robocasa_tool_specs(config, owner))
+    extra = get_adapter(config).configured_tool_specs(config, owner)
+    if extra:
+        tool_specs = (*tool_specs, *extra)
     return tool_specs
 
 
 def _robocasa_tool_specs(config, owner):
-    """The RoboCasa365 tools (runtime/tools/plugins/robocasa*.py), bound late to the owning workbench's Harness.
-
-    robot_action replaces the built-in by declaration; the world-point, privileged-task and object-table tools exist
-    only when their robocasa switches are on, and every camera enum names the run's published cameras: the camera set
-    of robocasa.cameras (plus navview with robocasa.legacy_navview_camera), as the worker publishes them. The
-    world-point reads exist when the worker records world points (RoboCasaConfig.world_points: the worker's own
-    observation record or the technical-report condition's RPent record). With robocasa.legacy_observation_contract the
-    definitions are that condition's frozen texts, with its success_criteria and task_progress
-    (robocasa.legacy_task_queries); otherwise the current contracts. The robot_action contract documents the
-    per-stage native steps with robocasa.stage_step_receipts and the preview's step estimates with
-    robocasa.preview_step_estimates, with the official horizon (a declared native step limit) its execute display
-    and its estimating preview show native_steps_remaining, robocasa.speed_control and robocasa.step_economy extend it
-    with the stage speed fields and the step savings, and robocasa.carry_safety with the carry-safety rules and their
-    stage field."""
-    from ...robot.backends.robocasa.binding import get_robocasa_robot
-    from ...runtime.tools.plugins.robocasa import RoboCasaToolPort, make_robocasa_tools
-    settings = config.robocasa
-    cameras = get_robocasa_robot(config.backend.robot_model_id).camera_ids(
-        settings.cameras, legacy_navview_camera=settings.legacy_navview_camera)
-    report_texts = settings.legacy_observation_contract
-
-    def harness():
-        if owner is None:
-            raise RuntimeError('robocasa_tools_owner_not_bound')
-        return owner.harness
-
-    specs = make_robocasa_tools(RoboCasaToolPort.bind(harness), cameras=cameras,
-                                world_maps=settings.world_points, task_queries=settings.legacy_task_queries,
-                                report_texts=report_texts, stage_steps=settings.stage_step_receipts,
-                                step_limit=settings.horizon == "official",
-                                step_estimates=settings.preview_step_estimates,
-                                speed_control=settings.speed_control, step_economy=settings.step_economy,
-                                carry_safety=settings.carry_safety)
-    if settings.object_table:
-        from ...perception.external.robocasa_object_table import ObjectTableSettings, ObjectTableState, handle
-        from ...runtime.tools.plugins.robocasa_object_table import make_robocasa_object_table_tool
-        table = ObjectTableSettings(settings.sam_endpoint, settings.sam_timeout_s, settings.object_table_max_rows,
-                                    cameras)
-        state = ObjectTableState()
-        specs.append(make_robocasa_object_table_tool(
-            lambda arguments, correlation: handle(harness(), state, table, arguments, correlation), cameras=cameras,
-            report_texts=report_texts))
-    return specs
+    """兼容入口：委托给 RoboCasa 环境适配器构建其工具规格列表。"""
+    return list(get_adapter("robocasa").configured_tool_specs(config, owner))
 
 
 def _continuation_policy(config):
-    """The run's generic continuation turn (evaluation.episode.ContinuationPolicy), chosen once from its config.
-
-    RoboDojo keeps the historical text. A RoboCasa run receives the neutral text, which asserts nothing about the
-    task state, with the neutral recovery wording (no success, completion or termination rule), unless
-    robocasa.legacy_continuation (the technical-report condition) restores the v1 package's turn: the historical text
-    and the recovery advice without native-step budgets (that condition declares no native-step limit). A RoboColiseum
-    run always receives the G2 text, which asserts no task state, never the home reminder (G2 has no home-pose
-    completion rule)."""
-    if config.backend.environment == "robocoliseum":
-        return ContinuationPolicy(G2_CONTINUATION, home_reminder=False)
-    if config.backend.environment != "robocasa":
-        return ContinuationPolicy()
-    if config.robocasa.legacy_continuation:
-        return ContinuationPolicy(BENCHMARK_CONTINUATION, unbudgeted_recovery=True)
-    return ContinuationPolicy(NEUTRAL_CONTINUATION, neutral_recovery=True)
+    """委托给当前环境适配器返回本次运行的续写策略。"""
+    return get_adapter(config).continuation_policy(config)
 
 
 class Workbench(WorkbenchRoutes):
@@ -237,17 +182,10 @@ class Workbench(WorkbenchRoutes):
             # Refuse a backend/feature combination before any run state, robot or native process exists.
             backend_requirements(selected)
         self.config = selected
+        self._adapter = get_adapter(selected)
         run, features = selected.run, selected.features
-        if getattr(selected.robocoliseum, "submission_compliance", False) and not (resume or replay):
-            # robocoliseum.submission_compliance: no operation_memory record of an earlier episode may be read.
-            memory_root = Path(features.grasp_memory_dir).expanduser()
-            if memory_root.is_dir() and any(memory_root.iterdir()):
-                raise ValueError("submission_compliance_requires_fresh_grasp_memory: pass an empty per-episode "
-                                 "--grasp-memory-dir")
-        # robocoliseum.submission_compliance: how the actor's host file access is closed (sandbox, the launch-time
-        # host guard, which refuses here before any actor starts, or the recorded local waiver); manifest field.
-        from ...core.submission_host_guard import launch_record as submission_file_access
-        self.submission_file_access = None if replay else submission_file_access(selected)
+        launch_meta = self._adapter.validate_launch(selected, resume=resume, replay=replay)
+        self.submission_file_access = launch_meta.get("submission_file_access")
         task, gpu, seed, layout_id, max_actions = run.task, run.gpu, run.seed, run.layout_id, run.max_actions
         observation_profile = features.observation_profile
         actor_payload_profile, enable_wait = features.actor_payload_profile, features.enable_wait
@@ -266,12 +204,7 @@ class Workbench(WorkbenchRoutes):
                 "custom_text": manifest.get("task_notes"), "custom_source": manifest.get("task_notes_source"),
             }),
         } if resume or replay else None)
-        if resume and getattr(selected.robocoliseum, "submission_compliance", False):
-            # robocoliseum.submission_compliance: a resumed episode resends its archived notes unchecked by Config.
-            from ...core.submission_compliance import archived_notes_violations
-            names = archived_notes_violations(self.archived_task_notes)
-            if names:
-                raise ValueError("submission_compliance_forbids:" + ",".join(names))
+        self._adapter.validate_archived_notes(selected, self.archived_task_notes, resume=resume)
         self.archived_public_task_rules = manifest.get("public_task_rules") if resume or replay else None
         self.archived_instruction_override = manifest.get("task_instruction_override") if resume or replay else None
         self.completion_guidance = completion_guidance
@@ -281,8 +214,8 @@ class Workbench(WorkbenchRoutes):
         self.vision_compare = vision_compare
         self.observation_profile = observation_profile
         self.motion_review = motion_review
-        # What the backend declares its read-only queries disclose (robot/backends/factory.py backend_class).
-        self.query_disclosure = getattr(backend_class(selected.backend.environment), "query_disclosure", None)
+        # 后端声明的只读查询披露级别（robot/backends/factory.py facts）。
+        self.query_disclosure = backend_facts(selected.backend.environment).query_disclosure
         if resume and (manifest.get("observation_profile") not in ACTOR_PROFILES or
                        manifest.get("actor_information_policy") not in {actor_policy(observation_profile),
                            run_actor_policy(observation_profile, manifest.get("capabilities"), self.query_disclosure)}):
@@ -343,16 +276,18 @@ class Workbench(WorkbenchRoutes):
         self.visual_review_model = visual_review_model
         # Snapshot every local implementation module, including optional adapters,
         # so adding a module cannot silently omit it from run provenance.
-        source_paths = sorted(Path(__file__).parents[2].rglob("*.py"))
-        source_paths += [Path(__file__).parents[2] / "cortex/context/robodojo_task_rules.json",
-                         Path(__file__).parents[2] / "cortex/context/robocasa_task_rules_v2.json",
-                         Path(__file__).parents[2] / "cortex/context/task_instruction_overrides.json",
-                         Path(__file__).parents[2] / "cortex/session/codex_responses.json"]
-        self.source_hashes = {str(path.relative_to(Path(__file__).parents[2])): hashlib.sha256(path.read_bytes()).hexdigest()
+        package_root = Path(__file__).parents[2]
+        source_paths = sorted(package_root.rglob("*.py"))
+        source_paths += [package_root / "cortex/context/robodojo_task_rules.json",
+                         package_root / "cortex/context/robocasa_task_rules_v2.json",
+                         package_root / "cortex/context/task_instruction_overrides.json",
+                         package_root / "cortex/session/codex_responses.json",
+                         *self._adapter.extra_source_hash_paths(package_root)]
+        self.source_hashes = {str(path.relative_to(package_root)): hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in source_paths}
         self.source_ref = None
         if not replay:
-            sources = {name: (Path(__file__).parents[2] / name).read_text() for name in self.source_hashes}
+            sources = {name: (package_root / name).read_text() for name in self.source_hashes}
             self.source_ref = self.store.put_artifact(canonical(sources).encode(), "runtime_source", "application/json", "observer")
         self.robot = robot if robot is not None else create_backend(task=task, gpu_id=gpu, seed=seed, layout_id=layout_id, run_dir=self.root / "private" / "robot", observation_profile=observation_profile, tracking_guard=tracking_guard, joint_replan=joint_replan, config=self.config)
         actual_images = store_image_settings(self.store, self.config.images.to_dict())
@@ -361,16 +296,13 @@ class Workbench(WorkbenchRoutes):
         if not replay:
             memory_path = Path(self.config.features.grasp_memory_dir).expanduser().resolve()
             self.grasp_memory_store = Store(memory_path, self.identity)
-        from ...runtime.dispatch_accounting import harness_class  # robocoliseum.dispatch_accounting
-        harness_type, harness_extra = harness_class(self.config)
-        self.harness = harness_type(self.store, self.robot, max_actions, actor_payload_profile=actor_payload_profile, enable_wait=enable_wait,
+        self.harness = Harness(self.store, self.robot, max_actions, actor_payload_profile=actor_payload_profile, enable_wait=enable_wait,
                                observation_profile=observation_profile, motion_review=self.motion_review,
                                grasp_memory_store=self.grasp_memory_store, vision_compare=vision_compare, config=self.config,
-                               task_plan_required=True, tool_specs=configured_specs, **harness_extra)
+                               task_plan_required=True, tool_specs=configured_specs)
         from ...core.storage.frame_retention import install as install_storage  # storage.* (default off)
         install_storage(self.harness, self.config)
-        if self.config.backend.environment == 'robocoliseum':
-            self.robot.on_episode_end = self.harness._native_progress
+        self._adapter.bind_robot(self.robot, self.harness)
         if resume: self.harness.accepting=True  # Fresh environment generation; old unknown receipts remain immutable.
         self.session = create_session(self.config, self.root, self.store, self.harness.handle_tool,
                                       price_card=price_card, task_planning=self.harness.task_planning)
@@ -399,25 +331,6 @@ class Workbench(WorkbenchRoutes):
         self.controller = None
         self.loop = None
         self.closed = False
-
-    def _season2_task_text(self, rules_text):
-        """robocoliseum.forward_segments: (rules_text, prompt-record fields).
-
-        Default off; then rules_text is returned unchanged and no record field is added."""
-        rc = self.config.robocoliseum
-        records, parts = {}, []
-        if rc.forward_segments:
-            reader = getattr(self.robot, "public_task_segments", None)
-            segments = reader() if callable(reader) else None
-            records["public_task_segments"] = dict(segments=segments, delivered=bool(segments),
-                                                   source="genie36_params_segments")
-            if segments:
-                parts.append("Step descriptions sent by the simulator with this task (public authored text, in order; "
-                             "they describe the intended steps, not the scoring rules, and may leave out checked details):\n"
-                             + "\n".join(f"{index}. {text}" for index, text in enumerate(segments, 1)))
-        if parts:
-            rules_text = "\n".join(([rules_text] if rules_text else []) + parts)
-        return rules_text, records
 
     async def start(self, prompt, benchmark=False, task_notes=None, task_notes_source=None, wall_budget_s=None):
         if self.resume and hasattr(self, 'config'):
@@ -450,16 +363,10 @@ class Workbench(WorkbenchRoutes):
             self.terminal.thread_id=self.session.thread_id
             self.terminal._closed=True
             return
-        robocasa = self.config.backend.environment == "robocasa"
-        # A RoboCasa run states its own startup contract (cortex/context/robocasa_guidance.py), unless
-        # robocasa.legacy_observation_contract keeps the technical-report condition's frozen startup text: its
-        # observation contract with the shared ARX execution text, handoff policy and robot-information briefing.
-        robocasa_contract = robocasa and not self.config.robocasa.legacy_observation_contract
-        facts = backend_class(self.config.backend.environment)
-        # The default operation notes are ARX X5 notes: a backend that declares they do not apply to its robot
-        # (RoboCasa) withholds them and records why.
+        facts = backend_facts(self.config.backend.environment)
+        # 默认操作笔记仅适用于声明支持 ARX 操作笔记的后端；否则扣留并记录原因。
         notes_withheld = (not self.resume and benchmark and self.default_task_notes
-                          and not getattr(facts, "arx_operation_notes", True))
+                          and not facts.arx_operation_notes)
         notes = self.archived_task_notes if self.resume else resolve_task_notes(
             default_enabled=benchmark and self.default_task_notes and not notes_withheld,
             custom_text=task_notes, custom_source=task_notes_source,
@@ -473,18 +380,11 @@ class Workbench(WorkbenchRoutes):
         task_notes, task_notes_source = notes["text"], notes["source"]
         handoff = handoff_policy(self.config.features.airborne_handoff,
                                  handoff_preference=self.config.features.handoff_preference)
-        # The public task-rule catalogue and the instruction overrides are RoboDojo's; a backend declares whether they
-        # apply to its tasks (RoboCasa: no). A RoboCasa run lists its task's public success conditions instead when
-        # robocasa.public_task_rules is on (the frozen RoboCasa365 catalogue; a task without an entry is refused here,
-        # before the robot starts, as at launch).
-        robodojo_catalogues = benchmark and getattr(facts, "public_task_rules", True)
-        robocasa_rules = benchmark and robocasa and self.config.robocasa.public_task_rules
-        rules = (self.archived_public_task_rules if self.resume
-                 else public_task_rules(self.task) if robodojo_catalogues
-                 else robocasa_public_task_rules(self.task) if robocasa_rules else None)
-        instruction_override = (self.archived_instruction_override if self.resume
-                                else task_instruction_override(self.task, self.config.features.task_instruction_overrides)
-                                if robodojo_catalogues else None)
+        rules, instruction_override = (
+            (self.archived_public_task_rules, self.archived_instruction_override) if self.resume
+            else self._adapter.task_rules(self.task, self.config, benchmark=benchmark, facts=facts,
+                                          default_loader=public_task_rules)
+        )
         self.loop = asyncio.get_running_loop()
         self_briefing_at = self_briefing_task_text = None
         season2_records = {}
@@ -522,14 +422,11 @@ class Workbench(WorkbenchRoutes):
                 instruction = self.harness.latest.get("task_instruction")
                 if not instruction: raise ValueError("native_task_instruction_missing")
                 instruction, rules_text = apply_task_instruction_override(instruction, rules, instruction_override)
-                if self.config.backend.environment == 'robocoliseum':
-                    # Season II default-off task-text addition (public step descriptions).
-                    rules_text, season2_records = self._season2_task_text(rules_text)
-                # The RoboCasa contract does not say when or why the episode ends.
+                rules_text, season2_records = self._adapter.task_text(self.robot, self.config, rules_text)
                 prompt = (f"Complete the following native {self._benchmark_name()} task: {instruction}\n"
                           "Use permitted RGB, measured state and tools; inspect actual feedback. "
-                          + ("" if robocasa_contract else
-                             "The environment ends execution automatically on its terminal condition. ")
+                          + ("The environment ends execution automatically on its terminal condition. "
+                             if self._adapter.states_episode_terminal(self.config) else "")
                           + "Do not read simulator files or evaluator state.")
                 if rules_text:
                     prompt += "\n" + rules_text
@@ -612,82 +509,20 @@ class Workbench(WorkbenchRoutes):
             from ...robot.backends.factory import actor_harness_source
             source_root = None if self.config.features.sandbox_enabled else self.root / "private" / "actor-source"
             operation_memory = "operation_memory" not in self.config.features.disabled_tools
-            if robocasa:
-                from ...cortex.context import robocasa_guidance
-                settings = self.config.robocasa
-            if robocasa_contract:
-                # What the run publishes decides the contract text: the actor catalog after the worker's declarations.
-                catalog = {tool["name"]: tool for tool in self.harness.tool_registry.catalog(self.harness, role="actor")}
-                world_points = robocasa_guidance.world_point_tools(catalog)
-                observation_contract = robocasa_guidance.observation_contract(
-                    [camera["camera_id"] for camera in (self.harness.latest or {}).get("cameras") or ()],
-                    world_points=world_points, calibration=has_calibration(self.observation_profile))
-            elif robocasa:
-                # The technical-report condition's frozen contract, followed by the shared ARX sections below.
-                observation_contract = robocasa_guidance.REPORT_OBSERVATION_CONTRACT
-            else:
-                observation_contract = (DEPTH_INSTRUCTIONS if allows_depth(self.observation_profile) else
-                    CALIBRATED_OBSERVATION_INSTRUCTIONS if has_calibration(self.observation_profile)
-                    else LEGACY_OBSERVATION_INSTRUCTIONS)
-            # A backend with its own execution contract replaces the shared ARX sections (actor_instructions task /
-            # execution); the defaults keep the historical text.
-            contract, handoff_text = {}, handoff["text"]
-            if robocasa_contract:
-                # The RoboCasa execution contract replaces the ARX execution text; the single arm has no handoff policy.
-                contract = dict(task=robocasa_guidance.TASK_INSTRUCTIONS, execution=robocasa_guidance.EXECUTION_INSTRUCTIONS)
-                handoff_text = None
-            elif self.config.backend.environment == "robocoliseum":
-                from ...runtime.actions.robocoliseum import instructions as g2_instructions
-                execution_contract = g2_instructions()
-                if self.config.robocoliseum.chunk_dispatch:
-                    from ...robot.backends.robocoliseum.dispatch_budget import instructions as dispatch_instructions
-                    rc = self.config.robocoliseum
-                    execution_contract += "\n" + dispatch_instructions(
-                        rc.keepalive_hold_s if rc.keepalive_notice else 0., rc.keepalive_notice_version)
-                    if rc.inference_physics_note:  # robocoliseum.inference_physics_note: end of the dispatch paragraph
-                        from ...robot.backends.robocoliseum.dispatch_budget import physics_note
-                        execution_contract += " " + physics_note()
-                elif self.config.robocoliseum.inference_physics_note:
-                    from ...robot.backends.robocoliseum.dispatch_budget import physics_note
-                    execution_contract += "\n" + physics_note()
-                if self.config.robocoliseum.s2_manipulation_guidance:
-                    from ...robot.backends.robocoliseum.s2_guidance import instructions as s2_guidance_instructions
-                    execution_contract += "\n" + s2_guidance_instructions(
-                        self.config.robocoliseum.s2_manipulation_guidance_version)
-                if self.config.robocoliseum.program_run_libraries_note:
-                    from ...runtime.actions.robocoliseum import PROGRAM_RUN_LIBRARIES_NOTE
-                    execution_contract += "\n" + PROGRAM_RUN_LIBRARIES_NOTE
-                if self.config.robocoliseum.chassis_control:  # robocoliseum.chassis_control: robot_base_move rules
-                    from ...robot.backends.robocoliseum.embodiments.wbc import instructions as base_move_instructions
-                    execution_contract += "\n" + base_move_instructions(self.config.robocoliseum)
-                observation_contract = ("Formal RGB and robot proprioception are available. Depth and camera calibration "
-                    "are usable only where supplied in the same formal observation; missing fields remain unavailable. "
-                    "Metric queries return the calibrated reference frame, normally base_link, in metres. "
-                    "Neither segmentation nor depth provides hidden object state, contact truth or task scores.")
-                contract = dict(execution=execution_contract)
+            actor_ctx = self._adapter.build_actor_context(
+                self.harness, self.config, observation_profile=self.observation_profile,
+                handoff=handoff, rules_text=rules_text)
             # The backend decides whether its actor gets the Harness source (the Codex session mounts it at /harness
-            # under the same rule; the RoboCasa actor gets neither the mount nor a pointer: the source documents the
-            # ARX/RoboDojo tooling); the sandbox text names the package proxy only with
-            # features.sandbox_package_egress.
+            # under the same rule); the sandbox text names the package proxy only with features.sandbox_package_egress.
             harness_source = actor_harness_source(self.config.backend.environment)
             package_install = self.config.features.sandbox_package_egress
             # Under a compliance profile the operation memory is the episode's own (fresh per attempt).
             episode_memory = compliance_profile(self.config) is not None
-            instructions = actor_instructions(observation_contract, handoff_text, source_root=source_root,
-                operation_memory=operation_memory, harness_source=harness_source, package_install=package_install,
-                episode_memory=episode_memory, **contract)
-            if robocasa_contract and settings.guidance:
-                # With the public task rules listed in the task prompt the guidance adds its one check sentence, which
-                # names the camera images too (the rules state visible evidence).
-                instructions += "\n\n" + robocasa_guidance.guidance(
-                    request_limit=self.config.model.max_completed_responses,
-                    object_table="object_table" in world_points,
-                    world_points={"back_project_batch", "query_world_map", "robot_action target_px"} <= set(world_points),
-                    task_rules=bool(rules_text))
-            elif robocasa and settings.guidance:
-                # The technical-report condition's frozen guidance (it lists no public task rules: refused there).
-                instructions += "\n\n" + robocasa_guidance.report_guidance(
-                    request_limit=self.config.model.max_completed_responses, object_table=settings.object_table)
+            instructions = actor_instructions(actor_ctx.observation_contract, actor_ctx.handoff_text,
+                source_root=source_root, operation_memory=operation_memory, harness_source=harness_source,
+                package_install=package_install, episode_memory=episode_memory, **actor_ctx.contract_overrides)
+            if actor_ctx.instructions_suffix:
+                instructions += actor_ctx.instructions_suffix
             if self.visual_review_model and not {"vision_review", "operation_verify"}.intersection(self.config.features.disabled_tools):
                 from ...cortex.context.operation_verification import INSTRUCTIONS as verification_instructions
                 instructions += "\n" + verification_instructions.replace("operation_verify", "vision_review(evidence_mode='operation')")
@@ -719,25 +554,12 @@ class Workbench(WorkbenchRoutes):
                 robot_information = read_robot_information(
                     (self.harness.capabilities or {}).get("robot_model_id") or "unknown")
             self.store.set_state("runtime", "robot_information", robot_information)
-            # The RoboCasa contract delivers no robot-information briefing: this robot has no registered record (the
-            # record would only say so), and its trailing sentence names robot_information, calibration and
-            # geometry_image reads the run does not publish. The technical-report condition's frozen startup text keeps
-            # the briefing ahead of the harness instructions, as the v1 package sent it.
+            presented_info = (self.harness.actor_output.present(robot_information)
+                              if isinstance(self.harness, Harness) else robot_information)
+            instructions, briefing_order = self._adapter.startup_briefing(instructions, presented_info, self.config)
             self.store.event("robot_information.initialized", dict(
                 robot_id=robot_information.get("robot_id"), available=robot_information.get("available"),
-                section="default", order=(["harness_instructions", "task", "task_notes"] if robocasa_contract
-                                          else ["robot_information", "harness_instructions", "task", "task_notes"])))
-            if isinstance(self.harness, Harness):
-                robot_information = self.harness.actor_output.present(robot_information)
-            from ...robot.model.robot_information import robot_information_text
-            geometry_guidance = ("The original URDF is supplied above. Read its STL/GLB meshes from the native ZIP with client.artifact using resource_ref when you need surface geometry. "
-                                 if "urdf" in robot_information and robot_information.get('reference', {}).get('geometry', {}).get('resource_ref') else "")
-            if not robocasa_contract:
-                instructions = (robot_information_text(robot_information)
-                    + "\n\nHarness instructions\n" + instructions
-                    + "\n" + geometry_guidance
-                    + "Calibration, when available, is anchored to its observation, not a substitute for current measured motion. robot_information can repeat these inputs, calibration rereads the latest published camera/base calibration, and section=all returns the detailed physical reference. "
-                      "geometry_image is an optional illustrative drawing, not live visual evidence.")
+                section="default", order=briefing_order))
             # A recorded identity without a thread (empty native record) starts a fresh thread, as before.
             if self.resume and (self.previous_agent or {}).get("thread_id"):
                 self.harness.thread_id = await asyncio.to_thread(self.session.start, self.actor_tools(), instructions, self.previous_agent["thread_id"])
@@ -874,17 +696,7 @@ class Workbench(WorkbenchRoutes):
             if getattr(self, "grasp_memory_check", None) is not None:
                 # Compliant condition: the episode's grasp memory was checked absent or empty before it started.
                 manifest["grasp_memory_check"] = self.grasp_memory_check
-            if self.sequential_trial:
-                # Observer identity of a sequential trial (absent otherwise, so other manifests keep their key set).
-                run = self.config.run
-                manifest["trial_index"] = run.trial_index
-                manifest["trial_protocol"] = dict(protocol=self.config.robocasa.trial_protocol,
-                                                  trial_index=run.trial_index,
-                                                  inherited_artifact=run.inherited_artifact,
-                                                  inherited_artifact_sha256=run.inherited_artifact_sha256)
-            if getattr(self, "submission_file_access", None) is not None:
-                # robocoliseum.submission_compliance: how the actor's host file access was closed.
-                manifest["submission_file_access"] = self.submission_file_access
+            manifest.update(self._adapter.manifest_extensions(self))
             self.store.set_state("runtime", "identity", dict(self.identity))
             (self.root / "manifest.json").write_text(json.dumps(manifest, indent=2))
             self.store.event("run.started", {"manifest_ref": "manifest.json"}, {"thread_id": self.session.thread_id})
@@ -909,7 +721,7 @@ class Workbench(WorkbenchRoutes):
     def _benchmark_name(self):
         """The benchmark the native task prompt names, as the environment's backend declares it (RoboDojo, RoboCasa365,
         RoboColiseum)."""
-        return getattr(backend_class(self.config.backend.environment), "benchmark_name", "RoboDojo")
+        return backend_facts(self.config.backend.environment).benchmark_name
 
     # ---- agent session protocol, read tolerantly -------------------------------------------------------------
     # Sessions implement auriga.cortex.agents.base.AgentSession. Duck-typed, Codex-shaped sessions (test fakes,
