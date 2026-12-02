@@ -235,4 +235,9 @@ of the session-record check of the RoboDojo task recipes in the
 [submission compliance](../../design/robocoliseum-submission-compliance.md#without-the-sandbox) design and the
 [submission record](../../submission/robocoliseum-season2-984582cd.md#evaluated-code), and three comments
 (`ROBOCASA_COMPLIANCE_REQUIREMENTS` in `auriga/core/config.py`, the `backend_class` docstring in
-`auriga/robot/backends/factory.py` and one test comment).
+`auriga/robot/backends/factory.py` and one test comment). Two later commits change documentation (the RoboColiseum
+results report evaluation `984582cd` only) and add the archive-read mapping of retired text versions
+(`RETIRED_TEXT_VERSIONS` in `auriga/core/config.py`: a snapshot that recorded keepalive `v1` or guidance `v1`/`v2`
+with the feature off reads as the kept version). After them `tests.test_config`,
+`tests.test_robocoliseum_text_versions`, `tests.test_g2_tool_replay` and `tests.test_experiment_comparisons` (145
+tests, OK, 1 skipped) and `s2_identity_render.py` (131 renders identical to `59e0cb8`) were run again.

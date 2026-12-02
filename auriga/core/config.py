@@ -1247,6 +1247,28 @@ def _handoff_compat(value):
     return value
 
 
+# Text versions this tree no longer offers (review item 4.6): a snapshot written while the feature was off still
+# recorded the old default version, which selected no text, so an archive read maps it to the kept version. A retired
+# version recorded with the feature on selected text this tree does not have and stays refused (invalid_config_choice).
+# Entries: (switch, version key, retired versions, kept version), all in the robocoliseum section.
+RETIRED_TEXT_VERSIONS = (
+    ('keepalive_notice', 'keepalive_notice_version', ('v1',), 'v2'),
+    ('s2_manipulation_guidance', 's2_manipulation_guidance_version', ('v1', 'v2'), 'v3'),
+)
+
+
+def _retired_text_versions_compat(value):
+    """Map a retired text version recorded with its feature off to the kept version (archive reads only)."""
+    section = value.get('robocoliseum')
+    if not isinstance(section, dict):
+        return value
+    updated = dict(section)
+    for switch, key, retired, kept in RETIRED_TEXT_VERSIONS:
+        if updated.get(key) in retired and updated.get(switch) is not True:
+            updated[key] = kept
+    return value if updated == section else {**value, 'robocoliseum': updated}
+
+
 def _read_json(path):
     try:
         value = json.loads(Path(path).read_text())
@@ -1452,7 +1474,8 @@ class Config(Section):
         # Sections to_dict() omits at their defaults are merged back, so partial documents inherit them (e.g. the
         # Anthropic upstream of claude_code).
         defaults = cls.default_document()
-        return _construct(cls, _merge(defaults, _handoff_compat(value)), base=Path(base) if base else None)
+        value = _handoff_compat(_retired_text_versions_compat(value))
+        return _construct(cls, _merge(defaults, value), base=Path(base) if base else None)
 
     @classmethod
     def load(cls, path=None, *, environ=None, overrides=None):

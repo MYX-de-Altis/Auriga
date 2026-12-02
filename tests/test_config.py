@@ -1083,3 +1083,25 @@ class RoboColiseumSettingsEnvironmentTests(unittest.TestCase):
                                      'robocoliseum': {'contact_geometry': 'registered'}})
         with self.assertRaisesRegex(ConfigError, 'robocoliseum_settings_require_robocoliseum_backend'):
             selected.with_overrides({'backend': {'environment': 'robodojo'}})
+
+
+class RetiredTextVersionReadTests(unittest.TestCase):
+    """Archived snapshots that recorded a retired text version with its feature off still load (review item 4.6)."""
+
+    def _snapshot(self, **robocoliseum):
+        document = Config.from_dict({'backend': {'environment': 'robocoliseum'}}).to_dict()
+        document.setdefault('robocoliseum', {}).update(robocoliseum)
+        return document
+
+    def test_a_retired_version_with_the_feature_off_reads_as_the_kept_version(self):
+        config = Config.from_dict(self._snapshot(keepalive_notice=False, keepalive_notice_version='v1',
+                                                 s2_manipulation_guidance=False,
+                                                 s2_manipulation_guidance_version='v2'))
+        self.assertEqual(config.robocoliseum.keepalive_notice_version, 'v2')
+        self.assertEqual(config.robocoliseum.s2_manipulation_guidance_version, 'v3')
+
+    def test_a_retired_version_with_the_feature_on_is_refused(self):
+        with self.assertRaises(ConfigError):
+            Config.from_dict(self._snapshot(keepalive_notice=True, keepalive_notice_version='v1'))
+        with self.assertRaises(ConfigError):
+            Config.from_dict(self._snapshot(s2_manipulation_guidance=True, s2_manipulation_guidance_version='v1'))

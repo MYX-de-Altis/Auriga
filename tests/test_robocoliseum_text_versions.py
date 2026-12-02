@@ -26,12 +26,15 @@ class ConfigTests(unittest.TestCase):
                          config().robocoliseum)
 
     def test_versions_the_evaluation_never_used_are_refused(self):
-        for key, removed in (("keepalive_notice_version", ("v1", "v3")),
-                             ("s2_manipulation_guidance_version", ("v1", "v2", "v4"))):
+        # With the feature on, a removed version would select text this tree no longer has. (A snapshot that recorded
+        # a retired version with the feature off reads as the kept version: test_config RetiredTextVersionReadTests.)
+        for switch, key, removed in (("keepalive_notice", "keepalive_notice_version", ("v1", "v3")),
+                                     ("s2_manipulation_guidance", "s2_manipulation_guidance_version",
+                                      ("v1", "v2", "v4"))):
             for version in removed:
                 with self.subTest(key=key, version=version), self.assertRaisesRegex(
                         ConfigError, f"invalid_config_choice:RoboColiseumConfig.{key}"):
-                    config(**{key: version})
+                    config(**{switch: True, key: version})
 
 
 class KeepaliveNoticeTests(unittest.TestCase):
