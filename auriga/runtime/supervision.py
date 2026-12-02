@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 
-from ..robot.backends.robodojo.robot_process import GPU_OOM, declared_native_failure
+from ..robot.backends.process import GPU_OOM, declared_native_failure
 
 INACTIVITY_TIMEOUT_S = 1800
 INACTIVITY_REASON = "runtime_inactivity_timeout"

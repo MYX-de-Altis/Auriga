@@ -16,7 +16,7 @@ import re
 from types import MappingProxyType
 
 from ....core.observation_policy import LEGACY_ACTOR_PROFILE, compliance_profile
-from ..robodojo.robot_process import GPU_OOM, NativeEpisodeEnded, NativeFailure, RobotProcess
+from ..process import GPU_OOM, NativeEpisodeEnded, NativeFailure, RobotProcess
 from .binding import BENCHMARK_NAME, get_robocasa_robot
 from .termination import EPISODE_OVER_REFUSAL, NEUTRAL_REFUSAL, VERDICT_FILE, verdict_terminal
 from . import trial as trial_protocol

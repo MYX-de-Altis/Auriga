@@ -383,6 +383,18 @@ class RetentionUnitTests(unittest.TestCase):
         self.assertEqual(sorted(record["observation_id"] for record in self.store.states(ELISION_KIND)), ["held", "open"])
         self.assertEqual(retention.report["kept_evidence"], 3)
 
+    def test_custom_is_holding_callback_tracks_closure_without_perception_import(self):
+        import sys
+        # 验证 core/storage/frame_retention 的夹持跟踪不触发 perception 导入，且支持注入自定义判据。
+        custom = {"gripper": {"custom_closed": True}}
+        retention = self.retention(held_memory=lambda: {}, is_holding=lambda state: bool((state.get("gripper") or {}).get("custom_closed")))
+        frames = [self.obs("f1", b"A"), self.obs("f2", b"B", left=custom), self.obs("f3", b"C", left=custom)]
+        with mock.patch.dict(sys.modules, {"auriga.perception.external.held_perception": None}):
+            retention.action_finished("a1", [(name, index + 1) for index, name in enumerate(frames)])
+            retention.flush()
+        self.assertEqual(sorted(record["observation_id"] for record in self.store.states(ELISION_KIND)), ["f1", "f3"])
+        self.assertEqual(retention.report["kept_evidence"], 1)
+
     def test_unreadable_scene_evidence_fails_closed(self):
         retention = self.retention()
         progress = self.obs("p1", b"X")

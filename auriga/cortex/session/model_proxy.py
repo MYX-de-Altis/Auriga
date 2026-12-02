@@ -389,7 +389,7 @@ class RouteFailover:
     while its breaker says the primary is down; the routes before ``start`` begin as down), ``probe_interval_s``
     (while any route is down, a background probe of each down route every this many s; default 600), ``probe``
     (callable(url, headers) -> {"ok": True|False|None}; default: the Responses ping of
-    ``apps/robocoliseum_hosted/route_health.responses_probe`` with ``model`` and ``effort``) and ``retry_delay_cap_s``
+    ``cortex/session/route_probe.responses_probe`` with ``model`` and ``effort``) and ``retry_delay_cap_s``
     (upper bound of the wait before a same-route retry, so a long Retry-After does not delay the switch; default 5).
 
     A failure counts when it is a transport failure (connect, incomplete stream or response) or an HTTP status of
@@ -568,7 +568,7 @@ class RouteFailover:
                     self._switched(previous, index, "primary_probe_ok" if index == 0 else "route_probe_ok")
 
     def _responses_probe(self, url, headers):
-        from ...apps.robocoliseum_hosted.route_health import responses_probe
+        from .route_probe import responses_probe
         token = (headers.get("Authorization") or "").removeprefix("Bearer ")
         return responses_probe(url, token, self.model, self.effort, timeout_s=60.)
 

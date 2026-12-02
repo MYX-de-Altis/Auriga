@@ -48,6 +48,7 @@ changes a model-visible byte.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -57,6 +58,29 @@ ELISION_REASON = "progress_frame_not_exposed"
 _PIXEL_KEYS = (("rgb_ref", "rgb"), ("depth_ref", "depth"))
 _NOT_TERMINAL = frozenset(("action.accepted", "action.started", "action.progress",
                            "action.evidence_publication_failed"))
+# ARX X5 默认夹爪闭合判据（与 held_perception._holding 语义一致，避免 core -> perception 逆向依赖）
+_FULL_OPEN_M = 0.0888
+_OPEN_MARGIN_M = 0.004
+_EMPTY_CLOSED_M = 0.002
+_JAW_CLOSED_GOAL = 0.5
+
+
+def _finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _default_arm_holding(arm_state):
+    """默认夹爪夹持判据：已下达闭合目标且开口停在空闭与全开之间。"""
+    gripper = arm_state.get("gripper") if isinstance(arm_state, dict) else None
+    if not isinstance(gripper, dict):
+        return False
+    positions = gripper.get("position_m")
+    opening = float(sum(positions)) if isinstance(positions, list) and all(map(_finite_number, positions)) else None
+    goal = gripper.get("goal_normalized")
+    if opening is None or not (_finite_number(goal) and goal < _JAW_CLOSED_GOAL):
+        return False
+    min_opening = max(_EMPTY_CLOSED_M, float(goal) * _FULL_OPEN_M + _EMPTY_CLOSED_M)
+    return bool(min_opening < opening < _FULL_OPEN_M - _OPEN_MARGIN_M)
 
 
 def install(harness, config=None):
@@ -79,13 +103,14 @@ def install(harness, config=None):
 
 
 class ProgressFrameRetention:
-    def __init__(self, store, scene_root, *, latest=None, exclusive=None, held_memory=None):
+    def __init__(self, store, scene_root, *, latest=None, exclusive=None, held_memory=None, is_holding=None):
         self.store = store
         self.scene_root = Path(scene_root)
         self.scene_blobs = self.scene_root / "resolved_blobs"
         self.latest = latest
         self.exclusive = exclusive          # harness.robot_lock: no capture is published while pruning
         self.held_memory = held_memory      # features.held_perception: the tracker's memory, else None
+        self.is_holding = _default_arm_holding if is_holding is None else is_holding
         self.lock = threading.RLock()
         self._running = {}         # action_id -> [(observation_id, executed_steps)] (from events)
         self._pending = []         # [(action_id, [(observation_id, executed_steps)], kept ids)]
@@ -224,11 +249,10 @@ class ProgressFrameRetention:
                 return
 
     def _track_holding(self, identifier, bundle):
-        """Same streak rule as held_perception.track: the first holding frame of a streak is its closure."""
-        from ...perception.external.held_perception import _holding, _num
+        """跟踪每条手臂的连续夹持区间：区间首帧为闭合帧，必须保留。"""
         step = bundle.get("sim_step")
         held = self._held
-        if not _num(step) or (held["step"] is not None and step <= held["step"]):
+        if not _finite_number(step) or (held["step"] is not None and step <= held["step"]):
             return
         try:
             _, data = self.store.resolve_artifact(bundle["robot_state_ref"], allowed_scopes=("actor",))
@@ -240,7 +264,7 @@ class ProgressFrameRetention:
             state = arms.get(arm)
             if not isinstance(state, dict):
                 continue
-            holding = bool(_holding(state))
+            holding = bool(self.is_holding(state))
             if holding and not held["arms"].get(arm, False):
                 held["closures"].add(identifier)
             held["arms"][arm] = holding

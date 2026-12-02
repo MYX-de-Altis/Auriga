@@ -40,20 +40,20 @@ import json
 import logging
 import threading
 import time
-import urllib.error
-import urllib.request
+
+from ...cortex.session.route_probe import (
+    PROBE_PROMPT,
+    PROBE_USER_AGENT,
+    _FAILED,
+    _FINISHED,
+    _OPENER,
+    _PRODUCING,
+    _ROUTE_FAILURE_STATUS,
+    responses_probe,
+)
 
 LOG = logging.getLogger("auriga.robocoliseum_hosted")
 PAUSE_EXIT_CODE = 3
-PROBE_PROMPT = "Route health check. Reply with the single word OK."
-# Event types of a model that is producing output (the probe stops reading there) and of a finished response.
-_PRODUCING = ("response.output_item.", "response.output_text.", "response.reasoning", "response.content_part.",
-              "response.reasoning_summary")
-_FINISHED = ("response.completed", "response.incomplete", "response.done")
-_FAILED = ("response.failed", "error")
-# HTTP statuses that mean the route cannot serve this model (as opposed to rejecting the probe's request shape or
-# rate limiting it: 429 is inconclusive).
-_ROUTE_FAILURE_STATUS = (401, 403, 404, 408)
 # Episode run-state events (runtime/model_requests.last_event.kind) that report model transport trouble.
 EPISODE_TROUBLE_EVENTS = frozenset({
     "model_request_transport_error", "model_request_retry", "model_transport_recovery_scheduled",
@@ -61,71 +61,6 @@ EPISODE_TROUBLE_EVENTS = frozenset({
 # Episode run-state events that show the route serving the episode's model (a streamed answer arrived).
 EPISODE_SUCCESS_EVENTS = frozenset({"model_call_completed", "model_response_first_byte",
                                     "model_response_terminal_received"})
-# The episodes' model proxy (cortex/session/model_proxy.py) uses http.client directly: no environment proxy.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-# Some relays refuse urllib's default User-Agent (Python-urllib/3.x) with HTTP 403 while serving the episodes' own
-# client: a probe sent with it would report a healthy route as down.
-PROBE_USER_AGENT = "auriga-route-probe/1"
-
-
-def responses_probe(base_url, api_key, model, effort, timeout_s=90.):
-    """One streamed Responses request on the episodes' route; returns the result record (never raises)."""
-    started = time.monotonic()
-    body = {"model": model, "instructions": "Answer briefly.", "stream": True, "store": False,
-            "input": [{"role": "user", "content": [{"type": "input_text", "text": PROBE_PROMPT}]}]}
-    if effort and effort != "none":
-        body["reasoning"] = {"effort": effort}
-    request = urllib.request.Request(base_url.rstrip("/") + "/responses", data=json.dumps(body).encode(),
-                                     method="POST", headers={"Authorization": "Bearer " + api_key,
-                                                             "Content-Type": "application/json",
-                                                             "Accept": "text/event-stream",
-                                                             "User-Agent": PROBE_USER_AGENT})
-    result = {"ok": False, "http_status": None, "error": None, "event": None}
-    try:
-        with _OPENER.open(request, timeout=timeout_s) as response:
-            result["http_status"] = response.status
-            while True:
-                if time.monotonic() - started > timeout_s:
-                    result["error"] = "probe_timeout"
-                    break
-                line = response.readline()
-                if not line:
-                    result["error"] = "stream_ended_without_output"
-                    break
-                line = line.strip()
-                if not line.startswith(b"data:"):
-                    continue
-                data = line[5:].strip()
-                if data == b"[DONE]":
-                    result["error"] = "stream_ended_without_output"
-                    break
-                try:
-                    kind = json.loads(data).get("type")
-                except (ValueError, AttributeError):
-                    continue
-                if not isinstance(kind, str):
-                    continue
-                if kind in _FAILED:
-                    result.update(event=kind, error="response_failed")
-                    break
-                if kind.startswith(_PRODUCING) or kind in _FINISHED:
-                    result.update(ok=True, event=kind)
-                    break
-    except urllib.error.HTTPError as error:
-        result["http_status"] = error.code
-        result["error"] = "http_status"
-        if error.code in (400, 422):
-            result["ok"] = None  # the endpoint refused this request shape: says nothing about the route
-        elif error.code < 500 and error.code not in _ROUTE_FAILURE_STATUS:
-            result["ok"] = None
-    except TimeoutError:
-        result["error"] = "probe_timeout"
-    except (OSError, ValueError) as error:  # URLError, connection reset, invalid URL
-        result["error"] = type(getattr(error, "reason", None) or error).__name__
-    result["seconds"] = round(time.monotonic() - started, 3)
-    return result
 
 
 def episode_model_requests(policy_dir):

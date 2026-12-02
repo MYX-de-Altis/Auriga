@@ -9,7 +9,7 @@ import threading
 import time
 
 from ....core.contracts import new_id, utc_now
-from ..robodojo.robot_process import GPU_OOM
+from ..process import GPU_OOM
 from .contract import (ACTION_TYPE, CAMERAS, CHASSIS_UNAVAILABLE_REASON, DEFAULT_OPTIONS, FRAME, MAX_HORIZON, ROBOT, TCP,
                        options, require_supported_controls, row_command, validate_action, validate_command)
 from .kinematics import VendorKinematics, preview, residual, validate_joint_route
