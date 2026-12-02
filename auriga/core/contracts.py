@@ -1,5 +1,6 @@
 """Shared v0.1 trust-boundary checks; unsupported motion stays unsupported."""
 
+from copy import deepcopy
 import hashlib
 import json
 import math
@@ -16,6 +17,192 @@ OBSERVATION_PROFILES = (
     "rgb_proprio_v1", "rgb_proprio_calibrated_v1", "rgbd_proprio_calibrated_v1",
     "rgb_proprio_calibrated_synthetic_v1",
 )
+
+# RoboColiseum 纯数据动作契约常量（单一真相源，由 robot.backends.robocoliseum.contract 向下复用）。
+ROBOCOLISEUM_FRAME = "base_link"
+ROBOCOLISEUM_TCP = "G2_omnipicker/native-eef"
+ROBOCOLISEUM_ACTION_TYPE = "RoboColiseumAction"
+ROBOCOLISEUM_CHASSIS_UNAVAILABLE_REASON = "g2_chassis_control_unverified"
+ROBOCOLISEUM_MAX_HORIZON = 256
+ROBOCOLISEUM_GRIPPER_MIN_RAD = -.785
+ROBOCOLISEUM_DEFAULT_OPTIONS = {
+    "position_tolerance_m": .01,
+    "orientation_tolerance_rad": math.radians(5),
+    "joint_tolerance_rad": .02,
+    "max_joint_step_rad": .15,
+    "ik_iterations": 60,
+    "gripper_tolerance_rad": None,
+    "max_settle_rows": 0,
+}
+
+
+def validate_robocoliseum_vector(value, size, name):
+    if (not isinstance(value, (list, tuple)) or len(value) != size
+            or any(type(x) not in (int, float) or not math.isfinite(x) for x in value)):
+        raise ValueError("invalid_g2_" + name)
+    return [float(x) for x in value]
+
+
+def validate_robocoliseum_options(arguments):
+    result = {name: arguments.get(name, default) for name, default in ROBOCOLISEUM_DEFAULT_OPTIONS.items()}
+    for name in ROBOCOLISEUM_DEFAULT_OPTIONS.keys() - {"ik_iterations", "max_settle_rows"}:
+        value = result[name]
+        if name == 'gripper_tolerance_rad' and value is None:
+            continue
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError("invalid_g2_" + name)
+    if type(result["ik_iterations"]) is not int or not 1 <= result["ik_iterations"] <= 1000:
+        raise ValueError("invalid_g2_ik_iterations")
+    if type(result['max_settle_rows']) is not int or not 0 <= result['max_settle_rows'] < ROBOCOLISEUM_MAX_HORIZON:
+        raise ValueError('invalid_g2_max_settle_rows')
+    return result
+
+
+def _robocoliseum_spec_body_sizes(spec):
+    sizes = {}
+    if spec.waist_joints:
+        sizes["waist"] = len(spec.waist_joints)
+    if spec.head_joints:
+        sizes["head"] = len(spec.head_joints)
+    if spec.chassis:
+        sizes["wheels"] = 3
+    return sizes
+
+
+def _validate_robocoliseum_spec_command(command, spec):
+    """按具身契约/spec 校验 RoboColiseum 动作命令字段与维度。"""
+    required = {"left_arm", "right_arm", "left_effector", "right_effector"}
+    sizes = _robocoliseum_spec_body_sizes(spec)
+    if isinstance(command, dict):
+        for name in ("waist", "head", "wheels"):
+            if name in command and name not in sizes:
+                raise ValueError("g2_" + name + "_not_on_this_robot")
+    if not isinstance(command, dict) or not required <= command.keys() or command.keys() - required - set(sizes):
+        raise ValueError("invalid_g2_command_fields")
+    clean = deepcopy(command)
+    horizon = None
+    kinds, frames = set(), set()
+    for name in ("left_arm", "right_arm"):
+        block = clean[name]
+        if not isinstance(block, dict) or set(block) - {"kind", "base_link", "values"}:
+            raise ValueError("invalid_g2_arm_fields")
+        kind, frame = block.get("kind"), block.get("base_link", ROBOCOLISEUM_FRAME)
+        if kind not in ("JOINT_ABS", "EEF_ABS") or frame not in (ROBOCOLISEUM_FRAME, "arm_base_link"):
+            raise ValueError("invalid_g2_arm_kind_or_frame")
+        rows = block.get("values")
+        if not isinstance(rows, list) or not 1 <= len(rows) <= ROBOCOLISEUM_MAX_HORIZON:
+            raise ValueError("invalid_g2_horizon")
+        if horizon is not None and len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        horizon = len(rows)
+        block["values"] = [validate_robocoliseum_vector(row, spec.arm_dof if kind == "JOINT_ABS" else 7, name) for row in rows]
+        if kind == "EEF_ABS" and any(abs(sum(x*x for x in row[3:]) - 1) > 1e-4 for row in rows):
+            raise ValueError("g2_quaternion_must_be_unit_xyzw")
+        block["base_link"] = frame
+        kinds.add(kind)
+        frames.add(frame)
+    if len(kinds) != 1 or ("EEF_ABS" in kinds and len(frames) != 1):
+        raise ValueError("g2_dual_arm_kind_or_frame_mismatch")
+    for name in ("left_effector", "right_effector"):
+        rows = clean[name]
+        if not isinstance(rows, list) or len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        clean[name] = [validate_robocoliseum_vector(row, 1, name) for row in rows]
+        if any(not ROBOCOLISEUM_GRIPPER_MIN_RAD <= row[0] <= 0 for row in rows):
+            raise ValueError("g2_gripper_target_out_of_range")
+    for name, size in sizes.items():
+        if name not in clean:
+            continue
+        block = clean[name]
+        kind = "POSE_DELTA" if name == "wheels" else "JOINT_ABS"
+        if not isinstance(block, dict) or set(block) - {"kind", "values"} or block.get("kind", kind) != kind:
+            raise ValueError("invalid_g2_" + name)
+        rows = block.get("values")
+        if not isinstance(rows, list) or len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        block["kind"] = kind
+        block["values"] = [validate_robocoliseum_vector(row, size, name) for row in rows]
+    return clean
+
+
+def validate_robocoliseum_command(command, spec=None):
+    """校验并返回规范化的 RoboColiseum 命令深拷贝；spec 为空时按默认 G2 规格校验。"""
+    if spec is not None:
+        return _validate_robocoliseum_spec_command(command, spec)
+    required = {"left_arm", "right_arm", "left_effector", "right_effector"}
+    if not isinstance(command, dict) or not required <= command.keys() or command.keys() - required - {"waist", "head", "wheels"}:
+        raise ValueError("invalid_g2_command_fields")
+    clean = deepcopy(command)
+    horizon = None
+    kinds, frames = set(), set()
+    for name in ("left_arm", "right_arm"):
+        block = clean[name]
+        if not isinstance(block, dict) or set(block) - {"kind", "base_link", "values"}:
+            raise ValueError("invalid_g2_arm_fields")
+        kind, frame = block.get("kind"), block.get("base_link", ROBOCOLISEUM_FRAME)
+        if kind not in ("JOINT_ABS", "EEF_ABS") or frame not in (ROBOCOLISEUM_FRAME, "arm_base_link"):
+            raise ValueError("invalid_g2_arm_kind_or_frame")
+        rows = block.get("values")
+        if not isinstance(rows, list) or not 1 <= len(rows) <= ROBOCOLISEUM_MAX_HORIZON:
+            raise ValueError("invalid_g2_horizon")
+        if horizon is not None and len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        horizon = len(rows)
+        block["values"] = [validate_robocoliseum_vector(row, 7, name) for row in rows]
+        if kind == "EEF_ABS" and any(abs(sum(x*x for x in row[3:]) - 1) > 1e-4 for row in rows):
+            raise ValueError("g2_quaternion_must_be_unit_xyzw")
+        block["base_link"] = frame
+        kinds.add(kind)
+        frames.add(frame)
+    if len(kinds) != 1 or ("EEF_ABS" in kinds and len(frames) != 1):
+        raise ValueError("g2_dual_arm_kind_or_frame_mismatch")
+    for name in ("left_effector", "right_effector"):
+        rows = clean[name]
+        if not isinstance(rows, list) or len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        clean[name] = [validate_robocoliseum_vector(row, 1, name) for row in rows]
+        if any(not ROBOCOLISEUM_GRIPPER_MIN_RAD <= row[0] <= 0 for row in rows):
+            raise ValueError("g2_gripper_target_out_of_range")
+    for name, size in (("waist", 5), ("head", 3), ("wheels", 3)):
+        if name not in clean:
+            continue
+        block = clean[name]
+        kind = "POSE_DELTA" if name == "wheels" else "JOINT_ABS"
+        if not isinstance(block, dict) or set(block) - {"kind", "values"} or block.get("kind", kind) != kind:
+            raise ValueError("invalid_g2_" + name)
+        rows = block.get("values")
+        if not isinstance(rows, list) or len(rows) != horizon:
+            raise ValueError("g2_row_count_mismatch")
+        block["kind"] = kind
+        block["values"] = [validate_robocoliseum_vector(row, size, name) for row in rows]
+    return clean
+
+
+def require_robocoliseum_controls(command, chassis=False):
+    """校验命令所使用的控制端口是否受当前能力支持（默认拒绝 wheels）。"""
+    if "wheels" in command and not chassis:
+        raise ValueError(ROBOCOLISEUM_CHASSIS_UNAVAILABLE_REASON)
+    return command
+
+
+def validate_robocoliseum_action(action, spec=None, chassis=False):
+    """校验 RoboColiseumAction 动作信封、参数选项与底层命令。"""
+    if not isinstance(action, dict) or action.get("type") != ROBOCOLISEUM_ACTION_TYPE:
+        raise ValueError("unsupported_g2_action_type")
+    for field in ("action_id", "based_on_observation_id"):
+        if not isinstance(action.get(field), str) or not action[field]:
+            raise ValueError("missing_" + field)
+    if action.get("mode") != "absolute" or action.get("frame_id") != ROBOCOLISEUM_FRAME or action.get("tcp_config_id") != ROBOCOLISEUM_TCP:
+        raise ValueError("unsupported_g2_frame_tcp_or_mode")
+    timeout = action.get("timeout_s")
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("invalid_g2_timeout_s")
+    validate_robocoliseum_options(action)
+    if chassis:
+        return require_robocoliseum_controls(validate_robocoliseum_command(action.get("command"), spec), chassis=True)
+    if spec is not None:
+        return require_robocoliseum_controls(validate_robocoliseum_command(action.get("command"), spec))
+    return require_robocoliseum_controls(validate_robocoliseum_command(action.get("command")))
 
 
 def validate_arm_queue_action(action, capabilities=None):
@@ -149,15 +336,14 @@ def validate_action(value, identity, observation_id, capabilities):
         profile = (capabilities.get("robocoliseum_action") or {}).get("embodiment_profile")
         if profile is None and capabilities.get("robot_model_id") not in {"G2_omnipicker", "G2_omnipicker_scoop"}:
             raise ValueError("unsupported_capability:robocoliseum_action")
-        from ..robot.backends.robocoliseum.contract import validate_action as validate_g2
         if (capabilities.get("body_control") or {}).get("chassis") is True:
             # robocoliseum.chassis_control (Season II wbc robot, profile g2_crsb_90d): the backend admits wheels.
-            validate_g2(value, chassis=True)
+            validate_robocoliseum_action(value, chassis=True)
         elif profile is None:
-            validate_g2(value)
+            validate_robocoliseum_action(value)
         else:
-            from ..robot.backends.robocoliseum.embodiments import spec as embodiment_spec
-            validate_g2(value, spec=embodiment_spec(profile))
+            from .robocoliseum_schema import resolve_embodiment_contract
+            validate_robocoliseum_action(value, spec=resolve_embodiment_contract(profile))
         return value
     if value.get("type") == "BatchAction":
         from ..robot.motion.batch_contract import validate_batch_action

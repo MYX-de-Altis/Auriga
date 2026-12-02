@@ -12,6 +12,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from ...core.public_task_rules import load_robocasa_public_task_rules
+
 
 CATALOG_PATH = Path(__file__).with_name("robodojo_task_rules.json")
 ROBOCASA_CATALOG_PATH = Path(__file__).with_name("robocasa_task_rules_v2.json")
@@ -56,20 +58,4 @@ def robocasa_public_task_rules(task):
     commit and the fixture models the rules were checked against) and the task's source lines (``source_lines``,
     ``<file>:<lines> (what)``); none of these reach the actor. A task without an entry is refused
     (``robocasa_public_task_rules_unavailable:<task>``): the switch never runs a task without its rules."""
-    data = ROBOCASA_CATALOG_PATH.read_bytes()
-    document = json.loads(data)
-    entry = document["tasks"].get(task) if isinstance(task, str) else None
-    if entry is None:
-        raise ValueError(f"robocasa_public_task_rules_unavailable:{task}: the RoboCasa365 task-rule catalogue "
-                         "documents no such task; run a task it documents or set robocasa.public_task_rules=false")
-    rules, heading, source = entry.get("public_rules"), document.get("heading"), entry.get("source")
-    if (not isinstance(rules, list) or not rules
-            or any(not isinstance(rule, str) or not rule.strip() or "\n" in rule for rule in rules)
-            or not isinstance(heading, str) or not heading.strip() or "\n" in heading
-            or not isinstance(source, list) or not source
-            or any(not isinstance(line, str) or not line.startswith("robocasa/") for line in source)):
-        raise ValueError("invalid_public_task_rules_catalog:" + task)
-    return dict(task=task, catalog="robocasa365", version=document["version"],
-                catalog_sha256=hashlib.sha256(data).hexdigest(), status="documented",
-                derived_from=document["derived_from"], source_lines=source, public_rules=rules,
-                text=heading + "\n" + "\n".join("- " + rule for rule in rules))
+    return load_robocasa_public_task_rules(task, catalog_path=ROBOCASA_CATALOG_PATH)

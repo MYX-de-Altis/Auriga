@@ -4,13 +4,25 @@ Arm poses use metres and xyzw quaternions; joint and gripper coordinates are
 radians. These are native flange targets, never ARX grasp-centre coordinates.
 """
 from copy import deepcopy
-import math
+
+from ....core.contracts import (
+    ROBOCOLISEUM_ACTION_TYPE as ACTION_TYPE,
+    ROBOCOLISEUM_CHASSIS_UNAVAILABLE_REASON as CHASSIS_UNAVAILABLE_REASON,
+    ROBOCOLISEUM_DEFAULT_OPTIONS as DEFAULT_OPTIONS,
+    ROBOCOLISEUM_FRAME as FRAME,
+    ROBOCOLISEUM_GRIPPER_MIN_RAD as GRIPPER_MIN_RAD,
+    ROBOCOLISEUM_MAX_HORIZON as MAX_HORIZON,
+    ROBOCOLISEUM_TCP as TCP,
+    _robocoliseum_spec_body_sizes as _spec_body_sizes,
+    _validate_robocoliseum_spec_command as _validate_spec_command,
+    require_robocoliseum_controls as require_supported_controls,
+    validate_robocoliseum_action as validate_action,
+    validate_robocoliseum_command as validate_command,
+    validate_robocoliseum_options as options,
+    validate_robocoliseum_vector as vector,
+)
 
 ROBOT = "G2_omnipicker"
-FRAME = "base_link"
-TCP = "G2_omnipicker/native-eef"
-ACTION_TYPE = "RoboColiseumAction"
-CHASSIS_UNAVAILABLE_REASON = "g2_chassis_control_unverified"
 # robocoliseum.chassis_control only: the wheels field text of the robot_action command schema.
 CHASSIS_WHEELS_DESCRIPTION = (
     "Base move [forward_m, left_m, yaw_rad]: one pose delta relative to the base pose at the start of this chunk, in "
@@ -21,17 +33,6 @@ CHASSIS_WHEELS_DESCRIPTION = (
     "wheels keeps the base at its last commanded pose. Base_link coordinates from before a move refer to the old "
     "base pose. robot_base_move builds this chunk for you.")
 CAMERAS = ("head", "hand_left", "hand_right")
-MAX_HORIZON = 256
-GRIPPER_MIN_RAD = -.785
-DEFAULT_OPTIONS = {
-    "position_tolerance_m": .01,
-    "orientation_tolerance_rad": math.radians(5),
-    "joint_tolerance_rad": .02,
-    "max_joint_step_rad": .15,
-    "ik_iterations": 60,
-    "gripper_tolerance_rad": None,
-    "max_settle_rows": 0,
-}
 
 
 def wait_definition(default_timeout_s, description):
@@ -154,186 +155,6 @@ def _spec_command_schema(spec):
                            properties=dict(kind=dict(type="string", const=kind, default=kind), values=_rows(size)))
     return dict(type="object", additionalProperties=False,
                 required=["left_arm", "right_arm", "left_effector", "right_effector"], properties=props)
-
-
-def vector(value, size, name):
-    if (not isinstance(value, (list, tuple)) or len(value) != size
-            or any(type(x) not in (int, float) or not math.isfinite(x) for x in value)):
-        raise ValueError("invalid_g2_" + name)
-    return [float(x) for x in value]
-
-
-def options(arguments):
-    result = {name: arguments.get(name, default) for name, default in DEFAULT_OPTIONS.items()}
-    for name in DEFAULT_OPTIONS.keys() - {"ik_iterations", "max_settle_rows"}:
-        value = result[name]
-        if name == 'gripper_tolerance_rad' and value is None:
-            continue
-        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
-            raise ValueError("invalid_g2_" + name)
-    if type(result["ik_iterations"]) is not int or not 1 <= result["ik_iterations"] <= 1000:
-        raise ValueError("invalid_g2_ik_iterations")
-    if type(result['max_settle_rows']) is not int or not 0 <= result['max_settle_rows'] < MAX_HORIZON:
-        raise ValueError('invalid_g2_max_settle_rows')
-    return result
-
-
-def validate_command(command, spec=None):
-    """Clean copy of a native command; ``spec`` (EmbodimentSpec) sizes rows and body fields."""
-    if spec is not None:
-        return _validate_spec_command(command, spec)
-    required = {"left_arm", "right_arm", "left_effector", "right_effector"}
-    if not isinstance(command, dict) or not required <= command.keys() or command.keys() - required - {"waist", "head", "wheels"}:
-        raise ValueError("invalid_g2_command_fields")
-    clean = deepcopy(command)
-    horizon = None
-    kinds, frames = set(), set()
-    for name in ("left_arm", "right_arm"):
-        block = clean[name]
-        if not isinstance(block, dict) or set(block) - {"kind", "base_link", "values"}:
-            raise ValueError("invalid_g2_arm_fields")
-        kind, frame = block.get("kind"), block.get("base_link", FRAME)
-        if kind not in ("JOINT_ABS", "EEF_ABS") or frame not in (FRAME, "arm_base_link"):
-            raise ValueError("invalid_g2_arm_kind_or_frame")
-        rows = block.get("values")
-        if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_HORIZON:
-            raise ValueError("invalid_g2_horizon")
-        if horizon is not None and len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        horizon = len(rows)
-        block["values"] = [vector(row, 7, name) for row in rows]
-        if kind == "EEF_ABS" and any(abs(sum(x*x for x in row[3:]) - 1) > 1e-4 for row in rows):
-            raise ValueError("g2_quaternion_must_be_unit_xyzw")
-        block["base_link"] = frame
-        kinds.add(kind)
-        frames.add(frame)
-    if len(kinds) != 1 or ("EEF_ABS" in kinds and len(frames) != 1):
-        raise ValueError("g2_dual_arm_kind_or_frame_mismatch")
-    for name in ("left_effector", "right_effector"):
-        rows = clean[name]
-        if not isinstance(rows, list) or len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        clean[name] = [vector(row, 1, name) for row in rows]
-        if any(not GRIPPER_MIN_RAD <= row[0] <= 0 for row in rows):
-            raise ValueError("g2_gripper_target_out_of_range")
-    for name, size in (("waist", 5), ("head", 3), ("wheels", 3)):
-        if name not in clean:
-            continue
-        block = clean[name]
-        kind = "POSE_DELTA" if name == "wheels" else "JOINT_ABS"
-        if not isinstance(block, dict) or set(block) - {"kind", "values"} or block.get("kind", kind) != kind:
-            raise ValueError("invalid_g2_" + name)
-        rows = block.get("values")
-        if not isinstance(rows, list) or len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        block["kind"] = kind
-        block["values"] = [vector(row, size, name) for row in rows]
-    return clean
-
-
-def _spec_body_sizes(spec):
-    sizes = {}
-    if spec.waist_joints:
-        sizes["waist"] = len(spec.waist_joints)
-    if spec.head_joints:
-        sizes["head"] = len(spec.head_joints)
-    if spec.chassis:
-        sizes["wheels"] = 3
-    return sizes
-
-
-def _validate_spec_command(command, spec):
-    """validate_command for an EmbodimentSpec: JOINT_ABS rows have arm_dof values, EEF_ABS rows 7;
-    a body field the robot lacks is rejected as g2_<field>_not_on_this_robot."""
-    required = {"left_arm", "right_arm", "left_effector", "right_effector"}
-    sizes = _spec_body_sizes(spec)
-    if isinstance(command, dict):
-        for name in ("waist", "head", "wheels"):
-            if name in command and name not in sizes:
-                raise ValueError("g2_" + name + "_not_on_this_robot")
-    if not isinstance(command, dict) or not required <= command.keys() or command.keys() - required - set(sizes):
-        raise ValueError("invalid_g2_command_fields")
-    clean = deepcopy(command)
-    horizon = None
-    kinds, frames = set(), set()
-    for name in ("left_arm", "right_arm"):
-        block = clean[name]
-        if not isinstance(block, dict) or set(block) - {"kind", "base_link", "values"}:
-            raise ValueError("invalid_g2_arm_fields")
-        kind, frame = block.get("kind"), block.get("base_link", FRAME)
-        if kind not in ("JOINT_ABS", "EEF_ABS") or frame not in (FRAME, "arm_base_link"):
-            raise ValueError("invalid_g2_arm_kind_or_frame")
-        rows = block.get("values")
-        if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_HORIZON:
-            raise ValueError("invalid_g2_horizon")
-        if horizon is not None and len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        horizon = len(rows)
-        block["values"] = [vector(row, spec.arm_dof if kind == "JOINT_ABS" else 7, name) for row in rows]
-        if kind == "EEF_ABS" and any(abs(sum(x*x for x in row[3:]) - 1) > 1e-4 for row in rows):
-            raise ValueError("g2_quaternion_must_be_unit_xyzw")
-        block["base_link"] = frame
-        kinds.add(kind)
-        frames.add(frame)
-    if len(kinds) != 1 or ("EEF_ABS" in kinds and len(frames) != 1):
-        raise ValueError("g2_dual_arm_kind_or_frame_mismatch")
-    for name in ("left_effector", "right_effector"):
-        rows = clean[name]
-        if not isinstance(rows, list) or len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        clean[name] = [vector(row, 1, name) for row in rows]
-        if any(not GRIPPER_MIN_RAD <= row[0] <= 0 for row in rows):
-            raise ValueError("g2_gripper_target_out_of_range")
-    for name, size in sizes.items():
-        if name not in clean:
-            continue
-        block = clean[name]
-        kind = "POSE_DELTA" if name == "wheels" else "JOINT_ABS"
-        if not isinstance(block, dict) or set(block) - {"kind", "values"} or block.get("kind", kind) != kind:
-            raise ValueError("invalid_g2_" + name)
-        rows = block.get("values")
-        if not isinstance(rows, list) or len(rows) != horizon:
-            raise ValueError("g2_row_count_mismatch")
-        block["kind"] = kind
-        block["values"] = [vector(row, size, name) for row in rows]
-    return clean
-
-
-def validate_action(action, spec=None, chassis=False):
-    if not isinstance(action, dict) or action.get("type") != ACTION_TYPE:
-        raise ValueError("unsupported_g2_action_type")
-    for field in ("action_id", "based_on_observation_id"):
-        if not isinstance(action.get(field), str) or not action[field]:
-            raise ValueError("missing_" + field)
-    if action.get("mode") != "absolute" or action.get("frame_id") != FRAME or action.get("tcp_config_id") != TCP:
-        raise ValueError("unsupported_g2_frame_tcp_or_mode")
-    timeout = action.get("timeout_s")
-    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("invalid_g2_timeout_s")
-    options(action)
-    if chassis:  # robocoliseum.chassis_control (Season II wbc robot)
-        return require_supported_controls(validate_command(action.get("command"), spec), chassis=True)
-    if spec is not None:
-        return require_supported_controls(validate_command(action.get("command"), spec))
-    return require_supported_controls(validate_command(action.get("command")))
-
-
-def require_supported_controls(command, chassis=False):
-    """Keep wire syntax separate from confirmed native execution capabilities.
-
-The current G2 binding supplies arm/body limits but no proof that the native
-wheelParking controller and its feedback are initialized. Chassis reference
-coordinates, robot joint presence, caller flags and nominal USD geometry cannot
-enable that control port. A future chassis implementation needs its own native
-controller evidence; there is deliberately no operator boolean override.
-
-``chassis`` is True only under robocoliseum.chassis_control, which the config
-admits only for the Season II G2_crsB_90d_wbc robot (Genie 3.6 wheel-parking
-pose servo, corobotpolicy.py _parse_result / pi_env.py _submit_chassis_target).
-"""
-    if "wheels" in command and not chassis:
-        raise ValueError(CHASSIS_UNAVAILABLE_REASON)
-    return command
 
 
 def row_command(command, index):

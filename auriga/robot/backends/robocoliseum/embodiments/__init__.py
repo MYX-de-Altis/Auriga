@@ -19,7 +19,18 @@ from importlib import import_module
 import json
 from pathlib import Path
 
-LEGACY_PROFILES = ("g2_omnipicker", "g2_crsb_90d")
+from .....core.robocoliseum_schema import (
+    LEGACY_PROFILES,
+    MOTION_EXTENSION_SWITCHES,
+    MOTION_REPORT_SWITCHES,
+    OMNIPICKER_GEOMETRY_SWITCHES,
+    _OFF,
+    _switch_on,
+    profile_of,
+    register_embodiment_resolver,
+    validate_embodiment_spec,
+)
+
 MODULES = ("g2", "g1", "arx_agilex", "wuji", "wbc")
 # Profile -> owning module (robocoliseum.embodiment_profile choices beyond the legacy two).
 PROFILE_MODULES = {
@@ -57,10 +68,6 @@ def spec(profile):
     if found is None:
         raise _config_error("embodiment_profile_not_available:" + profile)
     return found
-
-
-def profile_of(rc):
-    return getattr(rc, "embodiment_profile", LEGACY_PROFILES[0]) or LEGACY_PROFILES[0]
 
 
 def active_spec(rc):
@@ -126,31 +133,10 @@ def control_files(rc, native_root):
     return paths
 
 
-# Config switches each spec capability gates (validate()).
-OMNIPICKER_GEOMETRY_SWITCHES = ("contact_geometry",)
-MOTION_EXTENSION_SWITCHES = ("ik_seeds", "ik_alternatives", "pinch_point")
-MOTION_REPORT_SWITCHES = ("grasp_settle_rows", "grasp_outcome_receipts", "motion_risk_report", "ik_jaw_symmetry",
-                          "jaw_axis_report", "blocked_contact_receipts")
-_OFF = {"contact_geometry": ("off",), "ik_seeds": ("single",), "ik_jaw_symmetry": ("off",),
-        "grasp_settle_rows": (0,)}
-
-
-def _switch_on(rc, name):
-    value = getattr(rc, name)
-    return value not in _OFF.get(name, (False,))
-
-
 def validate(rc):
     """RoboColiseumConfig.__post_init__ hook for a non-legacy profile (fail closed)."""
-    found = spec(profile_of(rc))
-    if rc.native_robot_config not in found.native_robot_configs:
-        raise _config_error("embodiment_profile_native_robot_config_mismatch")
-    if not found.omnipicker_geometry:
-        for name in OMNIPICKER_GEOMETRY_SWITCHES:
-            if _switch_on(rc, name):
-                raise _config_error(f"{name}_requires_omnipicker_geometry:{found.profile}")
-    if not found.motion_features:
-        for name in MOTION_EXTENSION_SWITCHES + MOTION_REPORT_SWITCHES:
-            if _switch_on(rc, name):
-                raise _config_error(f"{name}_unavailable_on_profile:{found.profile}")
-    found.check_config(rc)
+    validate_embodiment_spec(rc, spec(profile_of(rc)))
+
+
+# 向下注册到 core.robocoliseum_schema，使 core 层复用实时 SPECS 解析而不产生向上导入。
+register_embodiment_resolver(spec)

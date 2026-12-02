@@ -38,10 +38,15 @@ from __future__ import annotations
 from copy import deepcopy
 import math
 
+from .....core.robocoliseum_schema import (
+    WBC_PROFILE,
+    WBC_ROBOT_CONFIG,
+    is_wbc_config as is_wbc,
+    validate_wbc_config as check_config,
+)
+
 SPECS = {}
 
-WBC_PROFILE = "g2_crsb_90d"
-WBC_ROBOT_CONFIG = "G2_crsB_90d_wbc.json"
 TASK_PREFIX = "g2crsb90d_wbc_"
 ROWS_PER_S = 30
 MAX_ROWS = 256
@@ -49,24 +54,6 @@ MAX_TRANSLATION_M = 5.0
 WHEEL_RADIUS_M = .07
 WHEEL_ACCEL_RAD_S2 = 15.0  # robot_full_body_collision.usda wheelParking:maxWheelAcceleration
 CHASSIS_UNAVAILABLE_NOTE = "base motion is unavailable in this configuration (robocoliseum.chassis_control is off)"
-
-
-def _config_error(reason):
-    from .....core.config import ConfigError
-    return ConfigError(reason)
-
-
-def is_wbc(rc):
-    return (getattr(rc, "embodiment_profile", None) == WBC_PROFILE
-            and getattr(rc, "native_robot_config", None) == WBC_ROBOT_CONFIG)
-
-
-def check_config(rc):
-    """RoboColiseumConfig.__post_init__: chassis switches need the wbc robot (and chunk_dispatch)."""
-    if (rc.chassis_control or rc.chassis_engage_hold) and not is_wbc(rc):
-        raise _config_error("chassis_control_requires_g2_crsb_90d_wbc")
-    if rc.chassis_control and not rc.chunk_dispatch:
-        raise _config_error("chassis_control_requires_chunk_dispatch")
 
 
 def _ramp_time(distance, speed, accel):

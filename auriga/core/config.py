@@ -660,9 +660,9 @@ class RoboColiseumConfig(Section):
               or self.submission_allow_unsandboxed_actor):
             raise ConfigError('submission_file_access_options_require_submission_compliance')
         if self.embodiment_profile not in ('g2_omnipicker', 'g2_crsb_90d'):
-            # Season II EmbodimentSpec checks (stub profile, native config, calibrated-only switches).
-            from ..robot.backends.robocoliseum.embodiments import validate as validate_embodiment
-            validate_embodiment(self)
+            # Season II 具身配置校验（stub 配置、native_robot_config、校准专用开关）。
+            from .robocoliseum_schema import validate_embodiment_config
+            validate_embodiment_config(self)
         if self.embodiment_profile == 'g2_crsb_90d':
             # OmniPicker-only geometry must not be presented for the CTEK jaw.
             if self.contact_geometry == 'registered':
@@ -675,9 +675,9 @@ class RoboColiseumConfig(Section):
             # The pinch point is calibrated from the CTEK 90d finger pads only.
             raise ConfigError('pinch_point_is_g2_crsb_90d_only')
         if self.chassis_control or self.chassis_engage_hold:
-            # Season II wbc base control: the G2_crsB_90d_wbc robot only, chassis_control with chunk_dispatch.
-            from ..robot.backends.robocoliseum.embodiments.wbc import check_config as check_wbc_config
-            check_wbc_config(self)
+            # Season II wbc 底盘控制：仅允许 G2_crsB_90d_wbc 机器人，且 chassis_control 需搭配 chunk_dispatch。
+            from .robocoliseum_schema import validate_wbc_config
+            validate_wbc_config(self)
         if self.grasp_thin_gap_rad < self.grasp_empty_gap_rad:
             raise ConfigError('grasp_thin_gap_rad_below_grasp_empty_gap_rad')
         for name, bound in (('ik_alternative_z_offsets_m', 0.5), ('ik_alternative_tilt_deg', 90.0),
@@ -1671,10 +1671,10 @@ class Config(Section):
             from ..cortex.context.task_notes import resolve_task_notes
             resolve_task_notes(False, run.task_notes, run.task_notes_source)
         if run.benchmark and self.backend.environment == 'robocasa' and self.robocasa.public_task_rules:
-            # The rules come from the frozen catalogue; a task it does not document is refused before anything starts.
-            from ..cortex.context.public_task_rules import robocasa_public_task_rules
+            # 规则来自冻结目录；未收录的任务在启动前直接拒绝。
+            from .public_task_rules import load_robocasa_public_task_rules
             try:
-                robocasa_public_task_rules(run.task)
+                load_robocasa_public_task_rules(run.task)
             except ValueError as error:
                 raise ConfigError(str(error)) from None
         self._validate_trial_fields()
