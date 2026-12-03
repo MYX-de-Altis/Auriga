@@ -254,6 +254,30 @@ class BenchmarkGroupCheck(unittest.TestCase):
             self.assertTrue(all(case["tag"][-1] == "subset-seeds1-3" for case in manifest["cases"]))
             self.assertFalse(any(root.iterdir()))
 
+    def test_the_report_condition_runs_the_full_2500_cell_protocol_of_the_group(self):
+        """configs/robocasa-report.json with no partition: every cell of cases.csv (50 tasks x seeds 1-50, split
+        target, layout 0), named by its case identity (no compliance profile, so no opaque case tokens)."""
+        from unittest.mock import patch
+        import auriga.core.config as config_module
+        directory = group.ROOT / "benchmarks/robocasa365-target50-dev"
+        definition = json.loads((directory / "group.json").read_text())
+        with (directory / "cases.csv").open(newline="") as stream:
+            source = list(csv.DictReader(stream))
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(config_module, "LOCAL_CONFIG_PATH", Path(temp) / "no-local-config.json"):
+            root = Path(temp)
+            config = queue.Config.load(group.ROOT / "configs/robocasa-report.json", environ={})
+            group._require_config(config, definition["auriga_adapter"]["required_config"])
+            rows, cases = group._robocasa_cases("robocasa365-target50-dev", definition, source,
+                                                Counter(row["task"] for row in source), root / "runs", pi05=False,
+                                                config=config, partition=None)
+        self.assertEqual(len(rows), 2500)
+        self.assertEqual([(row["task"], row["seed"], row["layout_id"]) for row in rows],
+                         [(row["task"], int(row["seed"]), int(row["layout_id"])) for row in source])
+        self.assertEqual({(row["split"], row["layout_id"]) for row in rows}, {("target", 0)})
+        for row, case in zip(rows, cases):
+            self.assertEqual(Path(case["run_dir"]).name, row["case_id"])
+
     def test_robocasa_group_requires_its_backend_fresh_memory_and_no_arx_tool(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -27,6 +27,7 @@ from auriga.core.storage.store import Store
 from auriga.robot.backends.factory import ENVIRONMENT_BACKENDS, create_backend
 from auriga.robot.backends.robocasa.backend import (RENDER_CORRUPTED, RENDER_CORRUPTED_FAILURE, RobotBackend,
                                                     validate_action)
+from auriga.robot.backends.robocasa.contracts import load_contracts
 from auriga.robot.backends.robodojo.robot_process import GPU_OOM
 from auriga.runtime.harness import Harness
 from auriga.runtime.supervision import robot_native_failure
@@ -40,6 +41,13 @@ SWITCHES = dict(OBJECT_TABLE, stage_step_receipts=True, preview_step_estimates=T
                 step_economy=True, carry_safety=True)
 LAUNCH = ("import sys; sys.path.insert(0, {tests!r}); from robocasa_fixture import serve_fixture; "
           "serve_fixture(sys.argv[1:])").format(tests=str(TESTS))
+# The worker switches of the technical-report condition (configs/robocasa-report.json).
+REPORT = {"object_table": True, "legacy_worker_contract": True, "legacy_task_queries": True,
+          "legacy_navview_camera": True, "legacy_world_maps": True, "legacy_observation_contract": True}
+# sha256 of RPent's two frozen query entries (robocasa_tools.json, RPent d903f38) as serialized with json indent 1 and
+# sorted keys: the entries 48f64ee's parity gate compared with the v1 package's.
+QUERY_CONTRACT_SHA256 = {"back_project_batch": "638381f0ac867eec9a1c738002004d23f2d4554d8e947074a2925cb864e65d9e",
+                         "query_world_map": "f5e61bdc67db3a2bfedbe1b7c497085266e326d31d7953cddfa80933ba2de5fc"}
 
 
 def robocasa_config(root, python=None, robocasa=None, **features):
@@ -120,6 +128,43 @@ class BackendConstructionTests(unittest.TestCase):
         self.assertEqual([item for item in switched if item not in flags], expected)
         self.assertEqual(plain[plain.index("--gpu") + 1], "6")
         self.assertEqual(plain[plain.index("--observation-profile") + 1], "rgb_proprio_v1")
+
+    def test_the_report_condition_passes_its_flags_and_declares_the_arx_startup_contract(self):
+        commands = {}
+        for name, robocasa in (("plain", None), ("report", REPORT)):
+            backend = create_backend(config=robocasa_config(self.root, robocasa=robocasa), run_dir=self.root / "worker",
+                                     gpu_id=6)
+            commands[name] = backend.command()
+            if robocasa:
+                from auriga.core.presentation.actor_output import ARX_STAGE_EXECUTION
+                self.assertEqual((backend.cross_arm_handoff, backend.stage_execution), (True, ARX_STAGE_EXECUTION))
+            else:
+                self.assertEqual((backend.cross_arm_handoff, backend.stage_execution), (False, None))
+        flags = ["--object-table", "--legacy-worker-contract", "--legacy-task-queries", "--legacy-navview-camera",
+                 "--legacy-world-maps"]
+        self.assertFalse(set(flags) & set(commands["plain"]))
+        self.assertEqual(commands["report"][-5:], flags)                   # the flag order of 48f64ee's command line
+        self.assertEqual([item for item in commands["report"] if item not in flags], commands["plain"])
+        # The privileged task queries disclose the task's success check (observation_policy run_actor_policy).
+        self.assertEqual(RobotBackend.query_disclosure["success_criteria"], "privileged_task")
+        self.assertEqual(RobotBackend.query_disclosure["task_progress"], "privileged_task")
+
+    def test_frozen_query_contracts_are_rpent_entries_and_ship_as_package_data(self):
+        import hashlib
+        import tomllib
+        entries = load_contracts()
+        self.assertEqual([entry["name"] for entry in entries], ["back_project_batch", "query_world_map"])
+        self.assertEqual({entry["effect"] for entry in entries}, {"read"})
+        for entry in entries:
+            block = json.dumps(entry, indent=1, sort_keys=True)
+            self.assertEqual(hashlib.sha256(block.encode()).hexdigest(), QUERY_CONTRACT_SHA256[entry["name"]])
+        package_data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+        self.assertEqual(package_data["auriga.robot.backends.robocasa"], ["robocasa_tools.json", "horizons.json"])
+        self.assertEqual(package_data["auriga.runtime.tools.plugins"], ["robocasa_report_tools.json"])
+        build = (ROOT / "scripts/build_package.py").read_text()
+        for path in ("auriga/robot/backends/robocasa/robocasa_tools.json", "auriga/robot/backends/robocasa/horizons.json",
+                     "auriga/runtime/tools/plugins/robocasa_report_tools.json"):
+            self.assertIn(path, build)
 
     def test_backend_admits_only_its_stage_program_primitive(self):
         action = dict(type="BackendPrimitiveAction", primitive="robot_stages", args={"stages": []}, timeout_s=600)

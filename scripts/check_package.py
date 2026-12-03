@@ -49,6 +49,12 @@ for task, entry in robocasa_catalog['tasks'].items():
     rules = robocasa_public_task_rules(task)
     assert rules['version'] == 2
     assert rules['text'] == robocasa_catalog['heading'] + '\n' + '\n'.join('- ' + rule for rule in entry['public_rules'])
+# The technical-report condition's frozen tool texts ship and load: RPent's world-map contracts and the v1 definitions.
+from auriga.robot.backends.robocasa.contracts import load_contracts
+from auriga.runtime.tools.plugins.robocasa import report_definition
+assert [entry['name'] for entry in load_contracts()] == ['back_project_batch', 'query_world_map']
+for name in ('robot_action', 'success_criteria', 'task_progress', 'object_table'):
+    assert report_definition(name)['name'] == name
 config = Config.load(environ={})
 assert config.queue.max_parallel == 60
 assert (config.model.name, config.model.effort) == ("gpt-6.1-sol", "high")

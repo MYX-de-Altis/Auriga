@@ -1,6 +1,9 @@
 """RoboCasa actor startup text (auriga/cortex/context/robocasa_guidance.py): the observation contract, domain guidance
-and execution contract, and the shared actor instructions they plug into (the development condition's startup payload
-is pinned byte for byte by test_robocasa_identity_render)."""
+and execution contract, and the shared actor instructions they plug into (the development and technical-report
+conditions' startup payloads are pinned byte for byte by test_robocasa_identity_render), and the technical-report
+condition's frozen texts within its startup golden."""
+import json
+from pathlib import Path
 import unittest
 
 from auriga.cortex.context import actor_instructions
@@ -10,6 +13,34 @@ from auriga.cortex.context import robocasa_guidance as guidance
 # execution contract keeps the client API's own 'success' field and the rule that tool success is not physical success.)
 NEVER = ("task_progress", "success_criteria", "_check_success", "terminal condition", "ends automatically", "navview",
          "not available for this backend")
+
+
+REPORT_STARTUP = Path(__file__).with_name("fixtures") / "robocasa_report_startup.json"
+
+
+class ReportTextTests(unittest.TestCase):
+    """The technical-report condition's frozen startup texts (robocasa.legacy_observation_contract)."""
+
+    def test_the_report_texts_are_the_startup_golden_bytes(self):
+        instructions = json.loads(REPORT_STARTUP.read_text())["developer_instructions"]
+        # The condition (request budget 100, object table on) appends the guidance after the ARX execution text.
+        self.assertIn("\n\n" + guidance.report_guidance(request_limit=100, object_table=True) + "\n", instructions)
+        self.assertIn("## Observation contract\n" + guidance.REPORT_OBSERVATION_CONTRACT + "\n\n## Run handoff policy",
+                      instructions)
+
+    def test_the_report_guidance_states_the_budget_the_task_feedback_and_the_episode_end(self):
+        text = guidance.report_guidance(request_limit=180)
+        self.assertIn("the episode has 180 model requests in total", text)
+        self.assertIn("Each result includes task_progress (live success predicates); the episode ends automatically "
+                      "when the task's _check_success() passes.", text)
+        self.assertNotIn("object_table", text)
+        self.assertEqual(guidance.report_guidance(request_limit=180, object_table=True),
+                         text + "\n" + guidance.REPORT_OBJECT_TABLE_RULE)
+        for limit in (None, 0, 1.5, True):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "native_guidance_requires_request_limit"):
+                guidance.report_guidance(request_limit=limit)
+        # The known defect is kept as measured: the contract says robot_action is unavailable.
+        self.assertTrue(guidance.REPORT_OBSERVATION_CONTRACT.endswith("robot_action is not available for this backend."))
 
 
 class GuidanceTextTests(unittest.TestCase):

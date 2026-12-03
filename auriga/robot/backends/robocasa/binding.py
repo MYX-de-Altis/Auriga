@@ -20,27 +20,33 @@ CAMERA_SETS = ("rpent_v1", "official_v1")
 @dataclass(frozen=True)
 class RoboCasaRobotBinding:
     """``cameras`` are the published actor views of RPent's camera set (robocasa.cameras='rpent_v1') as (camera_id,
-    native robosuite camera); ``official_cameras`` are the official RoboCasa365 policy cameras
+    native robosuite camera); ``legacy_cameras`` are the views only the technical-report condition adds to that set
+    (robocasa.legacy_navview_camera); ``official_cameras`` are the official RoboCasa365 policy cameras
     (robocasa.cameras='official_v1'). ``arm`` is the public arm slot the single arm occupies."""
 
     robot: RobotDescription
     robosuite_robot: str
     arm: str
     cameras: tuple
+    legacy_cameras: tuple
     official_cameras: tuple
 
-    def camera_table(self, camera_set="rpent_v1"):
-        """The run's actor cameras as (camera_id, native robosuite camera), in observation order: RPent's set or the
-        official set."""
+    def camera_table(self, camera_set="rpent_v1", *, legacy_navview_camera=False):
+        """The run's actor cameras as (camera_id, native robosuite camera), in observation order: RPent's set (plus
+        navview with ``legacy_navview_camera``) or the official set, which has no navview."""
         if camera_set == "official_v1":
+            if legacy_navview_camera:
+                raise ValueError("robocasa_navview_camera_requires_rpent_v1_cameras")
             return self.official_cameras
         if camera_set != "rpent_v1":
             raise ValueError(f"unsupported_robocasa_camera_set:{camera_set}")
-        return self.cameras
+        return self.cameras + (self.legacy_cameras if legacy_navview_camera else ())
 
-    def camera_ids(self, camera_set="rpent_v1"):
-        """The actor camera ids a run publishes, in observation order (robocasa.cameras selects the set)."""
-        return tuple(camera for camera, _native in self.camera_table(camera_set))
+    def camera_ids(self, camera_set="rpent_v1", *, legacy_navview_camera=False):
+        """The actor camera ids a run publishes, in observation order (robocasa.cameras selects the set,
+        robocasa.legacy_navview_camera adds navview to RPent's)."""
+        return tuple(camera for camera, _native in self.camera_table(camera_set,
+                                                                     legacy_navview_camera=legacy_navview_camera))
 
 
 PANDA_OMRON = RobotDescription(robot_model_id="panda-omron", frame_id="robocasa_world",
@@ -52,6 +58,8 @@ _ROBOCASA_ROBOTS = {
         robosuite_robot="PandaOmron",
         arm="right",
         cameras=(("agentview", "robot0_agentview_left"), ("wrist", "robot0_eye_in_hand")),
+        # The base-mounted floor camera of the technical-report condition, not an official RoboCasa365 policy camera.
+        legacy_cameras=(("navview", "mobilebase0_navview"),),
         # The cameras of the official RoboCasa365 policy observations (the gym wrapper's camera list, in its order).
         official_cameras=(("agentview", "robot0_agentview_left"), ("agentview_right", "robot0_agentview_right"),
                           ("wrist", "robot0_eye_in_hand")),

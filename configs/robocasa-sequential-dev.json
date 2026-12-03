@@ -59,8 +59,14 @@
     "step_economy": true,
     "carry_safety": true,
     "object_table": true,
+    "legacy_worker_contract": false,
+    "legacy_task_queries": false,
+    "legacy_navview_camera": false,
+    "legacy_world_maps": false,
+    "legacy_observation_contract": false,
     "guidance": true,
     "public_task_rules": true,
+    "legacy_continuation": false,
     "sam_timeout_s": 30,
     "object_table_max_rows": 20
   }

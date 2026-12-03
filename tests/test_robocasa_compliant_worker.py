@@ -473,11 +473,19 @@ class EpisodeIdentityTests(CompliantCase):
         import ast
         from pathlib import Path
         not_request = {"robocasa_observation_profile_unsupported:", "invalid_robocasa_worker_setting:",
-                       "robocasa_object_table_requires_state_record_observation_v1",
+                       "robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1",
                        "robocasa_official_horizon_requires_every_step_success_check",
                        "robocasa_horizon_unknown_task:", "robocasa_horizon_mismatch:", "unsupported_robocasa_split:",
                        "unsupported_robocasa_camera_set:", "unsupported_robocasa_robot:", "clearance_geom_missing:",
                        "not_a_macro",
+                       # The technical-report switches: refusals before anything is built.
+                       "robocasa_legacy_world_maps_excludes_state_record",
+                       "robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras",
+                       "robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps",
+                       "robocasa_instruction_only_identity_excludes_legacy_worker_contract",
+                       "robocasa_navview_camera_requires_rpent_v1_cameras",
+                       "robocasa_official_sequential_excludes_legacy_reads",
+                       "robocasa_official_kitchen_has_no_legacy_world_maps",
                        # The official sequential trial protocol: refusals before the kitchen is built (worker settings,
                        # stack, predecessor snapshot), its construction and its observer-only operation.
                        "robocasa_trial_arguments_require_official_sequential",
@@ -618,7 +626,8 @@ class CommandLineTests(CompliantCase):
 
     def test_worker_settings_refuse_what_they_cannot_honour(self):
         for switches, error in ((dict(horizon="official"), "robocasa_official_horizon_requires_every_step_success_check"),
-                                (dict(object_table=True), "robocasa_object_table_requires_state_record_observation_v1"),
+                                (dict(object_table=True),
+                                 "robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1"),
                                 (dict(cameras="all"), "invalid_robocasa_worker_setting:cameras:all")):
             with self.subTest(switches=switches), self.assertRaisesRegex(ValueError, error):
                 worker.RoboCasaAdapter.__new__(worker.RoboCasaAdapter)._configure(arguments(self.root / "w", **switches))

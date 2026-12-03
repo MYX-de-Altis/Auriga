@@ -35,8 +35,8 @@ from ...runtime.actions.home_check import HOME_CHECK_POLICY
 from ...cortex.supervision.actor_stall import ACTOR_STALL_POLICY, ACTOR_PROGRESS_POLICY, ACTOR_EVIDENCE_POLICY
 from ..library.scoring import SCORING_POLICY
 from ...runtime.supervision import INACTIVITY_TIMEOUT_S
-from ..evaluation.episode import (G2_CONTINUATION, NEUTRAL_CONTINUATION, ContinuationPolicy, record_evaluation,
-                                  record_video)
+from ..evaluation.episode import (BENCHMARK_CONTINUATION, G2_CONTINUATION, NEUTRAL_CONTINUATION, ContinuationPolicy,
+                                  record_evaluation, record_video)
 
 from ...core.config import Config, cli_overrides, default_grasp_memory_dir, namespace_values
 from ...core.storage.images import store_image_settings
@@ -80,10 +80,13 @@ def _configured_tool_specs(config, tool_specs=(), owner=None):
 def _robocasa_tool_specs(config, owner):
     """The RoboCasa365 tools (runtime/tools/plugins/robocasa*.py), bound late to the owning workbench's Harness.
 
-    robot_action replaces the built-in by declaration; the world-point and object-table tools exist only when their
-    robocasa switches are on, and every camera enum names the run's published cameras: the camera set of
-    robocasa.cameras, as the worker publishes them. The world-point reads exist when the worker records world points
-    (RoboCasaConfig.world_points: the worker's own observation record). The robot_action contract documents the
+    robot_action replaces the built-in by declaration; the world-point, privileged-task and object-table tools exist
+    only when their robocasa switches are on, and every camera enum names the run's published cameras: the camera set
+    of robocasa.cameras (plus navview with robocasa.legacy_navview_camera), as the worker publishes them. The
+    world-point reads exist when the worker records world points (RoboCasaConfig.world_points: the worker's own
+    observation record or the technical-report condition's RPent record). With robocasa.legacy_observation_contract the
+    definitions are that condition's frozen texts, with its success_criteria and task_progress
+    (robocasa.legacy_task_queries); otherwise the current contracts. The robot_action contract documents the
     per-stage native steps with robocasa.stage_step_receipts and the preview's step estimates with
     robocasa.preview_step_estimates, with the official horizon (a declared native step limit) its execute display
     and its estimating preview show native_steps_remaining, robocasa.speed_control and robocasa.step_economy extend it
@@ -92,7 +95,9 @@ def _robocasa_tool_specs(config, owner):
     from ...robot.backends.robocasa.binding import get_robocasa_robot
     from ...runtime.tools.plugins.robocasa import RoboCasaToolPort, make_robocasa_tools
     settings = config.robocasa
-    cameras = get_robocasa_robot(config.backend.robot_model_id).camera_ids(settings.cameras)
+    cameras = get_robocasa_robot(config.backend.robot_model_id).camera_ids(
+        settings.cameras, legacy_navview_camera=settings.legacy_navview_camera)
+    report_texts = settings.legacy_observation_contract
 
     def harness():
         if owner is None:
@@ -100,7 +105,8 @@ def _robocasa_tool_specs(config, owner):
         return owner.harness
 
     specs = make_robocasa_tools(RoboCasaToolPort.bind(harness), cameras=cameras,
-                                world_maps=settings.world_points, stage_steps=settings.stage_step_receipts,
+                                world_maps=settings.world_points, task_queries=settings.legacy_task_queries,
+                                report_texts=report_texts, stage_steps=settings.stage_step_receipts,
                                 step_limit=settings.horizon == "official",
                                 step_estimates=settings.preview_step_estimates,
                                 speed_control=settings.speed_control, step_economy=settings.step_economy,
@@ -112,7 +118,8 @@ def _robocasa_tool_specs(config, owner):
                                     cameras)
         state = ObjectTableState()
         specs.append(make_robocasa_object_table_tool(
-            lambda arguments, correlation: handle(harness(), state, table, arguments, correlation), cameras=cameras))
+            lambda arguments, correlation: handle(harness(), state, table, arguments, correlation), cameras=cameras,
+            report_texts=report_texts))
     return specs
 
 
@@ -120,13 +127,17 @@ def _continuation_policy(config):
     """The run's generic continuation turn (evaluation.episode.ContinuationPolicy), chosen once from its config.
 
     RoboDojo keeps the historical text. A RoboCasa run receives the neutral text, which asserts nothing about the
-    task state, with the neutral recovery wording (no success, completion or termination rule). A RoboColiseum run
-    always receives the G2 text, which asserts no task state, never the home reminder (G2 has no home-pose
+    task state, with the neutral recovery wording (no success, completion or termination rule), unless
+    robocasa.legacy_continuation (the technical-report condition) restores the v1 package's turn: the historical text
+    and the recovery advice without native-step budgets (that condition declares no native-step limit). A RoboColiseum
+    run always receives the G2 text, which asserts no task state, never the home reminder (G2 has no home-pose
     completion rule)."""
     if config.backend.environment == "robocoliseum":
         return ContinuationPolicy(G2_CONTINUATION, home_reminder=False)
     if config.backend.environment != "robocasa":
         return ContinuationPolicy()
+    if config.robocasa.legacy_continuation:
+        return ContinuationPolicy(BENCHMARK_CONTINUATION, unbudgeted_recovery=True)
     return ContinuationPolicy(NEUTRAL_CONTINUATION, neutral_recovery=True)
 
 
@@ -440,7 +451,10 @@ class Workbench(WorkbenchRoutes):
             self.terminal._closed=True
             return
         robocasa = self.config.backend.environment == "robocasa"
-        # A RoboCasa run states its own startup contract (cortex/context/robocasa_guidance.py).
+        # A RoboCasa run states its own startup contract (cortex/context/robocasa_guidance.py), unless
+        # robocasa.legacy_observation_contract keeps the technical-report condition's frozen startup text: its
+        # observation contract with the shared ARX execution text, handoff policy and robot-information briefing.
+        robocasa_contract = robocasa and not self.config.robocasa.legacy_observation_contract
         facts = backend_class(self.config.backend.environment)
         # The default operation notes are ARX X5 notes: a backend that declares they do not apply to its robot
         # (RoboCasa) withholds them and records why.
@@ -514,7 +528,7 @@ class Workbench(WorkbenchRoutes):
                 # The RoboCasa contract does not say when or why the episode ends.
                 prompt = (f"Complete the following native {self._benchmark_name()} task: {instruction}\n"
                           "Use permitted RGB, measured state and tools; inspect actual feedback. "
-                          + ("" if robocasa else
+                          + ("" if robocasa_contract else
                              "The environment ends execution automatically on its terminal condition. ")
                           + "Do not read simulator files or evaluator state.")
                 if rules_text:
@@ -601,12 +615,16 @@ class Workbench(WorkbenchRoutes):
             if robocasa:
                 from ...cortex.context import robocasa_guidance
                 settings = self.config.robocasa
+            if robocasa_contract:
                 # What the run publishes decides the contract text: the actor catalog after the worker's declarations.
                 catalog = {tool["name"]: tool for tool in self.harness.tool_registry.catalog(self.harness, role="actor")}
                 world_points = robocasa_guidance.world_point_tools(catalog)
                 observation_contract = robocasa_guidance.observation_contract(
                     [camera["camera_id"] for camera in (self.harness.latest or {}).get("cameras") or ()],
                     world_points=world_points, calibration=has_calibration(self.observation_profile))
+            elif robocasa:
+                # The technical-report condition's frozen contract, followed by the shared ARX sections below.
+                observation_contract = robocasa_guidance.REPORT_OBSERVATION_CONTRACT
             else:
                 observation_contract = (DEPTH_INSTRUCTIONS if allows_depth(self.observation_profile) else
                     CALIBRATED_OBSERVATION_INSTRUCTIONS if has_calibration(self.observation_profile)
@@ -614,7 +632,7 @@ class Workbench(WorkbenchRoutes):
             # A backend with its own execution contract replaces the shared ARX sections (actor_instructions task /
             # execution); the defaults keep the historical text.
             contract, handoff_text = {}, handoff["text"]
-            if robocasa:
+            if robocasa_contract:
                 # The RoboCasa execution contract replaces the ARX execution text; the single arm has no handoff policy.
                 contract = dict(task=robocasa_guidance.TASK_INSTRUCTIONS, execution=robocasa_guidance.EXECUTION_INSTRUCTIONS)
                 handoff_text = None
@@ -658,7 +676,7 @@ class Workbench(WorkbenchRoutes):
             instructions = actor_instructions(observation_contract, handoff_text, source_root=source_root,
                 operation_memory=operation_memory, harness_source=harness_source, package_install=package_install,
                 episode_memory=episode_memory, **contract)
-            if robocasa and settings.guidance:
+            if robocasa_contract and settings.guidance:
                 # With the public task rules listed in the task prompt the guidance adds its one check sentence, which
                 # names the camera images too (the rules state visible evidence).
                 instructions += "\n\n" + robocasa_guidance.guidance(
@@ -666,6 +684,10 @@ class Workbench(WorkbenchRoutes):
                     object_table="object_table" in world_points,
                     world_points={"back_project_batch", "query_world_map", "robot_action target_px"} <= set(world_points),
                     task_rules=bool(rules_text))
+            elif robocasa and settings.guidance:
+                # The technical-report condition's frozen guidance (it lists no public task rules: refused there).
+                instructions += "\n\n" + robocasa_guidance.report_guidance(
+                    request_limit=self.config.model.max_completed_responses, object_table=settings.object_table)
             if self.visual_review_model and not {"vision_review", "operation_verify"}.intersection(self.config.features.disabled_tools):
                 from ...cortex.context.operation_verification import INSTRUCTIONS as verification_instructions
                 instructions += "\n" + verification_instructions.replace("operation_verify", "vision_review(evidence_mode='operation')")
@@ -699,17 +721,18 @@ class Workbench(WorkbenchRoutes):
             self.store.set_state("runtime", "robot_information", robot_information)
             # The RoboCasa contract delivers no robot-information briefing: this robot has no registered record (the
             # record would only say so), and its trailing sentence names robot_information, calibration and
-            # geometry_image reads the run does not publish.
+            # geometry_image reads the run does not publish. The technical-report condition's frozen startup text keeps
+            # the briefing ahead of the harness instructions, as the v1 package sent it.
             self.store.event("robot_information.initialized", dict(
                 robot_id=robot_information.get("robot_id"), available=robot_information.get("available"),
-                section="default", order=(["harness_instructions", "task", "task_notes"] if robocasa
+                section="default", order=(["harness_instructions", "task", "task_notes"] if robocasa_contract
                                           else ["robot_information", "harness_instructions", "task", "task_notes"])))
             if isinstance(self.harness, Harness):
                 robot_information = self.harness.actor_output.present(robot_information)
             from ...robot.model.robot_information import robot_information_text
             geometry_guidance = ("The original URDF is supplied above. Read its STL/GLB meshes from the native ZIP with client.artifact using resource_ref when you need surface geometry. "
                                  if "urdf" in robot_information and robot_information.get('reference', {}).get('geometry', {}).get('resource_ref') else "")
-            if not robocasa:
+            if not robocasa_contract:
                 instructions = (robot_information_text(robot_information)
                     + "\n\nHarness instructions\n" + instructions
                     + "\n" + geometry_guidance

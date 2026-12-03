@@ -1,7 +1,8 @@
 """Lift a 2-D object mask to 3-D on one recorded world map (robocasa.object_table; pure numpy).
 
-The worker passes the world map its observation record wrote for the observation the mask was segmented on (HxWx3
-world metres, pixel-aligned with the published image, row 0 = top), the camera centre recorded at that map's capture,
+The worker passes the world map its world-point record wrote for the observation the mask was segmented on (its own
+observation record, or RPent's under robocasa.legacy_world_maps; HxWx3 world metres, pixel-aligned with the published
+image, row 0 = top), the camera centre recorded at that map's capture,
 the robot's own collision boxes at that capture (used only to drop robot pixels) and the mask. Everything returned is
 measured on the visible surface the map recorded: occluded parts of an object are missing, so extents are lower bounds
 and bottom_z is the lowest *visible* point. Nothing here reads object or fixture state.

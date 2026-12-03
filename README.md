@@ -65,13 +65,35 @@ Mean Score (0–100) and Success Rate (SR) on the 42-task [RoboDojo](https://rob
 
 ### RoboCasa365 Target50
 
-Development panel `partition-t340` of [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md) (split `target`; 18 atomic tasks × seeds 1–10 and 32 composite tasks × seeds 1–5), development condition [`configs/robocasa-dev.json`](configs/robocasa-dev.json): the official per-task horizon H enforced, no privileged success signal during the episode (compliance profile `policy_observations_v2`), each task's success conditions restated from RoboCasa's `_check_success` source listed in the prompt, observations beyond the official RGB-only policy observation (simulator-rendered depth and camera parameters as world points, SAM 3.1 masks), `gpt-6.2-astra` with reasoning effort `high` and 100 model completions per episode, first launch of every cell.
+Two results, measured under different conditions. They are **not directly comparable**: the technical-report condition
+has no step limit and gives the actor ground-truth task feedback during the episode, the leaderboard-compliant
+condition enforces the official per-task step limit and gives no success signal, and they differ in cameras, sandbox,
+model route, simulator stack, panel and selection rule as well ([Step limits](docs/development/robocasa.md#step-limits)).
 
-| Cells succeeded | Task-weighted (18/16/16) | Atomic | Composite-Seen | Composite-Unseen |
-| :---: | :---: | :---: | :---: | :---: |
-| 220 / 340 | **62.0%** | 72.2% | 53.8% | 58.8% |
+| Condition | Cells | Step limit | Success | Atomic | Composite-Seen | Composite-Unseen |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| Technical report ([`configs/robocasa-report.json`](configs/robocasa-report.json)) | 50 tasks × seeds 1–50 (2,500) | none | **71.8%** (1,794 / 2,500)¹ | 92.9% | 60.5% | 59.25% |
+| Leaderboard-compliant ([`configs/robocasa-dev.json`](configs/robocasa-dev.json)) | `partition-t340` (340) | official per-task horizon | **62.0%** task-weighted (220 / 340)² | 72.2% | 53.8% | 58.8% |
 
-This is a development measurement, not an official leaderboard result: the official protocol (split `pretrain`, seed 7, 50 sequential trials per task) is the [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md) group, and no complete run of it is reported here. The technical report's 73.2% (71.8% earlier, on 2,500 episodes) was measured with the frozen v1 package under the RPent/PyRUA-Lean task-feedback interface and without a step horizon. The two protocols differ, so the numbers are not comparable. See [RoboCasa365 Reproduction](docs/development/robocasa.md#result).
+¹ Measured by the frozen v1 package of the technical report, which is not published;
+[`configs/robocasa-report.json`](configs/robocasa-report.json) reproduces its model-visible behaviour (startup payload,
+continuation turns and worker replies, checked byte for byte). As recorded with that evaluation, 98 designated
+Composite-Seen cells use the outcome of their reruns. `gpt-6-astra`, effort `high`, 100 completed model responses per
+episode; the live
+task predicates and success flag on every result, and the episode ends at the first success read at the end of a stage
+program.
+
+² Development panel `partition-t340` of [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md)
+(split `target`; 18 atomic tasks × seeds 1–10 and 32 composite tasks × seeds 1–5): the official per-task horizon H
+enforced, no privileged success signal during the episode (compliance profile `policy_observations_v2`), each task's
+success conditions restated from RoboCasa's `_check_success` source listed in the prompt, observations beyond the
+official RGB-only policy observation (simulator-rendered depth and camera parameters as world points, SAM 3.1 masks),
+`gpt-6.2-astra` with reasoning effort `high` and 100 model completions per episode, first launch of every cell. A
+development measurement, not an official leaderboard result: the official protocol (split `pretrain`, seed 7, 50
+sequential trials per task) is the [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md)
+group, and no complete run of it is reported here.
+
+See [RoboCasa365 Reproduction](docs/development/robocasa.md#result) for both conditions and how to run them.
 
 ### RoboColiseum 2.0 Season II
 
@@ -236,7 +258,7 @@ mamba run -n Auriga python -m auriga.apps.replay.hd_replay --source-run runs/my-
 Batch evaluation uses a manifest and the queue (`python -m auriga.apps.evaluation.queue`). Fixed benchmark suites in [`benchmarks/`](benchmarks) generate manifests:
 - [`gpt-as-policy-10`](benchmarks/gpt-as-policy-10/README.md): 10 tasks × 5 scenes (50 cases).
 - [`robodojo-42-15`](benchmarks/robodojo-42-15/README.md): All 42 official tasks × 15 scenes (630 cases).
-- [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md): RoboCasa365 Target50 development cells, 50 tasks × seeds 1–50 on the `target` split (2,500 cases; `partition-t340.json` is the evaluated 340-case panel of the reported development result). Needs a RoboCasa backend configuration ([RoboCasa365 Reproduction](docs/development/robocasa.md)); not the official leaderboard protocol.
+- [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md): RoboCasa365 Target50 development cells, 50 tasks × seeds 1–50 on the `target` split (2,500 cases, all of them cells of the technical-report result; `partition-t340.json` is the evaluated 340-case panel of the reported development result). Needs a RoboCasa backend configuration ([RoboCasa365 Reproduction](docs/development/robocasa.md)); not the official leaderboard protocol.
 - [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md): the official RoboCasa365 sequential protocol, 50 Target50 tasks × 50 trials on the `pretrain` split with seed 7 (2,500 trials, one queue chain per task) under [`configs/robocasa-official.json`](configs/robocasa-official.json); its report writes the leaderboard JSON for the complete protocol only.
 - [`robocasa365-target50-sequential-dev`](benchmarks/robocasa365-target50-sequential-dev/README.md): development cells of that protocol, 50 tasks × trials 0–2 on the `target` split with seed 11 (150 trials), whose smoke partition is a precondition of an official run; never leaderboard results.
 - RoboColiseum Season II: the case builder (`python -m auriga.apps.robocoliseum.season2`) writes one frozen case per Season II task ([`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)) and instance for the local runner ([Local Season II cases](docs/development/robocoliseum.md#local-season-ii-cases)). Leaderboard jobs run in [hosted mode](docs/development/robocoliseum-hosted.md) instead.

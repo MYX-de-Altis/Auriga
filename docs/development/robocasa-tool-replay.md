@@ -25,7 +25,7 @@ Run it with the project interpreter and the checkout under test on `PYTHONPATH` 
 | :--- | :--- |
 | `--run` | Recorded run directory: `codex-raw.jsonl` (required), `manifest.json`, `summary.json`, `effective_config.json`. Only read; see Write guard. |
 | `--work` | New or empty output directory. It must not be the recording, lie inside it or contain it. |
-| `--config` | Configuration file of the recorded condition, normally `configs/robocasa-dev.json`. It is loaded as the gateway loads a run's configuration: defaults, `configs/auriga.json`, `configs/auriga.local.json` when present (recorded as `config.local_config` in `result.json`), then this file. |
+| `--config` | Configuration file of the recorded condition, normally `configs/robocasa-dev.json`; `configs/robocasa-report.json` for a recording of the technical-report condition (on that condition's simulator stack). It is loaded as the gateway loads a run's configuration: defaults, `configs/auriga.json`, `configs/auriga.local.json` when present (recorded as `config.local_config` in `result.json`), then this file. |
 | `--backend-root`, `--robocasa-python`, `--assets` | Host paths: `backend.root` (the RPent checkout), `backend.python` (the RoboCasa interpreter) and `robocasa.assets_path`. Each comes from its option, else from the recording's effective configuration, else from the loaded configuration. |
 | `--gpu` | Physical GPU of the worker (`run.gpu`); default the recorded one. |
 | `--max-calls` | Replay at most this many compared calls (skipped calls do not count). |

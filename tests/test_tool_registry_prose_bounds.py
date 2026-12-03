@@ -230,5 +230,30 @@ class RoboCasaProseBoundsTest(unittest.TestCase):
                 self.assertEqual(problems, [], '\n' + '\n'.join(problems))
 
 
+# The technical-report condition's tools (configs/robocasa-report.json, robocasa.legacy_observation_contract) are the
+# frozen model-visible definitions of the v1 package that measured the technical report's result (RPent's world-map
+# contracts and robocasa_report_tools.json), kept byte for byte, so their schema bounds are not all restated in prose.
+# They are exempt from the rule above, with each tool's gap count pinned so that no new gap enters silently; the
+# development and official conditions above publish none.
+ROBOCASA_REPORT_GAPS = {'back_project_batch': 6, 'query_world_map': 2, 'robot_action': 87, 'success_criteria': 0,
+                        'task_progress': 0, 'object_table': 8}
+
+
+class RoboCasaReportExemptionTest(unittest.TestCase):
+    def test_the_report_condition_tools_keep_exactly_their_frozen_gaps(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import auriga.core.config as config_module
+        from auriga.apps.gateway.workbench import _robocasa_tool_specs
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(config_module, 'LOCAL_CONFIG_PATH', Path(directory) / 'no-local-config.json'):
+            config = Config.load(root / 'configs' / 'robocasa-report.json', environ={})
+        specs = _robocasa_tool_specs(config, None)
+        self.assertEqual({spec.name: len(gaps(spec.definition)) for spec in specs}, ROBOCASA_REPORT_GAPS)
+        self.assertEqual([spec.name for spec in specs], list(ROBOCASA_REPORT_GAPS))
+
+
 if __name__ == '__main__':
     unittest.main()

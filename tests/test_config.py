@@ -270,7 +270,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(Config.from_dict({'backend': recorded['backend']}).robocasa.split, 'target')
         self.assertNotIn('robocasa', Config.from_dict({'backend': recorded['backend']}).to_dict())
         for value, error in (({**recorded, 'robocasa': {'object_table': True}},
-                              'robocasa_object_table_requires_state_record_observation_v1'),
+                              'robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1'),
                              ({'robocasa': {'guidance': True}}, 'robocasa_settings_require_robocasa_backend'),
                              ({**recorded, 'robocasa': {'split': 'test'}}, 'invalid_config_choice'),
                              ({**recorded, 'robocasa': {'control': 'rpent'}}, 'unknown_config_keys'),
@@ -297,7 +297,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertTrue(Config.from_dict({'backend': backend, 'robocasa': robocasa}).robocasa.guidance)
         for robocasa, features, error in (
                 (dict(guidance=True, object_table=True), {'external_perception': False},
-                 'robocasa_object_table_requires_state_record_observation_v1'),
+                 'robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1'),
                 (dict(sam_endpoint='127.0.0.1:18333'), {}, 'robocasa_sam_endpoint_must_be_http_url'),
                 (dict(sam_endpoint='ftp://host'), {}, 'robocasa_sam_endpoint_must_be_http_url'),
                 (dict(sam_timeout_s=0.5), {}, 'config_below_minimum'),
@@ -435,7 +435,9 @@ class RoboCasaConfigFileTests(unittest.TestCase):
         'split': 'target', 'compliance': 'policy_observations_v2', 'success_check': 'every_step', 'horizon': 'official',
         'cameras': 'official_v1', 'state_record': 'observation_v1', 'episode_identity': 'instruction_only',
         'stage_step_receipts': True, 'preview_step_estimates': True, 'speed_control': True, 'step_economy': True,
-        'carry_safety': True, 'object_table': True, 'guidance': True, 'public_task_rules': True,
+        'carry_safety': True, 'object_table': True, 'legacy_worker_contract': False, 'legacy_task_queries': False,
+        'legacy_navview_camera': False, 'legacy_world_maps': False, 'legacy_observation_contract': False,
+        'guidance': True, 'public_task_rules': True, 'legacy_continuation': False,
         'sam_timeout_s': 30, 'object_table_max_rows': 20,
     }
     # Settings outside the robocasa section that decide the condition.
@@ -516,6 +518,98 @@ class RoboCasaConfigFileTests(unittest.TestCase):
                       .robocasa.public_task_rules, False)
         with self.assertRaisesRegex(ConfigError, 'robocasa_settings_require_robocasa_backend'):
             Config.from_dict({'robocasa': {'public_task_rules': True}})
+
+    # configs/robocasa-report.json, the technical-report condition: its robocasa section in file order. Every setting
+    # that decides the condition is stated, including those at their defaults.
+    REPORT_ROBOCASA = {
+        'split': 'target', 'compliance': 'none', 'success_check': 'action_end', 'horizon': 'none',
+        'trial_protocol': 'independent', 'cameras': 'rpent_v1', 'state_record': 'none', 'episode_identity': 'full',
+        'stage_step_receipts': False, 'preview_step_estimates': False, 'speed_control': False, 'step_economy': False,
+        'carry_safety': False, 'object_table': True, 'legacy_worker_contract': True, 'legacy_task_queries': True,
+        'legacy_navview_camera': True, 'legacy_world_maps': True, 'legacy_observation_contract': True,
+        'guidance': True, 'public_task_rules': False, 'legacy_continuation': True, 'sam_timeout_s': 30,
+        'object_table_max_rows': 20,
+    }
+    # Settings outside the robocasa section that decide it: revision 48f64ee's v1-parity condition, with the model
+    # aliases of the v1 package (gpt-6-astra forwarded unchanged; 48f64ee's file added gpt-6-astra=gpt-6.2-astra).
+    REPORT_SETTINGS = {
+        'backend.environment': 'robocasa', 'backend.robot_model_id': 'panda-omron', 'agent.backend': 'codex',
+        'model.name': 'gpt-6-astra', 'model.effort': 'high', 'model.native_memories': False,
+        'model.max_completed_responses': 100, 'model.request_model_aliases': ['gpt-5.6-terra=gpt-6-sol'],
+        'model.http_503_provider_unavailable': True, 'model.compaction_tool_namespaces': False,
+        'features.observation_profile': 'rgb_proprio_v1', 'features.completion_guidance': 'none',
+        'features.bounded_continuation': True, 'features.recovery_evidence': True,
+        'features.sandbox_enabled': False, 'features.enable_wait': False, 'features.motion_review': False,
+        'features.disabled_tools': ['robot_information', 'robot_policy_step'], 'features.default_task_notes': True,
+        'features.self_briefing': False, 'features.task_instruction_overrides': False,
+        'features.external_perception': False, 'features.vggt_height': False, 'features.object_table': False,
+        'features.scene3d': False, 'features.object_table_observe': False, 'features.scene3d_observe': False,
+        'features.held_perception': False, 'features.pose_skill': False, 'features.depth_skills': False,
+        'features.wall_oss': False, 'features.lean_projection': False, 'features.actor_payload_profile': 'lean_v1',
+    }
+    # Every setting in which the effective report condition differs from the development condition, at its report
+    # value (docs/development/robocasa.md, "Technical-report condition").
+    REPORT_VS_DEV = {
+        'model.request_model_aliases': ['gpt-5.6-terra=gpt-6-sol'],
+        'features.sandbox_enabled': False, 'features.sandbox_package_egress': True,
+        'robocasa.compliance': 'none', 'robocasa.success_check': 'action_end', 'robocasa.horizon': 'none',
+        'robocasa.cameras': 'rpent_v1', 'robocasa.state_record': 'none', 'robocasa.episode_identity': 'full',
+        'robocasa.public_task_rules': False, 'robocasa.stage_step_receipts': False,
+        'robocasa.preview_step_estimates': False, 'robocasa.speed_control': False, 'robocasa.step_economy': False,
+        'robocasa.carry_safety': False, 'robocasa.legacy_worker_contract': True, 'robocasa.legacy_task_queries': True,
+        'robocasa.legacy_navview_camera': True, 'robocasa.legacy_world_maps': True,
+        'robocasa.legacy_observation_contract': True, 'robocasa.legacy_continuation': True,
+    }
+    REPORT_EFFECTIVE = ROOT / 'tests/fixtures/robocasa_report_effective_config.json'
+
+    def test_the_report_condition_sets_every_setting_that_decides_it(self):
+        from auriga.core.config import ROBOCASA_REPORT_SETTINGS, RoboCasaConfig
+        document = json.loads((ROOT / 'configs/robocasa-report.json').read_text())
+        self.assertEqual(list(document['robocasa'].items()), list(self.REPORT_ROBOCASA.items()))
+        self.assertEqual(document['run'], {})
+        config = robocasa_file('robocasa-report.json', self.root)
+        for dotted, expected in self.REPORT_SETTINGS.items():
+            with self.subTest(setting=dotted):
+                self.assertEqual(setting(config, dotted), expected)
+        for name in ROBOCASA_REPORT_SETTINGS:
+            self.assertIs(getattr(config.robocasa, name), True)
+            self.assertIs(getattr(RoboCasaConfig(), name), False)                   # every switch defaults off
+        self.assertIs(config.robocasa.world_points, True)
+        self.assertEqual(Config.from_dict(config.to_dict()), config)
+        # The SAM service's address is machine-local, as for the development condition.
+        self.assertEqual(config.robocasa.sam_endpoint, RoboCasaConfig().sam_endpoint)
+
+    def test_the_effective_report_condition_equals_its_golden(self):
+        """Every effective value, including what the file inherits from the defaults and configs/auriga.json: a later
+        default change cannot alter the technical-report condition silently."""
+        document = robocasa_file('robocasa-report.json', self.root).to_dict()
+        for section in ('run', 'queue', 'library', 'scene', 'policy', 'wall_oss'):
+            document.pop(section, None)
+        for section, key in (('backend', 'root'), ('backend', 'python'), ('model', 'codex_home'),
+                             ('features', 'grasp_memory_dir')):
+            document.get(section, {}).pop(key, None)
+        golden = json.loads(self.REPORT_EFFECTIVE.read_text())['config']
+        self.assertEqual(json.dumps(document), json.dumps(golden))
+
+    def test_the_report_condition_differs_from_the_dev_condition_in_exactly_its_switches(self):
+        def flatten(document, prefix=''):
+            flat = {}
+            for key, value in document.items():
+                flat.update(flatten(value, prefix + key + '.') if isinstance(value, dict) else {prefix + key: value})
+            return flat
+        report = flatten(robocasa_file('robocasa-report.json', self.root).to_dict())
+        dev = flatten(robocasa_file('robocasa-dev.json', self.root).to_dict())
+        self.assertEqual({key: report.get(key) for key in report.keys() | dev.keys() if report.get(key) != dev.get(key)},
+                         self.REPORT_VS_DEV)
+
+    def test_the_report_condition_launches_without_a_profile_and_no_profile_admits_it(self):
+        from auriga.core.config import robocasa_compliance_violations
+        config = robocasa_file('robocasa-report.json', self.root)
+        self.assertEqual(robocasa_compliance_violations(config), [])                 # profile 'none'
+        config.with_overrides({'run': {'benchmark': True, 'task': 'OpenDrawer'}}).validate_launch()
+        with self.assertRaises(ConfigError) as caught:
+            config.with_overrides({'robocasa': {'compliance': 'policy_observations_v2'}})
+        self.assertIn('robocasa_', str(caught.exception))
 
     # The official conditions: every setting in which each differs from configs/robocasa-dev.json. Their seeds (7 for
     # the official cells, 11 for the sequential development cells) are case values of their benchmark groups.
@@ -623,10 +717,14 @@ class RoboCasaComplianceProfileTests(unittest.TestCase):
                    # Operator text, auxiliary models and a resumed thread add to what the actor reads.
                    'run.task_notes': 'Pull the handle twice.', 'run.task_notes_source': 'operator',
                    'features.self_briefing': True, 'features.visual_review_model': 'gpt-6.1-sol', 'run.resume': True}
-        self.assertEqual([dotted for dotted, _, _ in requirements], list(changed))
+        report = ('robocasa.legacy_task_queries', 'robocasa.legacy_worker_contract', 'robocasa.legacy_navview_camera',
+                  'robocasa.legacy_world_maps', 'robocasa.legacy_observation_contract', 'robocasa.legacy_continuation')
+        self.assertEqual([dotted for dotted, _, _ in requirements], list(report) + list(changed))
         # Without the object table, which needs the observation record and would fail first without it.
         compliant = with_setting(COMPLIANT_V2, 'robocasa.object_table', False)
         for dotted, required, _why in requirements:
+            if dotted in report:
+                continue
             document = with_setting(compliant, dotted, changed[dotted])
             if dotted == 'features.sandbox_enabled':
                 # Package egress off needs the sandbox; that check would refuse first, so egress is on here too.
@@ -636,6 +734,21 @@ class RoboCasaComplianceProfileTests(unittest.TestCase):
             message = str(caught.exception)
             self.assertTrue(message.startswith('robocasa_compliance_violation:policy_observations_v2: '), message)
             self.assertIn(f'{dotted}={json.dumps(changed[dotted])} (requires {json.dumps(required)}', message)
+        # Each technical-report switch is refused under the profile: by the profile itself, or first by another rule it
+        # cannot run with (a worker setting the profile requires, or the frozen report texts it needs).
+        for dotted, error in (('robocasa.legacy_continuation',
+                               'robocasa_legacy_reads_and_continuation_require_legacy_observation_contract'),
+                              ('robocasa.legacy_task_queries',
+                               'robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps'),
+                              ('robocasa.legacy_world_maps', 'robocasa_legacy_world_maps_excludes_state_record'),
+                              ('robocasa.legacy_navview_camera',
+                               'robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras'),
+                              ('robocasa.legacy_worker_contract',
+                               'robocasa_instruction_only_identity_excludes_legacy_worker_contract'),
+                              ('robocasa.legacy_observation_contract',
+                               'robocasa_legacy_observation_contract_requires_legacy_navview_camera_and_world_maps')):
+            with self.subTest(setting=dotted), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict(with_setting(compliant, dotted, True))
         # The profile never repairs a setting: a configuration without the compliant worker settings lists every one.
         with self.assertRaises(ConfigError) as caught:
             Config.from_dict({'backend': ROBOCASA_BACKEND, 'robocasa': {'compliance': 'policy_observations_v2'}})
@@ -661,9 +774,53 @@ class RoboCasaComplianceProfileTests(unittest.TestCase):
     def test_worker_settings_refuse_combinations_their_worker_cannot_honour(self):
         base = {'backend': ROBOCASA_BACKEND, 'features': {'external_perception': False}}
         for robocasa, error in (
-                (dict(object_table=True), 'robocasa_object_table_requires_state_record_observation_v1'),
-                (dict(horizon='official'), 'robocasa_official_horizon_requires_every_step_success_check')):
+                (dict(object_table=True), 'robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1'),
+                (dict(horizon='official'), 'robocasa_official_horizon_requires_every_step_success_check'),
+                # The technical-report switches: what their worker or their frozen texts cannot honour.
+                (dict(legacy_world_maps=True, state_record='observation_v1'),
+                 'robocasa_legacy_world_maps_excludes_state_record'),
+                (dict(cameras='official_v1', legacy_navview_camera=True),
+                 'robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras'),
+                (dict(cameras='official_v1', legacy_world_maps=True),
+                 'robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras'),
+                (dict(success_check='every_step', legacy_task_queries=True, legacy_observation_contract=True,
+                      legacy_navview_camera=True, legacy_world_maps=True),
+                 'robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps'),
+                (dict(success_check='every_step', legacy_world_maps=True),
+                 'robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps'),
+                (dict(episode_identity='instruction_only', legacy_worker_contract=True,
+                      legacy_observation_contract=True, legacy_navview_camera=True, legacy_world_maps=True),
+                 'robocasa_instruction_only_identity_excludes_legacy_worker_contract'),
+                (dict(legacy_observation_contract=True, legacy_world_maps=True),
+                 'robocasa_legacy_observation_contract_requires_legacy_navview_camera_and_world_maps'),
+                (dict(legacy_observation_contract=True, legacy_navview_camera=True),
+                 'robocasa_legacy_observation_contract_requires_legacy_navview_camera_and_world_maps'),
+                (dict(legacy_task_queries=True),
+                 'robocasa_legacy_worker_contract_and_task_queries_require_legacy_observation_contract'),
+                (dict(legacy_worker_contract=True),
+                 'robocasa_legacy_worker_contract_and_task_queries_require_legacy_observation_contract'),
+                (dict(guidance=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_guidance_requires_legacy_world_maps_and_task_queries'),
+                (dict(public_task_rules=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_public_task_rules_require_legacy_observation_contract_off'),
+                (dict(stage_step_receipts=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_stage_step_receipts_require_current_tool_contracts'),
+                (dict(preview_step_estimates=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_preview_step_estimates_require_current_tool_contracts'),
+                (dict(speed_control=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_motion_switches_require_legacy_observation_contract_off'),
+                (dict(step_economy=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_motion_switches_require_legacy_observation_contract_off'),
+                (dict(carry_safety=True, legacy_observation_contract=True, legacy_navview_camera=True,
+                      legacy_world_maps=True), 'robocasa_carry_safety_requires_legacy_observation_contract_off')):
             with self.subTest(robocasa=robocasa), self.assertRaisesRegex(ConfigError, error):
+                Config.from_dict(dict(base, robocasa=robocasa))
+        # RPent's record, the navview camera and the v1 continuation turn run only with the frozen report texts: no
+        # reported condition uses them under the current contracts, so alone they are refused.
+        for robocasa in (dict(legacy_world_maps=True, object_table=True), dict(legacy_navview_camera=True),
+                         dict(legacy_continuation=True)):
+            with self.subTest(robocasa=robocasa), self.assertRaisesRegex(
+                    ConfigError, 'robocasa_legacy_reads_and_continuation_require_legacy_observation_contract'):
                 Config.from_dict(dict(base, robocasa=robocasa))
         # Each compliant setting also stands alone (development arms), and the object table runs on the record.
         for robocasa in (dict(success_check='every_step'), dict(success_check='every_step', horizon='official'),
@@ -716,6 +873,26 @@ class RoboCasaComplianceProfileTests(unittest.TestCase):
         every_step = Config.from_dict({'backend': ROBOCASA_BACKEND, 'robocasa': {'success_check': 'every_step'}}).to_dict()
         with self.assertRaisesRegex(ValueError, 'unified_config_incompatible:robocasa.success_check'):
             queue.project_config_for_runtimes(every_step, [older])
+
+    def test_frozen_checkouts_without_the_report_switches_run_them_only_off(self):
+        """A checkout without the technical-report switches (the reproduction revisions of the development and
+        official conditions) runs a condition with them off exactly as this tree does: the queue omits them at their
+        defaults and records the omission, and refuses a run that sets one."""
+        from auriga.apps.evaluation import queue
+        from auriga.core.config import ROBOCASA_REPORT_SETTINGS
+        current = queue.runtime_config_schema(ROOT)
+        older = {name: set(fields) for name, fields in current.items()}
+        older['RoboCasaConfig'] -= set(ROBOCASA_REPORT_SETTINGS)
+        dev = robocasa_file('robocasa-dev.json', self.root).to_dict()
+        omissions = []
+        projected = queue.project_config_for_runtimes(dev, [older], omissions)
+        self.assertFalse(set(ROBOCASA_REPORT_SETTINGS) & set(projected['robocasa']))
+        self.assertEqual([item['key'] for item in omissions], ['robocasa.' + name for name in ROBOCASA_REPORT_SETTINGS])
+        self.assertEqual({item['reason'] for item in omissions}, {'target_schema_omits_default'})
+        report = robocasa_file('robocasa-report.json', self.root).to_dict()
+        with self.assertRaisesRegex(ValueError, r'^unified_config_incompatible:robocasa\.legacy_'):
+            queue.project_config_for_runtimes(report, [older])
+        self.assertEqual(queue.project_config_for_runtimes(report, [current]), report)
 
 
 class ArchivedConfigTests(unittest.IsolatedAsyncioTestCase):

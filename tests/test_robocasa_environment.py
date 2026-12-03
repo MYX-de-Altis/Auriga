@@ -250,12 +250,26 @@ class RPentKitchenTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported_robocasa_split:test"):
             environment.RPentKitchen.open("OpenDrawer", "test", 2)
 
-    def test_reset_is_the_primitive_constructor(self):
+    def test_reset_is_the_primitive_constructor_and_world_maps_add_an_env_state(self):
         kitchen = environment.RPentKitchen.open("OpenDrawer", "target", 2)
         kitchen.reset(self.root)
         self.assertEqual(self.calls[-1], ("primitives", str(self.root / "rpent"), None, None, False))
-        for name in ("state", "record", "load", "world_map_query", "keep_heavy"):  # no RPent state record
-            self.assertFalse(hasattr(kitchen, name), name)
+        self.assertIsNone(kitchen.state)                                   # no RPent state record by default
+        self.assertEqual(kitchen.keep_heavy, 7)
+        # The technical-report condition (robocasa.legacy_world_maps): RPent's EnvState record and its two tools.
+        kitchen.reset(self.root, world_maps=True)
+        self.assertEqual(self.calls[-1], ("env_state", str(self.root / "rpent-state")))
+        self.assertEqual([kitchen.record({"action": "initial_observation"}, None), kitchen.record({"action": "x"}, {})],
+                         [0, 1])
+        self.assertEqual(kitchen.load("agentview_world.npz", 1), {"artifact": "agentview_world.npz", "step": 1})
+        self.assertEqual(kitchen.world_map_query("back_project_batch", {"pixels": [[1, 2]], "camera": "wrist"})["camera"],
+                         "wrist")
+        self.assertEqual(kitchen.world_map_query("query_world_map", {"z_min": 0.8}), {"clusters": [], "z_min": 0.8})
+        with self.assertRaisesRegex(ValueError, "backend_query_unavailable:dump_state"):
+            kitchen.world_map_query("dump_state", {})
+        # navview's depth far plane comes from agentview's record metadata (RPent writes none for navview).
+        self.assertEqual(environment.RECORD_METADATA_CAMERA, {"agentview": "agentview", "wrist": "wrist",
+                                                              "navview": "agentview"})
         kitchen.close()
         self.assertEqual(self.calls[-1], ("close",))
 

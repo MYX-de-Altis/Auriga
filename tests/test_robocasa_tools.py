@@ -7,7 +7,10 @@ replacing the built-in, execute through ToolContext.execute and Harness.execute 
 call identity is never re-sent; the receipt survives a presentation failure), a stage preview that never steps physics,
 stage programs
 rejected before the worker, query tools from the actor and program entry points, availability that follows the
-worker's declarations, and arrival-order dispatch of every RoboCasa tool.
+worker's declarations, and arrival-order dispatch of every RoboCasa tool. The technical-report condition's frozen
+definitions (ReportToolTests): byte for byte the startup golden's, a robot_action schema that accepts exactly what the
+current stage contract accepts, every executor constant its text states still the executor's value, and its task
+queries and receipt field through both entry points.
 """
 from dataclasses import replace
 import json
@@ -24,7 +27,9 @@ from auriga.runtime.harness import Harness
 from auriga.runtime.programs.runner import ProgramRunner
 from auriga.runtime.tools.builtins import create_registry
 from auriga.runtime.tools.plugins import robocasa as plugin
-from auriga.runtime.tools.plugins.robocasa import RoboCasaToolPort, make_robocasa_tools
+from auriga.robot.backends.robocasa import motion as M
+from auriga.robot.backends.robocasa import stages as S
+from auriga.runtime.tools.plugins.robocasa import RoboCasaToolPort, make_native_robot_action, make_robocasa_tools
 from robocasa_fixture import InProcessRobot
 
 # The worker's own observation record with the object-table lift (the world-point reads).
@@ -34,6 +39,10 @@ RECORD = dict(object_table=True, state_record="observation_v1")
 OFFICIAL_CAMERAS = ("agentview", "agentview_right", "wrist")
 # Catalogue order of the plugin's tools (object_table follows them, robocasa_object_table.py).
 ROBOCASA_TOOLS = ("back_project_batch", "query_world_map", "robot_action")
+# The robocasa settings of configs/robocasa-report.json that select its tools (the technical-report condition).
+REPORT = dict(object_table=True, legacy_worker_contract=True, legacy_task_queries=True, legacy_navview_camera=True,
+              legacy_world_maps=True, legacy_observation_contract=True)
+REPORT_STARTUP = Path(__file__).with_name("fixtures") / "robocasa_report_startup.json"
 
 
 def robocasa_config(root, **robocasa):
@@ -64,9 +73,13 @@ class RoboCasaToolHarness(unittest.TestCase):
             run_id="robocasa-tools", episode_id="ep", env_instance_id="env", env_generation=1))
         self.addCleanup(store.close)
         holder = {}
-        # As the Workbench wires them (_robocasa_tool_specs): the run's camera set and its world-point record.
-        cameras = get_robocasa_robot().camera_ids(config.robocasa.cameras)
-        options = dict(cameras=cameras, world_maps=config.robocasa.world_points)
+        # As the Workbench wires them (_robocasa_tool_specs): the run's camera set and its world-point record, and
+        # the technical-report condition's frozen texts and task queries.
+        cameras = get_robocasa_robot().camera_ids(config.robocasa.cameras,
+                                                  legacy_navview_camera=config.robocasa.legacy_navview_camera)
+        options = dict(cameras=cameras, world_maps=config.robocasa.world_points,
+                       task_queries=config.robocasa.legacy_task_queries,
+                       report_texts=config.robocasa.legacy_observation_contract)
         options.update(factory)
         specs = make_robocasa_tools(port or RoboCasaToolPort.bind(lambda: holder["harness"]), **options)
         harness = Harness(store, robot, observation_profile="rgb_proprio_v1", motion_review=False, config=config,
@@ -146,6 +159,165 @@ class DefinitionTests(RoboCasaToolHarness):
             with self.subTest(tool=spec.name):
                 self.assertIs(spec.parallel, False)
                 self.assertFalse(registry.parallel_safe(spec.name, {"stages": [{"kind": "wait"}], "pixels": [[1, 1]]}))
+
+
+def description_texts(schema):
+    """Every description string of a JSON schema, in document order."""
+    if isinstance(schema, dict):
+        return ([schema["description"]] if isinstance(schema.get("description"), str) else []) + [
+            text for key, value in schema.items() if key != "description" for text in description_texts(value)]
+    if isinstance(schema, list):
+        return [text for value in schema for text in description_texts(value)]
+    return []
+
+
+def without_descriptions(schema):
+    if isinstance(schema, dict):
+        return {key: without_descriptions(value) for key, value in schema.items() if key != "description"}
+    if isinstance(schema, list):
+        return [without_descriptions(value) for value in schema]
+    return schema
+
+
+def stated_constants():
+    """Every executor constant the frozen robot_action text states, formatted as the text states it (the v1 package
+    rendered the text from the same constants of motion.py and stages.py)."""
+    w = M.ARM_STALL_WINDOWS
+    return [
+        f"(ik_accept: residual <= {M.IK_ACCEPT_POS_M:g} m and {M.IK_ACCEPT_ROT_RAD:g} rad",
+        f"path_kind (cartesian, or joint for a reorientation above {M.JOINT_PATH_MIN_TURN:g} rad)",
+        plugin.NO_COLLISION_MODEL,
+        f"(default {M.TUCK_RADIUS_M:g}); only done when the grip site is farther out than max({M.TUCK_TRIGGER_M:g}, "
+        "radius_m).",
+        f"(default {M.TUCK_RAISE_M:g}; skipped when it would end above world z {M.TUCK_RAISE_MAX_Z:g}; 0: no raise).",
+        f"Defaults: arm kinds {M.ARM_TOL_M:g}, base (origin xy) {M.BASE_TOL_M:g}, torso (height) {M.TORSO_TOL_M:g}.",
+        f"orientation residual accepted as ok (default {M.ARM_TOL_RAD:g}).",
+        f"position tolerance of the lift sub-step (default {M.GRASP_LIFT_TOL_M:g}).",
+        f"heading tolerance (default {M.BASE_TOL_RAD:g}).",
+        f"motions converge to {M.CONVERGE_FRACTION:g} x the tolerance",
+        f"control steps ({M.CONTROL_HZ} per second) without progress before the motion stops. Defaults: "
+        f"move/line/macro moves {w['move']}, press {w['press']}, arc/twist waypoints {w['sweep']}, place probe "
+        f"{w['probe']}; base {M.BASE_FREE['stall_steps']} (free) / {M.BASE_CARRY['stall_steps']} (carry).",
+        f"(default arm {M.ARM_STALL_MIN_PROGRESS_M:g}, base {M.BASE_STALL_MIN_PROGRESS_M:g}).",
+        f"progress = position error + {M.ARM_STALL_ROT_WEIGHT:g} m/rad x rotation error; base: distance + "
+        f"{M.BASE_STALL_YAW_WEIGHT:g} m/rad x heading error",
+        f"A base drive also stops after {M.BASE_SLOW_STEPS} steps under {M.BASE_PUSH_FRACTION:.0%} of the profiled",
+        f"'direct' (default {S.TRANSIT_DEFAULT!r})",
+        f"the waypoint is pulled in to (default {S.VIA_RADIUS_M:g}).",
+        f"entry grip-site height (default {S.VIA_CLEARANCE_M:g}).",
+        f"no waypoint for entries closer than this (default {S.VIA_MIN_TRAVEL_M:g}).",
+        f"The waypoint is dropped when within {S.VIA_MIN_SEPARATION_M:g} m of either end.",
+        f"Default {M.BACKOFF_M:g}; 0 keeps the contact pose.",
+        f"without closing (default {S.APPROACH_SHORTFALL_M:g}).",
+        f"before releasing (default {S.PLACE_PROBE_M:g}; 0: no probe).",
+        "Defaults: " + ", ".join(f"{k} {v:g}" for k, v in S.MIN_PROGRESS_FRACTION.items()) + ".",
+        f"a twist larger than chunk_deg + {S.TWIST_CHUNK_SLACK_DEG:g} ratchets",
+        f"until within {S.TWIST_DONE_DEG:g} deg of angle_deg. Default {S.TWIST_CHUNK_DEG:g};",
+        f"before unwinding (default {S.TWIST_REGRASP_BACKOFF_M:g}).",
+        f"Default object {M.GRIP_SHIFT_WARN_M:g}, fixture_handle 0",
+        f"max(empty_below_m + {M.GRIP_DROP_FLOOR_MARGIN_M:g}, min(w - {M.GRIP_DROP_MARGIN_M:g}, "
+        f"{M.GRIP_DROP_FRACTION:g} x w))",
+        f"fixture_handle: empty_below_m + {M.GRIP_DROP_FLOOR_MARGIN_M:g}.",
+        f"before the loss is declared (default {M.GRIP_DROP_STEPS}).",
+        f"also the holding_likely threshold (default {M.GRIP_EMPTY_BELOW_M:g}).",
+        f"until the opening changes under {M.GRIP_SETTLE_M:g} m/step for {M.GRIP_SETTLE_STEPS} steps (at most "
+        f"{M.GRIP_CLOSE_MAX_STEPS}).",
+        f"treat a narrowing over {M.CONTACT_NARROWING_M:g} m as support contact.",
+        f"for a turn above {M.TUCK_MIN_TURN_RAD:g} rad, but not for moves under {M.TUCK_MIN_TRAVEL_M:g} m",
+        f"lift before the hold (default {M.CARRY_LIFT_M:g}; skipped when it would end above world z "
+        f"{M.CARRY_LIFT_MAX_Z:g}).",
+        f"lift, hold {M.CARRY_HOLD_STEPS} control steps and read the grip",
+        f"back along the approach from the grasp point (default {S.PREGRASP_M:g}).",
+        f"after closing (default {S.LIFT_M:g};",
+        f"entry pose distance back along the approach (default {S.PREPLACE_M:g}).",
+        f"after release (default {S.RETREAT_M:g}).",
+        f"along -normal (default {S.DEPTH_M:g}).",
+        f"out along the normal (default {S.STANDOFF_M:g}).",
+        f"wait: control steps to hold still ({M.CONTROL_HZ} per second; default {S.WAIT_STEPS}).",
+    ]
+
+
+class ReportToolTests(RoboCasaToolHarness):
+    """configs/robocasa-report.json (robocasa.legacy_observation_contract): the frozen definitions of the
+    technical-report condition with the current handlers."""
+
+    def report_specs(self):
+        return make_robocasa_tools(RoboCasaToolPort(None, None, None), cameras=("agentview", "wrist", "navview"),
+                                   world_maps=True, task_queries=True, report_texts=True)
+
+    def test_report_definitions_are_the_startup_goldens_and_robot_action_replaces_the_builtin(self):
+        specs = self.report_specs()
+        self.assertEqual([spec.name for spec in specs], list(ROBOCASA_TOOLS) + ["success_criteria", "task_progress"])
+        golden = {tool["name"]: tool for tool in json.loads(REPORT_STARTUP.read_text())["catalog"]}
+        for spec in specs:
+            with self.subTest(tool=spec.name):
+                self.assertEqual(json.dumps(spec.definition), json.dumps(golden[spec.name]))
+                self.assertIs(spec.parallel, False)
+        registry = create_registry(specs)
+        self.assertEqual(registry.spec("robot_action", role="actor").api_version, "2.0")
+        self.assertEqual((specs[2].replaces_builtin, specs[2].roles), (True, frozenset({"actor"})))
+        self.assertEqual([spec.roles for spec in specs if spec.name != "robot_action"],
+                         [frozenset({"actor", "program"})] * 4)
+        # The frozen files: RPent's world-map entries and the v1 package's four definitions, read as data.
+        self.assertEqual([entry["name"] for entry in json.loads(plugin.REPORT_TOOLS.read_text())["tools"]],
+                         ["robot_action", "success_criteria", "task_progress", "object_table"])
+
+    def test_the_frozen_robot_action_schema_accepts_exactly_what_the_current_stage_contract_accepts(self):
+        frozen = plugin.report_definition("robot_action")["inputSchema"]
+        current = make_native_robot_action(RoboCasaToolPort(None, None, None), cameras=("agentview", "navview", "wrist"),
+                                           world_points=True).definition["inputSchema"]
+        # Only texts differ: every type, bound, enum, item count and required field is the executor's.
+        self.assertEqual(without_descriptions(frozen), without_descriptions(current))
+        stage = frozen["properties"]["stages"]
+        self.assertEqual((stage["maxItems"], stage["items"]["properties"]["kind"]["enum"]), (S.MAX_STAGES, list(S.KINDS)))
+
+    def test_every_executor_constant_the_frozen_text_states_is_the_executor_value(self):
+        definition = plugin.report_definition("robot_action")
+        texts = "\n".join([definition["description"], *description_texts(definition["inputSchema"])])
+        for fragment in stated_constants():
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, texts)
+
+    def test_the_report_texts_refuse_what_they_do_not_document(self):
+        port = RoboCasaToolPort(None, None, None)
+        with self.assertRaisesRegex(ValueError, "robocasa_task_queries_require_report_texts"):
+            make_robocasa_tools(port, cameras=OFFICIAL_CAMERAS, world_maps=True, task_queries=True)
+        for switch in ("stage_steps", "step_limit", "step_estimates", "speed_control", "step_economy", "carry_safety"):
+            with self.subTest(switch=switch), self.assertRaisesRegex(
+                    ValueError, "robocasa_report_texts_exclude_the_contract_switches"):
+                make_robocasa_tools(port, cameras=("agentview", "wrist", "navview"), world_maps=True, report_texts=True,
+                                    **{switch: True})
+        for cameras, world_maps in ((("agentview", "wrist"), True), (("agentview", "wrist", "navview"), False)):
+            with self.subTest(cameras=cameras, world_maps=world_maps), self.assertRaisesRegex(
+                    ValueError, "robocasa_report_texts_require_the_report_cameras_and_world_maps"):
+                make_robocasa_tools(port, cameras=cameras, world_maps=world_maps, report_texts=True)
+
+    def test_execute_display_carries_the_receipt_task_progress(self):
+        harness, robot, _ = self.harness(robocasa=REPORT)
+        catalog = {tool["name"]: tool for tool in harness.tool_registry.catalog(harness)}
+        self.assertEqual(json.dumps(catalog["robot_action"]), json.dumps(plugin.report_definition("robot_action")))
+        response = self.call(harness, "robot_action", {"stages": [{"kind": "wait", "steps": 3}]})
+        display = json.loads(response["contentItems"][0]["text"])
+        self.assertEqual((display["status"], display["executed_native_steps"]), ("completed", 3))
+        self.assertEqual(display["task_progress"]["success"], False)
+        self.assertEqual(set(display), {"status", "reason", "result", "executed_native_steps", "task_progress",
+                                        "result_observation_id"})
+
+    def test_task_and_world_map_queries_answer_both_entry_points_without_stepping(self):
+        harness, robot, _ = self.harness(robocasa=REPORT)
+        before = harness.latest["sim_step"]
+        result = json.loads(self.call(harness, "back_project_batch", {"pixels": [[1, 2], [3, 4]]})["contentItems"][0]["text"])
+        self.assertEqual((result["summary"]["valid_count"], result["camera"]), (2, "agentview"))
+        progress = json.loads(self.call(harness, "task_progress", {}, call_id="progress")["contentItems"][0]["text"])
+        self.assertEqual(progress["success"], False)
+        criteria = json.loads(self.call(harness, "success_criteria", {}, call_id="criteria")["contentItems"][0]["text"])
+        self.assertIn("_check_success", criteria["text"])
+        program = self.program(harness, "r = client.call('query_world_map', {'z_min': 0.8, 'z_max': 1.0})\n"
+                                        "assert r['success'] and r['kind'] == 'data', r\nprint(len(r['data']['clusters']))")
+        self.assertEqual(program["status"], "succeeded", program)
+        self.assertEqual([name for name, _ in robot.queries],
+                         ["back_project_batch", "task_progress", "success_criteria", "query_world_map"])
+        self.assertEqual((robot.executions, harness.latest["sim_step"]), ([], before))
 
 
 class RobotActionTests(RoboCasaToolHarness):

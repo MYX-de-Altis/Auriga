@@ -1,5 +1,5 @@
 {
- "_doc": "Dotted key paths, in document order, of Config().to_dict() and of Config.load(\"configs/robocasa-official.json\", environ={}).to_dict() on a74e905 (main + RoboCasa365 v2, the RoboDojo/RoboCasa reference of the RoboColiseum merge); captured read-only from that checkout, without the keys of the RoboCasa settings this tree no longer has. Values are not recorded (paths depend on the host).",
+ "_doc": "Dotted key paths, in document order, of Config().to_dict() and of Config.load(\"configs/robocasa-official.json\", environ={}).to_dict() on a74e905 (main + RoboCasa365 v2, the RoboDojo/RoboCasa reference of the RoboColiseum merge); captured read-only from that checkout, without the keys of the three RoboCasa settings this tree does not have (robocasa.continuation, robocasa.public_task_rules_catalog, robocasa.motion_early_stop). Values are not recorded (paths depend on the host).",
  "default": [
   "version",
   "run.run_dir",
@@ -436,7 +436,13 @@
   "robocasa.split",
   "robocasa.assets_path",
   "robocasa.object_table",
+  "robocasa.legacy_worker_contract",
+  "robocasa.legacy_task_queries",
+  "robocasa.legacy_navview_camera",
+  "robocasa.legacy_world_maps",
+  "robocasa.legacy_observation_contract",
   "robocasa.guidance",
+  "robocasa.legacy_continuation",
   "robocasa.compliance",
   "robocasa.success_check",
   "robocasa.horizon",

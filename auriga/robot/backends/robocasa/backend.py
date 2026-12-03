@@ -101,17 +101,15 @@ class RobotBackend(RobotProcess):
     # query_world_map read them directly; lift_masks (robocasa.object_table, reached by the actor only through the
     # object_table tool) lifts SAM masks onto the same world map. The robot_action stage field target_px is no query:
     # the worker resolves it on the same world map, and the tool offers it only when the run publishes world points,
-    # i.e. together with back_project_batch and query_world_map, so the world-map label already covers it.
+    # i.e. together with back_project_batch and query_world_map, so the world-map label already covers it. The
+    # technical-report condition's success_criteria and task_progress (robocasa.legacy_task_queries) disclose the task's
+    # success check and its live predicates.
     query_disclosure = MappingProxyType({"back_project_batch": "world_map", "query_world_map": "world_map",
-                                         "lift_masks": "world_map"})
+                                         "lift_masks": "world_map", "success_criteria": "privileged_task",
+                                         "task_progress": "privileged_task"})
     # The published Harness source documents the ARX/RoboDojo tool implementation, not these tools: the actor gets no
     # /harness mount and no pointer to the staged copy.
     actor_harness_source = False
-    # The startup contract this backend declares to the Harness: the RoboCasa contract has a single arm and states its
-    # stage-program semantics in its own startup text, so it declares neither a cross-arm handoff policy nor the ARX
-    # batch semantics.
-    cross_arm_handoff = False
-    stage_execution = None
     # Files of a finished run a chained queue case may inherit (manifest inherit_artifact, relative to the run
     # directory): the trial's random-state snapshot of robocasa.trial_protocol='official_sequential'.
     chain_artifacts = (trial_protocol.CHAIN_ARTIFACT,)
@@ -142,6 +140,11 @@ class RobotBackend(RobotProcess):
         # The run condition's compliance profile (None without one); see disconnect_failure.
         self.compliance = compliance_profile(config)
         self.split, self.assets_path, self.object_table = settings.split, settings.assets_path, settings.object_table
+        # robocasa.legacy_*: the technical-report condition's worker switches, each a flag only when on.
+        self.legacy_worker_contract = settings.legacy_worker_contract
+        self.legacy_task_queries = settings.legacy_task_queries
+        self.legacy_navview_camera = settings.legacy_navview_camera
+        self.legacy_world_maps = settings.legacy_world_maps
         # robocasa.stage_step_receipts / preview_step_estimates: per-stage native steps in the execute receipts and
         # step estimates in the previews; robocasa.speed_control / step_economy: the executor's motion switches. Each
         # is a flag only when on, so the command line of a run without them is unchanged.
@@ -164,13 +167,21 @@ class RobotBackend(RobotProcess):
             if self.trial_index > 0 and (self.trial_snapshot_in is None or self.trial_snapshot_in_sha256 is None):
                 raise ValueError(f"robocasa_trial_snapshot_missing: trial {self.trial_index} needs its predecessor's "
                                  "snapshot (run.inherited_artifact) and its sha256")
+        # The startup contract this backend declares to the Harness. The RoboCasa contract has a single arm and states
+        # its stage-program semantics in its own startup text, so it declares neither a cross-arm handoff policy nor
+        # the ARX batch semantics; the frozen report texts (robocasa.legacy_observation_contract) published both, as
+        # the v1 package did.
+        from ....core.presentation.actor_output import ARX_STAGE_EXECUTION
+        self.cross_arm_handoff = settings.legacy_observation_contract
+        self.stage_execution = ARX_STAGE_EXECUTION if settings.legacy_observation_contract else None
         from ....core.storage.images import image_settings
         self.image_settings = image_settings(config.images.to_dict())
         super().__init__(run_dir)
 
     def command(self):
         """The worker command line: identity, profile, every compliant-condition setting with its value (so the worker
-        never falls back to a default of its own) and one flag per enabled object-table, receipt or motion switch."""
+        never falls back to a default of its own) and one flag per enabled object-table, technical-report, receipt or
+        motion switch."""
         command = [self.python, "-u", "-m", "auriga.robot.backends.robocasa.worker", "--task", self.task,
                    "--seed", str(self.seed), "--split", self.split, "--run-dir", str(self.run_dir),
                    "--robot-model-id", self.robot_binding.robot.robot_model_id,
@@ -180,6 +191,10 @@ class RobotBackend(RobotProcess):
         for name, flag in COMPLIANT_FLAGS.items():
             command += [flag, self.worker_settings[name]]
         for flag, enabled in (("--object-table", self.object_table),
+                              ("--legacy-worker-contract", self.legacy_worker_contract),
+                              ("--legacy-task-queries", self.legacy_task_queries),
+                              ("--legacy-navview-camera", self.legacy_navview_camera),
+                              ("--legacy-world-maps", self.legacy_world_maps),
                               ("--stage-step-receipts", self.stage_step_receipts),
                               ("--preview-step-estimates", self.preview_step_estimates),
                               ("--speed-control", self.speed_control), ("--step-economy", self.step_economy),

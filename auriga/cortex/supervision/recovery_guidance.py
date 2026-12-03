@@ -43,8 +43,9 @@ EVIDENCE_INSTRUCTIONS = (
 
 # Wording for a backend that declares no native-step limit (capabilities action_budget.native_step_limit null, so
 # native_steps_remaining is null), selected by the run (``unbudgeted_wording``): the same advice without step-budget
-# wording, and the recovery context omits the budget fields (ContinuationPolicy(unbudgeted_recovery=True); no RoboCasa
-# condition selects them).
+# wording, and the recovery context omits the budget fields (ContinuationPolicy(unbudgeted_recovery=True)). These are
+# the v1 package's RoboCasa continuation texts; the RoboCasa technical-report condition selects them
+# (robocasa.legacy_continuation).
 UNBUDGETED_INSTRUCTIONS = (
     "Before acting again, choose one concrete recovery objective and the fresh RGB/measured evidence "
     "that would verify it. Briefly identify what failed or remains uncertain and what changes in this "
@@ -63,7 +64,7 @@ UNBUDGETED_EVIDENCE_INSTRUCTIONS = (
     "useful next step nor a decision-changing observation is supported, state the concrete limitation "
     "once; do not claim task success or global infeasibility. This episode has no native-step limit."
 )
-# Neutral wording, selected by the run (``neutral_wording``; the RoboCasa conditions):
+# Neutral wording, selected by the run (``neutral_wording``; the RoboCasa conditions without the v1 continuation):
 # the same advice without any success, completion or termination rule, for a backend with or without a declared
 # native-step limit (a null limit leaves the context's budget fields null). The episode's own end is never described.
 NEUTRAL_INSTRUCTIONS = (

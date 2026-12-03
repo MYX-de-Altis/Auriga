@@ -5,7 +5,10 @@ test_robocasa_identity_render): the tool wiring per robocasa switch, the prompt 
 catalogues or overrides, ARX notes withheld, the actor-source sentence, guidance, observation contract, the public task
 rules), the RoboCasa startup contract (no ARX execution text, handoff policy, robot-information briefing or
 episode-end sentence; capabilities without the ARX handoff and batch records), the official horizon end to end, the
-manifest fields read from capabilities and config, and the resume guard for any Auriga backend worker.
+manifest fields read from capabilities and config, and the resume guard for any Auriga backend worker. On the
+technical-report condition (configs/robocasa-report.json; startup payload pinned by test_robocasa_identity_render): the
+frozen v1 startup text with the ARX execution text, handoff policy and robot-information briefing, its six tools, the
+privileged-task policy label and the v1 continuation recorded at start.
 """
 import json
 from pathlib import Path
@@ -15,7 +18,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from auriga.apps.evaluation.episode import NEUTRAL_CONTINUATION, ContinuationPolicy
+from auriga.apps.evaluation.episode import BENCHMARK_CONTINUATION, NEUTRAL_CONTINUATION, ContinuationPolicy
 from auriga.apps.gateway.workbench import Workbench
 from auriga.core.config import Config
 from auriga.core.contracts import IDENTITY
@@ -148,6 +151,51 @@ class WorkbenchHookTests(unittest.IsolatedAsyncioTestCase):
                          (NEUTRAL_CONTINUATION, recovery_guidance.NEUTRAL_BUDGETED_EVIDENCE_INSTRUCTIONS,
                           "current actor observation and native budget; measured home status", "neutral_budgeted"))
         self.assertEqual(manifest["benchmark_terminal_policy"], "native_terminal_and_task_limits_v3")
+
+    async def test_the_report_condition_keeps_the_v1_startup_text_tools_and_continuation(self):
+        from auriga.core.presentation.actor_output import ARX_STAGE_EXECUTION
+        workbench, session, prompt, manifest = await self.start("robocasa-report.json")
+        self.assertTrue(prompt.startswith("Complete the following native RoboCasa365 task: Open the drawer.\n"))
+        self.assertNotIn("RoboDojo", prompt)
+        self.assertNotIn("Task notes:", prompt)
+        self.assertIn(TERMINAL_SENTENCE, prompt)                             # the frozen text, as measured
+        instructions = session.instructions
+        self.assertIn("## Observation contract\n" + robocasa_guidance.REPORT_OBSERVATION_CONTRACT, instructions)
+        self.assertNotIn("Read the public Harness implementation under", instructions)
+        self.assertIn("\n\n" + robocasa_guidance.report_guidance(request_limit=100, object_table=True)
+                      + "\nRobot runtime capabilities\n", instructions)
+        # The v1 startup text carried the ARX execution text, handoff policy and robot-information briefing.
+        for kept in ("Robot physical information\n", "\n\nHarness instructions\n", "## Motion planning",
+                     "## Run handoff policy", "geometry_image is an optional illustrative drawing"):
+            self.assertIn(kept, instructions)
+        self.assertIn("handoff_policy", workbench.harness.capabilities)
+        self.assertFalse(workbench.harness.operation_memory.episode_scope)    # no compliance profile
+        self.assertIn('"stage_execution":' + json.dumps(ARX_STAGE_EXECUTION), instructions)
+        catalog = [tool["name"] for tool in workbench.actor_tools()]
+        self.assertEqual(catalog[-6:], ["back_project_batch", "query_world_map", "robot_action", "success_criteria",
+                                        "task_progress", "object_table"])
+        self.assertEqual(catalog.count("robot_action"), 1)
+        tools = {tool["name"]: tool for tool in manifest["tool_catalog"]["tools"]}
+        self.assertEqual((tools["robot_action"]["api_version"], tools["robot_action"]["parallel"]), ("2.0", False))
+        self.assertEqual((manifest["data_origin"], manifest["runtime_protocol"], manifest["model_request_limit"]),
+                         ("robocasa_runtime", "robocasa-native-v1", 100))
+        self.assertEqual(manifest["actor_information_policy"],
+                         "robocasa-rgb-proprio-world-map-privileged-task-predicates-v1")
+        self.assertEqual(manifest["actor_information_disclosure"]["privileged_task_queries"],
+                         ["success_criteria", "task_progress"])
+        self.assertEqual((manifest["public_task_rules"], manifest["task_instruction_override"]), (None, None))
+        self.assertIsNone(manifest["task_notes"])
+        order = [event["payload"]["order"] for event in workbench.store.events(limit=500)
+                 if event["type"] == "robot_information.initialized"]
+        self.assertEqual(order, [["robot_information", "harness_instructions", "task", "task_notes"]])
+        # The continuation the run will send is fixed at start and recorded: the v1 text and the recovery wording
+        # without native-step budgets.
+        self.assertEqual(workbench.continuation_policy, ContinuationPolicy(BENCHMARK_CONTINUATION, True))
+        guidance = self.task_prompt(workbench)["completion_guidance"]
+        self.assertEqual((guidance["continuation_prompt"], guidance["recovery_guidance"]),
+                         (BENCHMARK_CONTINUATION, dict(version=recovery_guidance.EVIDENCE_VERSION,
+                                                       instructions=recovery_guidance.UNBUDGETED_EVIDENCE_INSTRUCTIONS,
+                                                       context="current actor observation; measured home status")))
 
     async def test_the_development_condition_lists_and_archives_the_public_task_rules(self):
         """The episode task's public success conditions (catalogue robocasa_task_rules_v2.json) follow the task text,

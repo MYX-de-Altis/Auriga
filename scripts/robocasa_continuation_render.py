@@ -14,7 +14,9 @@ native-step limit (``horizon_capabilities``, ``HORIZON_BUDGET``).
         --ignore-local-config --out dev.json
 
 ``tests/fixtures/robocasa_dev_continuation.json`` is the render of the development condition; the tests render the
-development and official conditions against it.
+development and official conditions against it. ``tests/fixtures/robocasa_report_continuation.json`` is the render of
+the technical-report condition (``--config configs/robocasa-report.json``), whose scenarios are byte for byte those of
+revision 48f64ee's v1-parity condition (the v1 package's continuation turns).
 """
 from __future__ import annotations
 

@@ -1,8 +1,10 @@
-"""RoboCasa JSONL worker: the default contract, queries, stage programs, observer operations and the worker-side
-import boundary.
+"""RoboCasa JSONL worker: the default contract, the technical-report condition's worker (its golden and RPent's
+world-map record), queries, stage programs, observer operations and the worker-side import boundary.
 
 CPU only: the real RoboCasaAdapter on tests/robocasa_fixture.py's kitchen and executor (no MuJoCo, robosuite or
-RPent). Key order is part of the capability comparison because capabilities reach the model verbatim.
+RPent). Key order is part of the capability comparison because capabilities reach the model verbatim. The report
+worker's golden (tests/fixtures/robocasa_report_worker.json, tests/robocasa_report_worker.py) holds the outputs on
+which revision 48f64ee checked its worker against the v1 package's worker.
 """
 from argparse import Namespace
 import ast
@@ -16,9 +18,13 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest import mock
 
+import numpy as np
+
 from auriga.core.observation_policy import LEGACY_ACTOR_PROFILE, actor_robot_state
 from auriga.robot.backends.robocasa import worker
+from auriga.robot.backends.robocasa.object_lift import encode_mask
 from robocasa_fixture import FIXTURE_INPUTS, FixtureKitchen, fixture_adapter, robot_snapshot
+from robocasa_report_worker import FIXTURE as REPORT_WORKER_GOLDEN, report_worker_outputs
 
 ROOT = Path(__file__).resolve().parents[1]
 # The capability keys of the default contract, in the order the worker declares them.
@@ -32,11 +38,17 @@ CAPABILITY_KEYS = ["backend", "environment", "data_origin", "runtime_protocol", 
 def arguments(directory, **switches):
     values = dict(task=FIXTURE_INPUTS["task"], seed=FIXTURE_INPUTS["seed"], split=FIXTURE_INPUTS["split"], gpu=None,
                   run_dir=str(directory), robot_model_id="panda-omron", observation_profile=LEGACY_ACTOR_PROFILE,
-                  object_table=False, success_check="action_end", horizon="none",
+                  object_table=False, legacy_worker_contract=False, legacy_task_queries=False,
+                  legacy_navview_camera=False, legacy_world_maps=False, success_check="action_end", horizon="none",
                   cameras="rpent_v1", state_record="none", episode_identity="full", stage_step_receipts=False,
                   preview_step_estimates=False)
     values.update(switches)
     return Namespace(**values)
+
+
+# The worker flags of configs/robocasa-report.json (the technical-report condition).
+REPORT = dict(object_table=True, legacy_worker_contract=True, legacy_task_queries=True, legacy_navview_camera=True,
+              legacy_world_maps=True)
 
 
 class WorkerCase(unittest.TestCase):
@@ -82,6 +94,8 @@ class DefaultContractTests(WorkerCase):
                                  "source_kind": "measurement"})
         self.assertEqual(actor_robot_state(observation["robot_state"], LEGACY_ACTOR_PROFILE)["torso"],
                          {"height_m": 0.12, "source_kind": "measurement"})
+        navview = self.adapter(legacy_navview_camera=True).observe()
+        self.assertEqual([camera["camera_id"] for camera in navview["cameras"]], ["agentview", "wrist", "navview"])
 
     def test_world_point_reads_need_the_observation_record(self):
         adapter = self.adapter()
@@ -91,6 +105,7 @@ class DefaultContractTests(WorkerCase):
         receipt = adapter.execute(self.program([{"kind": "wait", "steps": 2}]), lambda value: None, threading.Event())
         self.assertNotIn("task_progress", receipt)
         self.assertIsNone(adapter.observation_record)
+        self.assertEqual((self.kitchen.records, self.kitchen.env.progress_reads), ([], 0))   # no RPent record or read
         failed = adapter.execute(self.program([{"kind": "move", "target_px": {"pixels": [[1, 2]]}}]), lambda value: None,
                                  threading.Event())
         self.assertEqual((failed["status"], failed["reason"], failed["executed_native_steps"]),
@@ -109,7 +124,20 @@ class ConfigurationTests(unittest.TestCase):
                                      "robocasa_observation_profile_unsupported:rgb_proprio_calibrated_v1"),
                                     (dict(observation_profile="rgbd_proprio_calibrated_v1"),
                                      "robocasa_observation_profile_unsupported:rgbd_proprio_calibrated_v1"),
-                                    (dict(object_table=True), "robocasa_object_table_requires_state_record_observation_v1"),
+                                    (dict(object_table=True),
+                                     "robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1"),
+                                    (dict(legacy_world_maps=True, state_record="observation_v1"),
+                                     "robocasa_legacy_world_maps_excludes_state_record"),
+                                    (dict(legacy_world_maps=True, cameras="official_v1"),
+                                     "robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras"),
+                                    (dict(legacy_navview_camera=True, cameras="official_v1"),
+                                     "robocasa_navview_camera_requires_rpent_v1_cameras"),
+                                    (dict(legacy_task_queries=True, success_check="every_step"),
+                                     "robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps"),
+                                    (dict(legacy_world_maps=True, success_check="every_step"),
+                                     "robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps"),
+                                    (dict(legacy_worker_contract=True, episode_identity="instruction_only"),
+                                     "robocasa_instruction_only_identity_excludes_legacy_worker_contract"),
                                     (dict(robot_model_id="arx-x5"), "unsupported_robocasa_robot")):
                 with self.subTest(switches=switches), self.assertRaisesRegex(ValueError, error):
                     adapter._configure(arguments(directory, **switches))
@@ -119,11 +147,118 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual((args.split, args.gpu, args.robot_model_id, args.observation_profile),
                          ("target", None, "panda-omron", "rgb_proprio_v1"))
         self.assertFalse(any((args.object_table, args.stage_step_receipts, args.preview_step_estimates,
-                              args.speed_control, args.step_economy, args.carry_safety)))
+                              args.speed_control, args.step_economy, args.carry_safety, args.legacy_worker_contract,
+                              args.legacy_task_queries, args.legacy_navview_camera, args.legacy_world_maps)))
         self.assertEqual((args.success_check, args.horizon, args.cameras, args.state_record, args.episode_identity),
                          ("action_end", "none", "rpent_v1", "none", "full"))
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             worker.parse_args(["--task", "OpenDrawer", "--seed", "2", "--run-dir", "/tmp/w", "--split", "test"])
+
+
+class ReportConditionTests(WorkerCase):
+    """The technical-report condition's worker (robocasa.legacy_*): its golden, the projection of its observations
+    and the privileged replies it adds."""
+
+    def test_report_worker_outputs_equal_the_golden_byte_for_byte(self):
+        golden = json.loads(REPORT_WORKER_GOLDEN.read_text())
+        self.assertEqual(json.dumps(report_worker_outputs(self.root)),
+                         json.dumps({key: value for key, value in golden.items() if key != "source"}))
+        # The capabilities name the episode (task, split, seed) and the privileged queries; the robot state has no torso.
+        capabilities = golden["capabilities"]
+        self.assertEqual((capabilities["task"], capabilities["split"], capabilities["seed"]), ("OpenDrawer", "target", 2))
+        self.assertEqual(capabilities["backend_queries"], ["back_project_batch", "query_world_map", "preview_stages",
+                                                           "success_criteria", "task_progress", "lift_masks"])
+        self.assertNotIn("observer_video", capabilities)
+        self.assertNotIn("torso", golden["state_summary"])
+        self.assertEqual(golden["camera_ids"], ["agentview", "wrist", "navview"])
+
+    def test_privileged_replies_round_and_drop_like_the_v1_worker(self):
+        adapter = self.adapter(**REPORT)
+        self.assertEqual(adapter.query("task_progress"), {"task_progress": {
+            "drawer_open": True, "handle_dist": 0.0346, "count": 2, "numpy_flag": True, "numpy_count": 3,
+            "numpy_value": 0.1235}, "success": False})                    # 4 decimals; the NaN value dropped
+        self.assertEqual(adapter.query("success_criteria"), {"text": FIXTURE_INPUTS["success_criteria"]})
+        receipt = adapter.execute(DefaultContractTests.program([{"kind": "wait", "steps": 2}]), lambda value: None,
+                                  threading.Event())
+        self.assertEqual(receipt["task_progress"]["success"], False)
+        self.assertEqual(receipt["task_progress"]["predicates"]["handle_dist"], 0.0346)
+
+    def test_report_observations_pass_the_actor_projection(self):
+        adapter = self.adapter(**REPORT)
+        state = actor_robot_state(adapter.observe()["robot_state"], LEGACY_ACTOR_PROFILE)
+        self.assertEqual(state["arms"]["right"]["gripper"], {"opening_m": 0.04, "opening_source_kind": "measurement"})
+        self.assertNotIn("torso", state)
+        self.assertEqual(state["mobile_base"]["quaternion_xyzw"], [0.0, 0.0, 0.6, 0.8])
+
+    def test_the_official_sequential_protocol_refuses_the_report_reads(self):
+        # The world maps and task queries are refused earlier with the per-step success check the protocol needs.
+        with self.assertRaisesRegex(ValueError, "robocasa_official_sequential_excludes_legacy_reads"):
+            worker.RoboCasaAdapter.__new__(worker.RoboCasaAdapter)._configure(arguments(
+                self.root / "w", legacy_worker_contract=True, success_check="every_step", horizon="official",
+                cameras="official_v1", trial_protocol="official_sequential", trial_index=0))
+
+
+class WorldMapTests(WorkerCase):
+    """RPent's world-map record of the technical-report condition (robocasa.legacy_world_maps)."""
+
+    def test_initial_and_per_program_records_with_the_rpent_retention_window(self):
+        adapter = self.adapter(object_table=True, legacy_world_maps=True, legacy_navview_camera=True)
+        self.assertEqual(self.kitchen.records[0]["command"], {"action": "initial_observation"})
+        self.kitchen.keep_heavy = 2
+        for _ in range(3):
+            adapter.execute(DefaultContractTests.program([{"kind": "wait", "steps": 1}]), lambda value: None,
+                            threading.Event())
+        self.assertEqual([record["command"]["action"] for record in self.kitchen.records],
+                         ["initial_observation"] + ["robot_stages"] * 3)
+        self.assertEqual(sorted(adapter._maps), [2, 3])
+        self.assertEqual(adapter._maps[3]["cam_pos"], {"agentview": [0.5, 0.0, 1.5], "wrist": [0.6, 0.0, 1.5],
+                                                       "navview": [0.7, 0.0, 1.5]})
+        self.assertEqual((adapter._maps[3]["sim_step"], adapter._maps[3]["robot"]), (3, robot_snapshot(None, None)))
+        self.assertEqual(adapter.capabilities()["object_table"]["map_window_steps"], 2)
+
+    def test_world_map_queries_return_the_rpent_payload_json_safe(self):
+        adapter = self.adapter(legacy_world_maps=True)
+        out = adapter.query("back_project_batch", {"pixels": [[1, 2], [40, 0]]})
+        expected = worker._json_safe(self.kitchen.world_map_query("back_project_batch", {"pixels": [[1, 2], [40, 0]]}))
+        self.assertEqual(out, expected)
+        self.assertEqual(out["results"][1]["error"], "out of bounds")
+        clusters = adapter.query("query_world_map", {"z_min": 0.8})["clusters"]
+        self.assertEqual(clusters, [{"centroid_xyz": [0.575, 0.075, 0.9], "pixel_count": 256}])
+        with self.assertRaisesRegex(ValueError, "^invalid_camera:navview$"):          # navview is not published here
+            adapter.query("back_project_batch", {"pixels": [[1, 2]], "camera": "navview"})
+
+    def test_target_px_resolves_to_the_median_point_plus_offset(self):
+        adapter = self.adapter(legacy_world_maps=True)
+        stage, = adapter._resolve_pixel_targets([{"kind": "move", "target_px": {"camera": "agentview",
+                                                  "pixels": [[1, 2], [3, 4]], "offset_m": [0, 0, 0.05]}}])
+        self.assertEqual(stage, {"kind": "move", "position_m": [0.53, 0.02, 0.95], "resolved_from_pixels": True})
+        for spec, error in (({"pixels": []}, "invalid_stage_field:stage_0.target_px"),
+                            ({"pixels": [[1, 2]], "camera": "navview"}, "invalid_stage_field:stage_0.target_px.camera"),
+                            ({"pixels": [[99, 99]]}, "stage_0_target_px_unresolved:no_valid_depth")):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, error):
+                adapter._resolve_pixel_targets([{"kind": "move", "target_px": spec}])
+
+    def mask(self, shape=(16, 16)):
+        mask = np.zeros(shape, bool)
+        mask[2:6, 3:9] = True
+        return encode_mask(mask)
+
+    def lift(self, adapter, **updates):
+        return adapter.query("lift_masks", dict(dict(camera="agentview", sim_step=0, ring_px=2, self_exclusion_m=0.03,
+                                                     masks=[self.mask()]), **updates))
+
+    def test_lift_on_the_rpent_map_of_the_observation_step(self):
+        adapter = self.adapter(legacy_world_maps=True, legacy_navview_camera=True, object_table=True)
+        self.assertEqual(adapter.capabilities()["object_table"]["source"], "sam31_text_masks+rpent_world_map")
+        out = self.lift(adapter)
+        self.assertEqual((out["status"], out["map_sim_step"], out["map_age_steps"], out["map_shape"], out["far_range_m"]),
+                         ("ok", 0, 0, [16, 16], 9.9))
+        self.assertEqual((out["masks"][0]["status"], out["masks"][0]["n_points"]), ("measured", 24))
+        self.assertAlmostEqual(out["masks"][0]["top_z"], 0.9, places=4)
+        # navview's far plane is agentview's (RPent writes no navview metadata).
+        self.assertEqual(self.lift(adapter, camera="navview")["far_range_m"], 9.9)
+        self.assertEqual(self.lift(adapter, sim_step=5)["reason"], "world_map_not_recorded_for_observation_step")
+        self.assertEqual(self.lift(adapter, masks=[self.mask((8, 8))])["reason"], "mask_shape_mismatch")
 
 
 class ObjectTableTests(WorkerCase):

@@ -207,6 +207,11 @@ def install_render_guard(binding=None, log=None):
     return RENDER_GUARD
 
 
+# The camera whose ``<camera>_metadata.json`` (depth near/far planes) an RPent record holds for each actor camera: RPent
+# writes metadata for agentview and wrist only, so navview, rendered by the same renderer, takes agentview's far plane.
+RECORD_METADATA_CAMERA = {"agentview": "agentview", "wrist": "wrist", "navview": "agentview"}
+
+
 class RPentKitchen:
     """One RoboCasa365 kitchen episode (PandaOmron) through RPent's environment facade.
 
@@ -215,12 +220,15 @@ class RPentKitchen:
     the native success check). The kitchen is reset twice before the episode starts: RPent's env client resets it
     when it connects (``open``) and RPent's primitive constructor resets it again (``reset``), so the episode's scene
     is the kitchen's second reset (the reset count of the official gym wrapper's first trial: its constructor's reset
-    #0, then the trial's).
+    #0, then the trial's). With ``world_maps`` (robocasa.legacy_world_maps, the technical-report condition) ``record``
+    writes one RPent EnvState record per call: RGB, depth and per-pixel world-xyz maps of the agentview, wrist and
+    navview cameras, pruned after ``keep_heavy`` records; ``world_map_query`` answers RPent's back_project_batch and
+    query_world_map on them.
     """
 
     def __init__(self, facade, env):
         self.facade, self.env = facade, env
-        self.primitives = None
+        self.primitives = self.state = None
 
     @classmethod
     def open(cls, task, split, seed):
@@ -232,11 +240,38 @@ class RPentKitchen:
         facade = RoboCasaEnvFacade(task, split=split, seed=int(seed))
         return cls(facade, RoboCasaEnvClient(LocalRpc(facade), expected_meta=facade.get_env_meta()))
 
-    def reset(self, directory):
+    def reset(self, directory, *, world_maps=False):
         """The episode's reset: RPent's primitive constructor resets the kitchen a second time (the first was the env
-        client's connect in ``open``)."""
+        client's connect in ``open``); ``world_maps`` adds RPent's EnvState trace for ``record``."""
         from robots.robocasa.primitives import RoboCasaPrimitives
         self.primitives = RoboCasaPrimitives(self.env, str(directory / "rpent"), None, None, allow_reset=False)
+        if world_maps:
+            from rpent.session import EnvState
+            self.state = EnvState(directory / "rpent-state")
+
+    # ---- the technical-report condition's RPent world-map record (robocasa.legacy_world_maps) ----
+
+    @property
+    def keep_heavy(self):
+        """World-map records RPent keeps on disk before pruning older ones (RPent's own window)."""
+        return int(self.primitives._keep_heavy)
+
+    def record(self, command, result):
+        """Write one RPent EnvState record (world maps of every camera) and return its step index."""
+        from robots.robocasa.tools import dump_state
+        return dump_state(self.primitives, self.state, dict(command=command, result=result)).step_idx
+
+    def load(self, artifact, step):
+        """One artifact of record ``step``: ``<camera>_world.npz`` (HxWx3 world metres) or
+        ``<camera>_metadata.json`` (RECORD_METADATA_CAMERA names the camera whose metadata a camera reads)."""
+        return self.state.load(artifact, step=step)
+
+    def world_map_query(self, name, args):
+        """RPent's read-only world-map tool ``name`` on the recorded EnvState; returns its data payload."""
+        if name not in ("back_project_batch", "query_world_map"):
+            raise ValueError(f"backend_query_unavailable:{name}")
+        from robots.robocasa import tools as rpent_tools
+        return dict(getattr(rpent_tools, name)(**args, state=self.state).data)
 
     # ---- reads of robosuite directly, never RPent's state dump or task readers ----
 
@@ -449,8 +484,11 @@ class OfficialKitchen:
         restore_states(self.facade.env.rng, states)
         self.restored = sha256
 
-    def reset(self, directory):
-        """The trial's single reset, the official loop's ``env.reset()`` (reset #1 of this process)."""
+    def reset(self, directory, *, world_maps=False):
+        """The trial's single reset, the official loop's ``env.reset()`` (reset #1 of this process). No RPent code runs
+        here, so RPent's world-map record (``world_maps``) is refused."""
+        if world_maps:
+            raise ValueError("robocasa_official_kitchen_has_no_legacy_world_maps")
         self.pre_reset_states = self.rng_states()
         observation, _info = self.gym_env.reset()
         self.resets_in_process += 1

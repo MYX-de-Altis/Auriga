@@ -1,5 +1,5 @@
 """RoboCasa continuation turns: the neutral text and the budgeted neutral wording of the development and official
-conditions.
+conditions, and the v1 package's turns of the technical-report condition (robocasa.legacy_continuation).
 
 After an actor turn ends before the native terminal a RoboCasa run sends the neutral continuation text, the recovery
 context with the native-step budget of the official horizon and the budgeted neutral advice, with RoboCasa stage
@@ -14,7 +14,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from auriga.apps.evaluation.episode import NEUTRAL_CONTINUATION, ContinuationPolicy, continuation_policy
+from auriga.apps.evaluation.episode import (BENCHMARK_CONTINUATION, NEUTRAL_CONTINUATION, ContinuationPolicy,
+                                             continuation_policy)
 from auriga.apps.gateway.workbench import _continuation_policy
 from auriga.core.config import Config
 from auriga.cortex.supervision import recovery_guidance as guidance
@@ -23,6 +24,8 @@ from auriga.cortex.supervision.recovery_evidence import completed_turn_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "tests/fixtures/robocasa_dev_continuation.json"
+# The technical-report condition's turns: byte for byte those of revision 48f64ee's v1-parity condition.
+REPORT_GOLDEN = ROOT / "tests/fixtures/robocasa_report_continuation.json"
 # Lower-case words a compliant continuation turn never contains: success, completion and termination wording, the
 # unfinished-task text and step-limit statements that would describe how the episode ends.
 FORBIDDEN_CONTINUATION_WORDS = ("success", "succeed", "complet", "finish", "terminat", "done", "unfinished",
@@ -59,6 +62,18 @@ class ContinuationTurnTests(unittest.TestCase):
         for name, expected in golden["scenarios"].items():
             with self.subTest(scenario=name):
                 self.assertGreaterEqual(len(expected["turns"]), 5)
+
+    def test_the_report_condition_sends_the_v1_turns(self):
+        golden = json.loads(REPORT_GOLDEN.read_text())
+        rendered = load_render().render_continuations(ROOT / "configs/robocasa-report.json", ignore_local_config=True)
+        self.assertEqual(json.dumps(rendered["scenarios"]), json.dumps(golden["scenarios"]))   # every turn, key order
+        turns = golden["scenarios"]["recovery_evidence"]["turns"]
+        # The unfinished-task text and the recovery advice without native-step budgets (no limit is declared).
+        self.assertTrue(all(turn.startswith(BENCHMARK_CONTINUATION + "\nRecovery context: ")
+                            and turn.endswith(guidance.UNBUDGETED_EVIDENCE_INSTRUCTIONS) for turn in turns))
+        self.assertTrue(all("action_budget" not in turn for turn in turns))
+        self.assertEqual(_continuation_policy(config("robocasa-report.json")),
+                         ContinuationPolicy(BENCHMARK_CONTINUATION, unbudgeted_recovery=True))
 
     def test_the_official_horizon_sends_the_budgeted_neutral_wording_with_the_remaining_steps(self):
         port = load_render().render_continuations(ROOT / "configs/robocasa-dev.json", ignore_local_config=True)

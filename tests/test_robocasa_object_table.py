@@ -5,7 +5,8 @@ in process on the fixture kitchen (tests/robocasa_fixture.py InProcessRobot) wit
 (16 x 16 images and world maps). Covered through the real registry, Harness and program broker: the definition, a
 measured table with its
 overlay and request body, the per-run memo, service and lift failures reported as 'unavailable' (never raised),
-the program entry point, availability from the worker's declaration and arrival-order dispatch.
+the program entry point, availability from the worker's declaration and arrival-order dispatch. The technical-report
+condition's frozen definition (byte for byte its startup golden's) runs on RPent's world-map record.
 """
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,12 +27,18 @@ from auriga.perception.external.robocasa_object_table import (COLUMNS, ObjectTab
 from auriga.runtime.harness import Harness
 from auriga.runtime.programs.runner import ProgramRunner
 from auriga.runtime.tools.builtins import create_registry
+from auriga.runtime.tools.plugins.robocasa import report_definition
 from auriga.runtime.tools.plugins.robocasa_object_table import make_robocasa_object_table_tool
 from robocasa_fixture import FIXTURE_INPUTS, InProcessRobot
 
 # The object-table lift on the worker's own observation record.
 RECORD = dict(object_table=True, state_record="observation_v1")
 SIZE = 16   # the size of the fixture's images and of the world maps the record computes from them
+# The technical-report condition's object table: RPent's world-map record (16 x 16 fixture maps), its three cameras and
+# its frozen definition.
+REPORT = dict(object_table=True, legacy_worker_contract=True, legacy_task_queries=True, legacy_navview_camera=True,
+              legacy_world_maps=True, legacy_observation_contract=True)
+REPORT_STARTUP = Path(__file__).with_name("fixtures") / "robocasa_report_startup.json"
 
 
 def packed(mask):
@@ -79,7 +86,7 @@ class ObjectTableTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.sam = FakeSam(self)
 
-    def harness(self, robocasa=RECORD, endpoint=None, timeout_s=5.0):
+    def harness(self, robocasa=RECORD, endpoint=None, timeout_s=5.0, cameras=("agentview", "wrist")):
         config = Config.from_dict({"backend": {"environment": "robocasa", "robot_model_id": "panda-omron",
                                                "root": str(self.root), "python": sys.executable},
                                    "run": {"task": "OpenDrawer", "seed": 2},
@@ -91,12 +98,11 @@ class ObjectTableTests(unittest.TestCase):
         store = Store(self.root / f"run-{len(list(self.root.iterdir()))}", dict(
             run_id="robocasa-object-table", episode_id="ep", env_instance_id="env", env_generation=1))
         self.addCleanup(store.close)
-        cameras = ("agentview", "wrist")
         settings = ObjectTableSettings(endpoint or self.sam.endpoint, timeout_s, 20, cameras)
         state, holder = ObjectTableState(), {}
         spec = make_robocasa_object_table_tool(
             lambda arguments, correlation: handle(holder["harness"], state, settings, arguments, correlation),
-            cameras=cameras)
+            cameras=cameras, report_texts=robocasa.get("legacy_observation_contract", False))
         harness = Harness(store, robot, observation_profile="rgb_proprio_v1", motion_review=False, config=config,
                           tool_specs=[spec])
         holder["harness"] = harness
@@ -125,6 +131,37 @@ class ObjectTableTests(unittest.TestCase):
         self.assertIn("1 to 16 noun phrases (each 1 to 80 characters)", label["description"])
         plain = make_robocasa_object_table_tool(lambda arguments, correlation: None, cameras=("agentview", "wrist"))
         self.assertEqual(plain.definition["inputSchema"]["properties"]["camera"]["enum"], ["agentview", "wrist"])
+
+    def test_the_report_definition_is_the_frozen_golden_and_keeps_the_current_bounds(self):
+        cameras = ("agentview", "wrist", "navview")
+        spec = make_robocasa_object_table_tool(lambda arguments, correlation: None, cameras=cameras, report_texts=True)
+        golden = next(item for item in json.loads(REPORT_STARTUP.read_text())["catalog"] if item["name"] == "object_table")
+        self.assertEqual(json.dumps(spec.definition), json.dumps(golden))
+        self.assertEqual(json.dumps(spec.definition), json.dumps(report_definition("object_table")))
+        self.assertEqual((spec.roles, spec.effect, spec.parallel, spec.api_version),
+                         (frozenset({"actor", "program"}), "read", False, "1.0"))
+        current = make_robocasa_object_table_tool(lambda arguments, correlation: None, cameras=cameras)
+
+        def bounds(schema):
+            if isinstance(schema, dict):
+                return {key: bounds(value) for key, value in schema.items() if key not in ("description", "enum")}
+            return schema
+        # Only the texts and the camera enum order differ (the frozen enum is agentview, wrist, navview too).
+        self.assertEqual(bounds(spec.definition["inputSchema"]), bounds(current.definition["inputSchema"]))
+        self.assertEqual(spec.definition["inputSchema"]["properties"]["camera"]["enum"], list(cameras))
+        with self.assertRaisesRegex(ValueError, "robocasa_report_texts_require_the_report_cameras_and_world_maps"):
+            make_robocasa_object_table_tool(lambda arguments, correlation: None, cameras=("agentview", "wrist"),
+                                            report_texts=True)
+
+    def test_the_report_condition_lifts_on_rpent_world_maps(self):
+        harness, robot, store = self.harness(robocasa=REPORT, cameras=("agentview", "wrist", "navview"))
+        catalog = {tool["name"]: tool for tool in harness.tool_registry.catalog(harness)}
+        self.assertEqual(json.dumps(catalog["object_table"]), json.dumps(report_definition("object_table")))
+        self.assertEqual(harness.capabilities["object_table"]["source"], "sam31_text_masks+rpent_world_map")
+        _response, table = self.call(harness, {"labels": ["drawer handle", "mug"], "camera": "navview"})
+        self.assertEqual((table["status"], [row[:2] for row in table["rows"]]),
+                         ("ok", [["o1", "drawer handle"], ["o2", "mug"]]))
+        self.assertAlmostEqual(table["rows"][0][COLUMNS.index("centre_m")][2], 0.9, places=3)   # RPent's z=0.9 map
 
     def test_labels_are_segmented_lifted_and_memoised_for_the_run(self):
         harness, robot, store = self.harness()

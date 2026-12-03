@@ -25,6 +25,11 @@ trial's own state is written after its last ``env.step``, and ``finish_trial`` s
 terminal when the actor stopped before it. None of it reaches the actor: capabilities, observations, receipts and
 replies are the compliant condition's.
 
+The technical-report switches (``--legacy-worker-contract``, ``--legacy-task-queries``, ``--legacy-navview-camera``,
+``--legacy-world-maps``; robocasa.legacy_*, passed only when on) restore the v1 package's worker behaviour for that
+condition only: the episode identity in the capabilities, the privileged success_criteria/task_progress queries and
+task_progress on every receipt, the navview camera and RPent's world-map record.
+
 Module-level imports are the standard library, ``auriga.core`` and ``auriga.robot``; numpy, PIL, robosuite, MuJoCo
 and RPent load inside the adapter, so this module imports and speaks the protocol under the RoboCasa interpreter
 (Python 3.10).
@@ -63,12 +68,18 @@ TORSO_JOINT = "mobilebase0_joint_torso_height"
 # Native control: one stage-program primitive and its scratch preview.
 NATIVE_PRIMITIVES = ("robot_stages",)
 NATIVE_QUERIES = ("preview_stages",)
-# The world-map reads of the worker's own observation record (--state-record observation_v1).
+# The world-map reads of either world-point record: RPent's (--legacy-world-maps; RPent's own tools) or the worker's
+# own observation record (--state-record observation_v1).
 PERCEPTION_QUERIES = ("back_project_batch", "query_world_map")
+# --legacy-task-queries: the privileged task queries of the technical-report condition (the success check's source and
+# its live predicates).
+PRIVILEGED_QUERIES = ("success_criteria", "task_progress")
 # --object-table: the harness lifts SAM masks of an actor image to 3-D on the world map of the same sim_step.
 # Internal: the actor reaches it only through the harness tool object_table.
 OBJECT_TABLE_QUERIES = ("lift_masks",)
-# The lift on the worker's own observation record (--state-record observation_v1).
+# capabilities.object_table.source: the lift on RPent's record (--legacy-world-maps) or on the worker's own
+# observation record (--state-record observation_v1).
+OBJECT_TABLE_SOURCE = "sam31_text_masks+rpent_world_map"
 OBJECT_TABLE_RECORD_SOURCE = "sam31_text_masks+rendered_depth_world_map"
 STATE_RECORDS = ("none", "observation_v1")
 EPISODE_IDENTITIES = ("full", "instruction_only")
@@ -164,6 +175,21 @@ def _replies(operation):
     return decorate
 
 
+def _json_safe_progress(progress):
+    """--legacy-task-queries: the task's live predicates as the v1 package published them: booleans and integers as
+    they are, floats rounded to 4 decimals, non-finite floats and every other value dropped."""
+    import numpy as np
+    out = {}
+    for key, value in (progress or {}).items():
+        if isinstance(value, (bool, np.bool_)):
+            out[str(key)] = bool(value)
+        elif isinstance(value, (int, np.integer)):
+            out[str(key)] = int(value)
+        elif isinstance(value, (float, np.floating)) and math.isfinite(float(value)):
+            out[str(key)] = round(float(value), 4)
+    return out
+
+
 class RoboCasaAdapter:
     """Native operations on the worker thread; the protocol thread only queues requests and cancellations."""
 
@@ -196,7 +222,7 @@ class RoboCasaAdapter:
             kitchen.restore(snapshot_in["states"], self.trial_snapshot_in_sha256)
         # The episode's reset: RPent's primitive constructor (the kitchen's second reset; its env client reset it once
         # when it connected), or the official gym environment's reset (the official loop's reset k+1).
-        kitchen.reset(self.directory)
+        kitchen.reset(self.directory, world_maps=self.legacy_world_maps)
         from .motion import MotionExecutor
         from .stages import StageRunner
         motion = MotionExecutor(kitchen.facade, kitchen.env)
@@ -215,6 +241,10 @@ class RoboCasaAdapter:
             # Calibrated and RGB-D profiles need published camera geometry and depth the worker does not produce.
             raise ValueError(f"robocasa_observation_profile_unsupported:{args.observation_profile}")
         self.observation_profile = args.observation_profile
+        # The technical-report switches (robocasa.legacy_*; --legacy-navview-camera is read with the camera table).
+        self.legacy_worker_contract = bool(args.legacy_worker_contract)
+        self.legacy_task_queries = bool(args.legacy_task_queries)
+        self.legacy_world_maps = bool(args.legacy_world_maps)
         self.object_table = bool(args.object_table)
         self.success_check, self.horizon, self.camera_set = args.success_check, args.horizon, args.cameras
         self.state_record, self.episode_identity = args.state_record, args.episode_identity
@@ -224,19 +254,29 @@ class RoboCasaAdapter:
                                      ("episode_identity", self.episode_identity, EPISODE_IDENTITIES)):
             if value not in choices:
                 raise ValueError(f"invalid_robocasa_worker_setting:{name}:{value}")
-        # World maps come from the worker's own observation record.
-        self.world_maps = self.state_record == "observation_v1"
+        # World maps come from RPent's record (--legacy-world-maps) or from the worker's own observation record.
+        self.world_maps = self.legacy_world_maps or self.state_record == "observation_v1"
         if self.object_table and not self.world_maps:
-            raise ValueError("robocasa_object_table_requires_state_record_observation_v1")
+            raise ValueError("robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1")
+        if self.legacy_world_maps and self.state_record != "none":
+            raise ValueError("robocasa_legacy_world_maps_excludes_state_record")
+        if self.legacy_world_maps and self.camera_set != "rpent_v1":
+            raise ValueError("robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras")
+        if self.success_check == "every_step" and (self.legacy_task_queries or self.legacy_world_maps):
+            # Both read RPent's success check outside the step wrapper.
+            raise ValueError("robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps")
         if self.horizon == "official" and self.success_check != "every_step":
             raise ValueError("robocasa_official_horizon_requires_every_step_success_check")
+        if self.episode_identity == "instruction_only" and self.legacy_worker_contract:
+            raise ValueError("robocasa_instruction_only_identity_excludes_legacy_worker_contract")
         # robocasa.speed_control / step_economy / carry_safety: the native executor's motion switches (bound in
         # _attach).
         self.speed_control = bool(getattr(args, "speed_control", False))
         self.step_economy = bool(getattr(args, "step_economy", False))
         self.carry_safety = bool(getattr(args, "carry_safety", False))
         self._configure_trial(args)
-        self.cameras = self.binding.camera_table(self.camera_set)
+        self.cameras = self.binding.camera_table(self.camera_set,
+                                                 legacy_navview_camera=bool(args.legacy_navview_camera))
         self.camera_ids = [camera_id for camera_id, _native in self.cameras]
         # instruction_only: exception text from simulator or worker code never reaches a reply (see _replies).
         self.neutral_errors = self.episode_identity == "instruction_only"
@@ -253,9 +293,10 @@ class RoboCasaAdapter:
     def _configure_trial(self, args):
         """The trial protocol settings (``--trial-protocol``, ``--trial-index``, ``--trial-snapshot-in`` and its
         ``--trial-snapshot-in-sha256``); arguments of an older host default to the independent protocol. Refusals
-        before anything is built: official_sequential needs the official success semantics and horizon, the official
-        cameras (the official client renders only those), a trial index, and after trial 0 a predecessor snapshot with
-        its digest; the independent protocol takes none of the trial arguments."""
+        before anything is built: official_sequential needs the official success semantics and horizon and none of the
+        technical-report reads, the official cameras (the official client renders only those), a trial index, and
+        after trial 0 a predecessor snapshot with its digest; the independent protocol takes none of the trial
+        arguments."""
         self.trial_protocol = getattr(args, "trial_protocol", "independent") or "independent"
         self.trial_index = getattr(args, "trial_index", None)
         self.trial_snapshot_in = getattr(args, "trial_snapshot_in", None)
@@ -276,6 +317,8 @@ class RoboCasaAdapter:
             return
         if self.success_check != "every_step" or self.horizon != "official":
             raise ValueError("robocasa_official_sequential_requires_every_step_success_check_and_official_horizon")
+        if self.legacy_world_maps or self.legacy_task_queries or self.legacy_worker_contract:
+            raise ValueError("robocasa_official_sequential_excludes_legacy_reads")
         if self.camera_set != "official_v1":
             raise ValueError("robocasa_official_sequential_requires_official_v1_cameras")
         if type(self.trial_index) is not int or self.trial_index < 0:
@@ -350,7 +393,8 @@ class RoboCasaAdapter:
             stages.step_estimates = True                              # preview rows add estimated_native_steps
         self.recording, self.recorded_frames = False, []
         self.task_language = self.env.get_task_language() or ""
-        self.versions = self._versions()
+        # The v1 worker contract declares no versions.
+        self.versions = None if self.legacy_worker_contract else self._versions()
         self.observation_record = None
         if self.state_record == "observation_v1":
             from .observation_record import ObservationRecord
@@ -538,11 +582,14 @@ class RoboCasaAdapter:
         return versions
 
     def _dump_state(self, command, result):
-        """One observation record after every action (and at the start): the worker's own record with --state-record
-        observation_v1, nothing otherwise."""
-        if self.observation_record is None:
+        """One observation record after every action (and at the start): RPent's EnvState with --legacy-world-maps,
+        the worker's own record with --state-record observation_v1, nothing otherwise."""
+        if self.legacy_world_maps:
+            step_idx = self.kitchen.record(command, result)
+        elif self.observation_record is not None:
+            step_idx = self._native("observation_record", self._record_observation, command, result)
+        else:
             return None
-        step_idx = self._native("observation_record", self._record_observation, command, result)
         if self.object_table:
             self._record_map(step_idx)
         return step_idx
@@ -557,18 +604,24 @@ class RoboCasaAdapter:
 
     @property
     def map_window(self):
-        """Records whose world maps stay available: the observation record's retention window."""
-        return self.observation_record.keep
+        """Records whose world maps stay available: the observation record's retention window, or RPent's."""
+        return self.observation_record.keep if self.observation_record is not None else self.kitchen.keep_heavy
 
     def _record_map(self, step_idx):
         """What the step's world maps were captured from, recorded right after the record (no env.step between):
-        each camera's centre (the observation record's own per-frame pose) and the robot's own joints, grip site and
-        base origin. Kept for the same number of steps the record keeps the world maps."""
+        each camera's centre (the observation record's own per-frame pose, or for RPent's record the live camera pose
+        RPent's env client reports, get_camera_meta) and the robot's own joints, grip site and base origin. Kept for
+        the same number of steps the record keeps the world maps."""
         from .motion import robot_snapshot
         sim = self.facade.env.sim
-        metadata = self.observation_record.metadata
-        cam_pos = {camera_id: [float(row[3]) for row in metadata(camera_id, step_idx)["extrinsic_cam2world"][:3]]
-                   for camera_id, _native in self.cameras}
+        if self.observation_record is not None:
+            metadata = self.observation_record.metadata
+            cam_pos = {camera_id: [float(row[3]) for row in metadata(camera_id, step_idx)["extrinsic_cam2world"][:3]]
+                       for camera_id, _native in self.cameras}
+        else:
+            cam_pos = {camera_id: [float(row[3])
+                                   for row in self.env.get_camera_meta(camera_id)["extrinsic_cam2world"][:3]]
+                       for camera_id, _native in self.cameras}
         self._maps[step_idx] = {"sim_step": self.native_steps, "cam_pos": cam_pos,
                                 "robot": robot_snapshot(sim.model._model, sim.data._data)}
         for old in sorted(self._maps)[:-self.map_window]:
@@ -579,8 +632,9 @@ class RoboCasaAdapter:
 
     def queries_available(self):
         world = list(PERCEPTION_QUERIES) if self.world_maps else []
+        privileged = list(PRIVILEGED_QUERIES) if self.legacy_task_queries else []
         lift = list(OBJECT_TABLE_QUERIES) if self.object_table else []
-        return world + list(NATIVE_QUERIES) + lift
+        return world + list(NATIVE_QUERIES) + privileged + lift
 
     def capabilities(self):
         robot = self.binding.robot
@@ -598,16 +652,22 @@ class RoboCasaAdapter:
                                           "source": BUDGET_SOURCES[(self.success_check, self.horizon)]},
                         "observation_profile": self.observation_profile,
                         "observation_profiles": [self.observation_profile]}
+        if self.legacy_worker_contract:
+            # The v1 worker contract's capability fields, model-visible in the startup capabilities.
+            capabilities.update(task=self.task, split=self.split, seed=self.seed,
+                                native_evaluator="privileged IPC only; never actor observation")
         capabilities["clock_policy"] = "physics advances only inside primitive execution"
         if self.object_table:
             capabilities["object_table"] = self._object_table_capabilities()
-        capabilities.update(observer_video=True, versions=self.versions)
+        if not self.legacy_worker_contract:
+            capabilities.update(observer_video=True, versions=self.versions)
         return capabilities
 
     def _object_table_capabilities(self):
         """Declared with --object-table: the harness tool object_table and what it is built from."""
         from .map_quality import PIXEL_ORDER
-        return {"available": True, "source": OBJECT_TABLE_RECORD_SOURCE, "cameras": list(self.camera_ids), "pixel_order": PIXEL_ORDER,
+        source = OBJECT_TABLE_SOURCE if self.observation_record is None else OBJECT_TABLE_RECORD_SOURCE
+        return {"available": True, "source": source, "cameras": list(self.camera_ids), "pixel_order": PIXEL_ORDER,
                 "map_window_steps": self.map_window}
 
     def state_summary(self):
@@ -625,8 +685,9 @@ class RoboCasaAdapter:
                            "contact_feedback": None, "contact_feedback_reason": "no contact sensor exposed"}}
         state = {"arms": {self.binding.arm: arm}, "mobile_base": {"position_m": base_pos, "quaternion_xyzw": base_quat,
                                                                  "frame_id": robot.frame_id, "source_kind": "measurement"}}
-        state["torso"] = {"height_m": float(self.motion.torso_height()), "joint_names": [TORSO_JOINT],
-                          "source_kind": "measurement"}
+        if not self.legacy_worker_contract:                # the v1 worker contract reports no torso
+            state["torso"] = {"height_m": float(self.motion.torso_height()), "joint_names": [TORSO_JOINT],
+                              "source_kind": "measurement"}
         state.update(frame_id=robot.frame_id, tcp_config_id=robot.tcp_config_id, sim_step=self.native_steps,
                      step_domain=STEP_DOMAIN)
         return state
@@ -680,6 +741,12 @@ class RoboCasaAdapter:
             from .environment import episode_terminal
             return episode_terminal(self.env, self.native_steps)
         return latched_terminal(self.episode_over, self.first_success_step, self.native_steps, self.step_limit)
+
+    def _task_progress(self):
+        """--legacy-task-queries: the live success predicates and success flag (ground-truth task feedback of the
+        technical-report condition only)."""
+        return {"predicates": _json_safe_progress(self.env.get_task_progress()),
+                "success": bool(self.env.check_success())}
 
     @_replies("execute")
     def execute(self, action, progress, cancel):
@@ -739,6 +806,9 @@ class RoboCasaAdapter:
                    "terminal_observation": None if over else self.observe()}
         if status == "stopped":
             receipt["stop_confirmed"] = True
+        if self.legacy_task_queries:
+            # The technical-report condition: every executed receipt carries the live predicates and success flag.
+            receipt["task_progress"] = self._task_progress()
         return receipt
 
     def _resolve_pixel_targets(self, stages):
@@ -773,21 +843,29 @@ class RoboCasaAdapter:
         return resolved
 
     def _world_map_query(self, name, args):
-        """back_project_batch / query_world_map on the worker's observation record (world_maps.py)."""
-        from .world_maps import answer
-        return answer(name, args, self.observation_record, self.camera_ids)
+        """back_project_batch / query_world_map on the run's world maps: the replies of world_maps.py on the worker's
+        observation record, or RPent's own tools on its record (--legacy-world-maps)."""
+        if self.observation_record is not None:
+            from .world_maps import answer
+            return answer(name, args, self.observation_record, self.camera_ids)
+        return self.kitchen.world_map_query(name, args)
 
     @_replies("query")
     def query(self, name, args=None):
-        """Read-only previews and perception; never steps physics. Refused once the episode is over, like an
-        observation."""
+        """Read-only previews, perception and (--legacy-task-queries) the privileged task queries; never steps
+        physics. Refused once the episode is over, like an observation."""
         if self.episode_over is not None:
             raise ValueError(self.refusal)
         args = dict(args or {})
         if name not in self.queries_available():
             raise ValueError(f"backend_query_unavailable:{name}")
+        if name == "success_criteria":
+            return {"text": self.env.get_success_criteria_text()}
         if name == "preview_stages":
             return _json_safe(self.stages.preview(self._resolve_pixel_targets(args.get("stages"))))
+        if name == "task_progress":
+            return {"task_progress": _json_safe_progress(self.env.get_task_progress()),
+                    "success": bool(self.env.check_success())}
         if name == "lift_masks":
             return self._lift_masks(args)
         camera = args.get("camera", "agentview")
@@ -817,11 +895,18 @@ class RoboCasaAdapter:
             return dict(common, status="unavailable", reason="world_map_not_recorded_for_observation_step")
         step = max(steps)
         entry = self._maps[step]
-        world = self.observation_record.world(camera, step)
-        if world is None:
-            return dict(common, status="unavailable", reason="world_map_not_recorded_for_observation_step")
-        world = np.asarray(world, float)[..., :3]
-        far = FAR_RANGE_FRACTION * float(self.observation_record.metadata(camera, step)["depth_far"])
+        if self.observation_record is not None:
+            world = self.observation_record.world(camera, step)
+            if world is None:
+                return dict(common, status="unavailable", reason="world_map_not_recorded_for_observation_step")
+            world = np.asarray(world, float)[..., :3]
+            far = FAR_RANGE_FRACTION * float(self.observation_record.metadata(camera, step)["depth_far"])
+        else:
+            # RPent's record (--legacy-world-maps): its world map and the depth far plane of its camera metadata.
+            from .environment import RECORD_METADATA_CAMERA
+            world = np.asarray(self.kitchen.load(f"{camera}_world.npz", step), float)[..., :3]
+            far = FAR_RANGE_FRACTION * float(
+                self.kitchen.load(f"{RECORD_METADATA_CAMERA[camera]}_metadata.json", step)["depth_far"])
         decoded = [decode_mask(item) for item in masks]
         for mask in decoded:
             if mask.shape != world.shape[:2]:
@@ -912,7 +997,18 @@ def parse_args(argv=None):
     parser.add_argument("--robot-model-id", default=ROBOT_MODEL_ID)
     parser.add_argument("--observation-profile", default=LEGACY_ACTOR_PROFILE)
     parser.add_argument("--object-table", action="store_true",
-                        help="answer lift_masks (needs --state-record observation_v1)")
+                        help="answer lift_masks (needs --legacy-world-maps or --state-record observation_v1)")
+    parser.add_argument("--legacy-worker-contract", action="store_true",
+                        help="technical-report condition: v1 capabilities (task/split/seed/native_evaluator, no "
+                             "observer_video or versions) and robot state without torso")
+    parser.add_argument("--legacy-task-queries", action="store_true",
+                        help="technical-report condition: success_criteria/task_progress queries and task_progress on "
+                             "every receipt")
+    parser.add_argument("--legacy-navview-camera", action="store_true",
+                        help="technical-report condition: publish mobilebase0_navview as 'navview'")
+    parser.add_argument("--legacy-world-maps", action="store_true",
+                        help="technical-report condition: RPent EnvState world maps (back_project_batch, "
+                             "query_world_map, target_px, lifts)")
     parser.add_argument("--success-check", choices=SUCCESS_CHECKS, default="action_end",
                         help="when the success predicate is read: action_end (per receipt) or every_step (once "
                              "after every env.step; the first success ends the episode)")

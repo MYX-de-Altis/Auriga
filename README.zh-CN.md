@@ -65,13 +65,18 @@
 
 ### RoboCasa365 Target50
 
-[`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md) 的开发面板 `partition-t340`（`target` split；18 个 atomic 任务 × seed 1–10，32 个 composite 任务 × seed 1–5），开发条件 [`configs/robocasa-dev.json`](configs/robocasa-dev.json)：强制官方逐任务 horizon H，回合中不提供特权成功信号（合规档 `policy_observations_v2`），提示中列出由 RoboCasa `_check_success` 源码转述的各任务成功条件，观测超出官方仅 RGB 的策略观测（仿真渲染深度与相机参数换算的世界坐标点、SAM 3.1 掩码），模型 `gpt-6.2-astra`（推理档位 `high`，每回合 100 次模型完成），每个 cell 取首次启动结果。
+两个结果在不同条件下测得，**不能直接比较**：技术报告条件没有步数限制，并在回合中向 actor 提供真值任务反馈；榜单合规条件强制官方逐任务步数上限，不提供成功信号；两者在相机、沙箱、模型路由、仿真栈、面板和选取规则上也不同（见 [步数限制](docs/development/robocasa.md#step-limits)）。
 
-| 成功 cell | 任务加权（18/16/16） | Atomic | Composite-Seen | Composite-Unseen |
-| :---: | :---: | :---: | :---: | :---: |
-| 220 / 340 | **62.0%** | 72.2% | 53.8% | 58.8% |
+| 条件 | Cell | 步数限制 | 成功率 | Atomic | Composite-Seen | Composite-Unseen |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| 技术报告（[`configs/robocasa-report.json`](configs/robocasa-report.json)） | 50 个任务 × seed 1–50（2,500） | 无 | **71.8%**（1,794 / 2,500）¹ | 92.9% | 60.5% | 59.25% |
+| 榜单合规（[`configs/robocasa-dev.json`](configs/robocasa-dev.json)） | `partition-t340`（340） | 官方逐任务 horizon | **62.0%** 任务加权（220 / 340）² | 72.2% | 53.8% | 58.8% |
 
-这是开发测量，不是官方榜单结果：官方协议（`pretrain` split、seed 7、每任务 50 个顺序 trial）对应 [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md) 任务组，此处未报告其完整运行。技术报告中的 73.2%（早先 2,500 个回合上的 71.8%）来自冻结的 v1 包，使用 RPent/PyRUA-Lean 任务反馈接口且没有步数 horizon。两者协议不同，数字不可直接比较。详见 [RoboCasa365 复现](docs/development/robocasa.md#result)。
+¹ 由技术报告所用的冻结 v1 包测得，该包不公开；[`configs/robocasa-report.json`](configs/robocasa-report.json) 复现其模型可见行为（启动载荷、续轮与 worker 回复，逐字节核对）。按该次评测的记录，98 个指定的 Composite-Seen cell 采用其重跑结果。模型 `gpt-6-astra`，推理档位 `high`，每回合 100 次完成的模型响应；每个结果都附带实时任务谓词和成功标志，回合在 stage 程序结束时首次读到成功即结束。
+
+² [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md) 的开发面板 `partition-t340`（`target` split；18 个 atomic 任务 × seed 1–10，32 个 composite 任务 × seed 1–5）：强制官方逐任务 horizon H，回合中不提供特权成功信号（合规档 `policy_observations_v2`），提示中列出由 RoboCasa `_check_success` 源码转述的各任务成功条件，观测超出官方仅 RGB 的策略观测（仿真渲染深度与相机参数换算的世界坐标点、SAM 3.1 掩码），模型 `gpt-6.2-astra`（推理档位 `high`，每回合 100 次模型完成），每个 cell 取首次启动结果。这是开发测量，不是官方榜单结果：官方协议（`pretrain` split、seed 7、每任务 50 个顺序 trial）对应 [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md) 任务组，此处未报告其完整运行。
+
+两种条件及其运行方法见 [RoboCasa365 复现](docs/development/robocasa.md#result)。
 
 ### RoboColiseum 2.0 Season II
 
@@ -235,7 +240,7 @@ mamba run -n Auriga python -m auriga.apps.replay.hd_replay --source-run runs/my-
 批量评测使用 manifest 和队列（`python -m auriga.apps.evaluation.queue`）；[`benchmarks/`](benchmarks) 中的固定任务组可生成 manifest：
 - [`gpt-as-policy-10`](benchmarks/gpt-as-policy-10/README.md)：10 个任务 × 5 个场景（50 个 case）。
 - [`robodojo-42-15`](benchmarks/robodojo-42-15/README.md)：官方 42 个任务 × 15 个场景（630 个 case）。
-- [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md)：RoboCasa365 Target50 开发集，50 个任务 × `target` split 上的 seed 1–50（2,500 个 case；`partition-t340.json` 是已报告开发结果所用的 340 个 case 的评测分区）。需要 RoboCasa 后端配置（见 [RoboCasa365 复现](docs/development/robocasa.md)），不是官方榜单协议。
+- [`robocasa365-target50-dev`](benchmarks/robocasa365-target50-dev/README.md)：RoboCasa365 Target50 开发集，50 个任务 × `target` split 上的 seed 1–50（2,500 个 case，即技术报告结果的全部 cell；`partition-t340.json` 是已报告开发结果所用的 340 个 case 的评测分区）。需要 RoboCasa 后端配置（见 [RoboCasa365 复现](docs/development/robocasa.md)），不是官方榜单协议。
 - [`robocasa365-target50-official`](benchmarks/robocasa365-target50-official/README.md)：官方 RoboCasa365 顺序协议，50 个 Target50 任务 × `pretrain` split 上 seed 7 的 50 个 trial（2,500 个 trial，每个任务一条队列链），使用 [`configs/robocasa-official.json`](configs/robocasa-official.json)；其报告只在协议完整时写出榜单 JSON。
 - [`robocasa365-target50-sequential-dev`](benchmarks/robocasa365-target50-sequential-dev/README.md)：该协议的开发 cell，50 个任务 × `target` split 上 seed 11 的 trial 0–2（150 个 trial）；从不作为榜单结果。
 - RoboColiseum Season II：case 生成器（`python -m auriga.apps.robocoliseum.season2`）为每个 Season II 任务（[`benchmarks/robocoliseum/season2-tasks.json`](benchmarks/robocoliseum/season2-tasks.json)）及实例写出一个冻结的本地 runner case（[本地 Season II case](docs/development/robocoliseum.md#local-season-ii-cases)）。榜单任务改用[托管模式](docs/development/robocoliseum-hosted.md)。

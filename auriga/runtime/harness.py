@@ -283,7 +283,7 @@ class Harness:
         ``location`` names the channel in observer evidence (``capabilities``, ``observation``,
         ``observation_bundle``, ``action_receipt``, ``action_progress``, ``backend_query:<name>``,
         ``program_artifact:<kind>``). Without a profile nothing is inspected, so runs without a compliance profile
-        (RoboDojo included) keep their behaviour."""
+        (the RoboCasa technical-report condition and RoboDojo included) keep their behaviour."""
         if not self.compliance:
             return
         path = evaluator_field_path(value, EVALUATOR_FIELDS)

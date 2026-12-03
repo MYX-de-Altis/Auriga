@@ -29,7 +29,8 @@ PRIVILEGED_FIELDS = {"native_usd_pose_diagnostic", "object_poses", "scene_truth"
 # Native evaluator outputs: success flags and success predicates, task progress, the terminal verdict and the step it
 # was reached at, its semantics, and reward. Under a compliant condition (robocasa.compliance) none of these keys may
 # appear at any depth in what the actor or its programs read (reject_evaluator_fields); unlike PRIVILEGED_FIELDS the
-# list includes "success", which receipts without a compliance profile still carry inside task_progress.
+# list includes "success", which the technical-report condition's receipts carry inside task_progress
+# (robocasa.legacy_task_queries).
 EVALUATOR_FIELDS = frozenset({"task_progress", "success", "task_success", "success_criteria", "terminated",
                               "robocasa_terminated", "first_success_step", "success_step", "native_success",
                               "success_semantics", "reward"})

@@ -972,6 +972,11 @@ ROBOCASA_TRIAL_PROTOCOLS = ('independent', 'official_sequential')
 ROBOCASA_COMPLIANT_SETTINGS = ('compliance', 'success_check', 'horizon', 'cameras', 'state_record', 'episode_identity',
                                'public_task_rules', 'stage_step_receipts', 'preview_step_estimates',
                                'speed_control', 'step_economy', 'carry_safety', 'trial_protocol')
+# The robocasa switches of the technical-report condition (configs/robocasa-report.json; see RoboCasaConfig). Off, a run
+# behaves as on a checkout without them (the reproduction revisions of the development and official conditions), so the
+# queue omits them at their defaults for such frozen checkouts and refuses a run that sets one there.
+ROBOCASA_REPORT_SETTINGS = ('legacy_worker_contract', 'legacy_task_queries', 'legacy_navview_camera',
+                            'legacy_world_maps', 'legacy_observation_contract', 'legacy_continuation')
 # The run fields of a sequential trial protocol (RunConfig); null outside one, which a checkout without them runs as.
 TRIAL_RUN_FIELDS = ('trial_index', 'inherited_artifact', 'inherited_artifact_sha256')
 # Settings each compliance profile requires, as (dotted setting, required value, why). policy_observations_v2: the
@@ -983,6 +988,14 @@ TRIAL_RUN_FIELDS = ('trial_index', 'inherited_artifact', 'inherited_artifact_sha
 # validate_launch checks the grasp-memory directory).
 ROBOCASA_COMPLIANCE_REQUIREMENTS = {
     'policy_observations_v2': (
+        ('robocasa.legacy_task_queries', False, 'privileged task predicates and success flag'),
+        ('robocasa.legacy_worker_contract', False, 'task, split and seed in the capabilities'),
+        ('robocasa.legacy_navview_camera', False, 'non-official navview camera'),
+        ('robocasa.legacy_world_maps', False, "RPent record, which reads RPent's success check after every action"),
+        ('robocasa.legacy_observation_contract', False,
+         'the frozen report texts: the contract naming the privileged tools and navview, the guidance naming the task '
+         'predicates and the episode end'),
+        ('robocasa.legacy_continuation', False, 'continuation text that says the task is unfinished'),
         ('robocasa.success_check', 'every_step', 'the official per-step success check'),
         ('robocasa.cameras', 'official_v1', 'the official policy cameras'),
         ('robocasa.state_record', 'observation_v1', 'world maps from the official cameras only'),
@@ -1020,18 +1033,76 @@ class RoboCasaConfig(Section):
     backend.root is the RPent checkout providing robots/robocasa and rpent, backend.python the RoboCasa
     interpreter. success_check, horizon, cameras, state_record and episode_identity select the worker behaviour of the
     compliant condition, and the worker receives each of them explicitly. compliance names a profile those settings
-    must meet. The section is omitted from snapshots while unchanged.
+    must meet. The legacy_* switches (ROBOCASA_REPORT_SETTINGS) together make the technical-report condition
+    (configs/robocasa-report.json): the model-visible behaviour of the frozen v1 package that measured the technical
+    report's RoboCasa365 result, with in-episode ground-truth task feedback and no native step limit. Their names are
+    those of the evaluated revision 48f64ee, so its archives load; all default off, and every compliance profile
+    refuses each of them. The section is omitted from snapshots while unchanged.
     """
     # Kitchen layout/object split passed to RPent's facade (robocasa create_env semantics).
     split: str = option('target', choices=('target', 'pretrain', 'all'))
     # RoboCasa asset tree exported to the worker as ROBOCASA_ASSETS_PATH; null keeps the installed default.
     assets_path: str | None = option(path=True)
-    # The lift_masks query and object_table capability: SAM masks lifted on world maps (needs world points:
-    # state_record='observation_v1').
+    # The lift_masks query and object_table capability: SAM masks lifted on world maps (needs world points: the RPent
+    # record of legacy_world_maps or state_record='observation_v1').
     object_table: bool = False
+    # Technical-report condition: the worker contract of the v1 package. The capabilities add task, split, seed and
+    # native_evaluator (the episode identity, which the actor reads in its startup capabilities) and omit observer_video
+    # and versions; the robot state carries no torso height. Off (default): capabilities without the episode identity,
+    # robot state with the torso height. Requires legacy_observation_contract (only its observation contract omits the
+    # torso height); refused with episode_identity 'instruction_only' and by every compliance profile. Use:
+    # configs/robocasa-report.json only.
+    legacy_worker_contract: bool = False
+    # Technical-report condition: ground-truth task feedback inside the episode. The worker answers the backend queries
+    # success_criteria (the source text of the task's env._check_success and the helpers it calls) and task_progress
+    # (the live values of the flags, counters and sub-predicates that check uses, floats rounded to 4 decimals and
+    # non-finite values dropped, plus whether the check passes now), published as actor tools of the same names, and
+    # adds the same task_progress to every executed robot_action receipt; each read runs the success check outside
+    # env.step. Off (default): no task feedback. Requires legacy_observation_contract (only its texts document the
+    # tools and the receipt field); refused with success_check 'every_step' and by every compliance profile. Use:
+    # configs/robocasa-report.json only.
+    legacy_task_queries: bool = False
+    # Technical-report condition: the base-mounted floor camera mobilebase0_navview published as a third actor camera,
+    # 'navview', after agentview and wrist (not an official RoboCasa365 policy camera). Off (default): agentview and
+    # wrist. Requires cameras 'rpent_v1' and legacy_observation_contract; refused by every compliance profile. Use:
+    # configs/robocasa-report.json only.
+    legacy_navview_camera: bool = False
+    # Technical-report condition: RPent's world-map record. After the reset and after every action the worker writes one
+    # RPent EnvState record (RGB, rendered depth and the per-pixel world xyz map, metres, of agentview, wrist and
+    # navview) and keeps the maps of the latest 25 records (RPent's own retention window, declared as
+    # capabilities.object_table.map_window_steps); RPent's record also reads RPent's success check after every action.
+    # back_project_batch and query_world_map are RPent's own tools on it (their frozen contracts:
+    # robot/backends/robocasa/robocasa_tools.json), and stage target_px and object_table lifts read the same maps
+    # (navview's depth far plane from agentview's record, as RPent records none for navview). Off (default): no RPent
+    # record. Excludes state_record (one world-point record per run); requires cameras 'rpent_v1' and
+    # legacy_observation_contract; refused with success_check 'every_step' and by every compliance profile. Use:
+    # configs/robocasa-report.json only.
+    legacy_world_maps: bool = False
+    # Technical-report condition: the frozen model-visible texts of the v1 package, byte for byte. The startup
+    # observation contract (cortex/context/robocasa_guidance.py REPORT_OBSERVATION_CONTRACT), the shared ARX execution
+    # text and handoff policy of the actor instructions, the robot-information briefing ahead of the harness
+    # instructions, the task-prompt sentence that the environment ends execution on its terminal condition, the report
+    # guidance with guidance on (REPORT_GUIDANCE) and the report tool definitions (runtime/tools/plugins/
+    # robocasa_report_tools.json and RPent's world-map contracts). The frozen texts keep two defects of the measured
+    # condition: the observation contract says robot_action is not available although it is the physical tool, and the
+    # execution text is the ARX one. Off (default): the RoboCasa contract, an observation contract naming what the run
+    # delivers, the RoboCasa execution contract and the current tool contracts, none of which names a task predicate or
+    # the episode end. Requires legacy_navview_camera and legacy_world_maps; refused with public_task_rules,
+    # stage_step_receipts, preview_step_estimates, speed_control, step_economy, carry_safety (whose texts exist only in
+    # the current contract) and by every compliance profile. Use: configs/robocasa-report.json only.
+    legacy_observation_contract: bool = False
     # The RoboCasa365 domain guidance (auriga/cortex/context/robocasa_guidance.py) appended to the actor instructions
-    # with the run's model-response budget; its rules follow the published tools.
+    # with the run's model-response budget; its rules follow the published tools. With legacy_observation_contract it is
+    # the frozen report text (REPORT_GUIDANCE: request budget, target_px world-map pixels, task_progress on every result
+    # and the episode end at the task's success check), which then needs legacy_world_maps and legacy_task_queries.
     guidance: bool = False
+    # Technical-report condition: the continuation turn of the v1 package. An actor turn that ends before the native
+    # terminal is answered with "任务还没完成，请继续。" ("the task is not finished yet, please continue": it tells the
+    # actor the task is unfinished) and, with features.bounded_continuation, the recovery advice in its wording for a
+    # run without a native step limit (no step budget in the text or the recovery context). Off (default): the neutral
+    # text, which asserts nothing about the task, and the neutral recovery wording. Requires
+    # legacy_observation_contract; refused by every compliance profile. Use: configs/robocasa-report.json only.
+    legacy_continuation: bool = False
     # Fail-closed compliance profile: 'none' (no profile) or 'policy_observations_v2' (the compliant condition; no
     # ground-truth success signal during the episode, no memory across episodes). Its observations are the official
     # RGB cameras and proprioception plus simulator-rendered metric depth and per-frame camera intrinsics/extrinsics
@@ -1052,17 +1123,19 @@ class RoboCasaConfig(Section):
     # counts). 'official' needs success_check='every_step'.
     horizon: str = option('none', choices=ROBOCASA_HORIZONS)
     # Actor cameras and their robosuite cameras. 'rpent_v1': agentview (robot0_agentview_left) and wrist
-    # (robot0_eye_in_hand). 'official_v1': the official RoboCasa365 policy cameras, agentview (robot0_agentview_left),
-    # agentview_right (robot0_agentview_right) and wrist (robot0_eye_in_hand), everywhere the worker names a camera
-    # (observations, world maps, lifts, the object table).
+    # (robot0_eye_in_hand), plus navview with legacy_navview_camera. 'official_v1': the official RoboCasa365 policy
+    # cameras, agentview (robot0_agentview_left), agentview_right (robot0_agentview_right) and wrist
+    # (robot0_eye_in_hand), everywhere the worker names a camera (observations, world maps, lifts, the object table).
     cameras: str = option('rpent_v1', choices=ROBOCASA_CAMERA_SETS)
     # Per-action observation record behind the world-map reads. 'none': no record (back_project_batch,
     # query_world_map, stage target_px and object-table lifts unavailable). 'observation_v1': the worker's own record of
     # robot proprioception, the command and its result, and per actor camera its RGB, rendered metric depth, camera
     # intrinsics and per-frame pose and the world map computed from them; it never reads task or evaluator state.
+    # legacy_world_maps is the technical-report condition's RPent record instead; the two are exclusive.
     state_record: str = option('none', choices=ROBOCASA_STATE_RECORDS)
     # What the worker discloses about the episode. 'full': exception texts reach the replies as raised, and the refusal
-    # after the native terminal names the episode end. 'instruction_only': only the episode's language instruction, and
+    # after the native terminal names the episode end (legacy_worker_contract adds task, split and seed to the
+    # capabilities). 'instruction_only': only the episode's language instruction (legacy_worker_contract refused), and
     # the text of an exception reaches a reply (an error, a receipt reason or a stage reason) only when it is one of the
     # worker's own request codes (a plain ValueError whose whole text matches robocasa/worker.py REQUEST_CODE, e.g.
     # invalid_stage_field:...) or a declared native failure (GPU out of memory, render corruption; the host replaces
@@ -1132,15 +1205,57 @@ class RoboCasaConfig(Section):
     @property
     def world_points(self):
         """Whether the worker records world points behind the world-point reads (back_project_batch, query_world_map,
-        stage target_px, object-table lifts): the worker's own observation record (state_record='observation_v1')."""
-        return self.state_record == 'observation_v1'
+        stage target_px, object-table lifts): the technical-report condition's RPent record (legacy_world_maps) or the
+        worker's own observation record (state_record='observation_v1')."""
+        return self.legacy_world_maps or self.state_record == 'observation_v1'
 
     def __post_init__(self):
         super().__post_init__()
         if self.object_table and not self.world_points:
-            raise ConfigError('robocasa_object_table_requires_state_record_observation_v1')
+            raise ConfigError('robocasa_object_table_requires_legacy_world_maps_or_state_record_observation_v1')
+        if self.legacy_world_maps and self.state_record != 'none':
+            raise ConfigError('robocasa_legacy_world_maps_excludes_state_record')
+        if self.cameras != 'rpent_v1' and (self.legacy_navview_camera or self.legacy_world_maps):
+            # The RPent record renders only agentview, wrist and navview; navview is not an official camera.
+            raise ConfigError('robocasa_legacy_navview_camera_and_world_maps_require_rpent_v1_cameras')
+        if self.success_check == 'every_step' and (self.legacy_task_queries or self.legacy_world_maps):
+            # Both read RPent's success check (and its traced task progress) outside the step, so a step would no
+            # longer be checked exactly once.
+            raise ConfigError('robocasa_every_step_success_check_excludes_legacy_task_queries_and_world_maps')
         if self.horizon == 'official' and self.success_check != 'every_step':
             raise ConfigError('robocasa_official_horizon_requires_every_step_success_check')
+        if self.episode_identity == 'instruction_only' and self.legacy_worker_contract:
+            raise ConfigError('robocasa_instruction_only_identity_excludes_legacy_worker_contract')
+        if self.legacy_observation_contract and not (self.legacy_navview_camera and self.legacy_world_maps):
+            raise ConfigError('robocasa_legacy_observation_contract_requires_legacy_navview_camera_and_world_maps')
+        if (self.legacy_worker_contract or self.legacy_task_queries) and not self.legacy_observation_contract:
+            # Only the frozen report texts describe them: the current observation contract states the torso height the
+            # v1 worker contract drops, and no current tool text documents the task tools or the receipt field.
+            raise ConfigError('robocasa_legacy_worker_contract_and_task_queries_require_legacy_observation_contract')
+        if ((self.legacy_world_maps or self.legacy_navview_camera or self.legacy_continuation)
+                and not self.legacy_observation_contract):
+            # No reported condition runs RPent's record, the navview camera or the v1 continuation turn under the
+            # current contracts; the technical-report condition sets them together with the frozen report texts.
+            raise ConfigError('robocasa_legacy_reads_and_continuation_require_legacy_observation_contract')
+        if (self.guidance and self.legacy_observation_contract
+                and not (self.legacy_world_maps and self.legacy_task_queries)):
+            # The report guidance names target_px world-map pixels and the task predicates.
+            raise ConfigError('robocasa_guidance_requires_legacy_world_maps_and_task_queries')
+        if self.public_task_rules and self.legacy_observation_contract:
+            # The report guidance has no sentence for listed rules (the measured condition listed none).
+            raise ConfigError('robocasa_public_task_rules_require_legacy_observation_contract_off')
+        if self.stage_step_receipts and self.legacy_observation_contract:
+            # The frozen robot_action text cannot document the per-stage step fields.
+            raise ConfigError('robocasa_stage_step_receipts_require_current_tool_contracts')
+        if self.preview_step_estimates and self.legacy_observation_contract:
+            # Nor the preview's step estimates.
+            raise ConfigError('robocasa_preview_step_estimates_require_current_tool_contracts')
+        if (self.speed_control or self.step_economy) and self.legacy_observation_contract:
+            # Only the current contract documents the speed fields and the step-economy receipt fields.
+            raise ConfigError('robocasa_motion_switches_require_legacy_observation_contract_off')
+        if self.carry_safety and self.legacy_observation_contract:
+            # Nor the carry-safety rules, their stage field and their receipt fields.
+            raise ConfigError('robocasa_carry_safety_requires_legacy_observation_contract_off')
         if self.trial_protocol == 'official_sequential':
             # The official loop's trials run under its success semantics and horizon, and the restored random state is
             # only the official one when nothing else reads or steps the kitchen (the profile's worker settings).

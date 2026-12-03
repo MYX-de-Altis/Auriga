@@ -6,14 +6,16 @@ arbitrary artifacts. It is read-only for the actor and program roles and is avai
 declares ``capabilities.object_table.available`` (``robocasa.object_table``). Calls run in arrival order
 (``ToolSpec.parallel`` False): they share one SAM request slot and the run's result memo.
 
-The text states every bound in its field and names exactly the run's cameras in their order.
+The text states every bound in its field and names exactly the run's cameras in their order. The technical-report
+condition (``report_texts``: robocasa.legacy_observation_contract) publishes the v1 package's frozen definition instead
+(``robocasa_report_tools.json``, robocasa.py report_definition), byte for byte, with the same handler.
 """
 from ....perception.external.robocasa_object_table import (MAX_LABEL_CHARS, MAX_LABELS, MAX_PER_LABEL_DEFAULT,
                                                             MAX_PER_LABEL_RANGE, SCORE_THRESHOLD_DEFAULT,
                                                             SCORE_THRESHOLD_RANGE, SELF_EXCLUSION_DEFAULT_M)
 from ....robot.backends.robocasa.object_lift import RING_PX_DEFAULT, RING_PX_RANGE, SELF_EXCLUSION_RANGE_M
 from ..registry import ToolSpec
-from .robocasa import DATA_SCHEMA, DEFAULT_CAMERA, camera_list
+from .robocasa import DATA_SCHEMA, DEFAULT_CAMERA, REPORT_CAMERAS, camera_list, report_definition
 
 # The tool description (the camera list is the schema's).
 CURRENT_DESCRIPTION = (
@@ -74,16 +76,23 @@ def _unavailable(availability, arguments):
     return None if declared.get("available") is True else "backend_does_not_declare:object_table"
 
 
-def make_robocasa_object_table_tool(read, *, cameras):
+def make_robocasa_object_table_tool(read, *, cameras, report_texts=False):
     """The read-only object_table ToolSpec; ``read(arguments, correlation)`` returns its ToolResponse. ``cameras``
-    are the run's published camera ids, in the run's order."""
+    are the run's published camera ids, in the run's order. ``report_texts`` (robocasa.legacy_observation_contract):
+    the technical-report condition's frozen definition, which names that condition's cameras (REPORT_CAMERAS; other
+    cameras are refused)."""
     if not callable(read):
         raise TypeError("robocasa_object_table_reader_required")
 
     def handler(context, arguments, correlation):
         return read(arguments, correlation)
 
-    definition = dict(type="function", name="object_table", description=CURRENT_DESCRIPTION,
-                      inputSchema=_object_table_schema(tuple(cameras)))
+    if report_texts:
+        if sorted(cameras) != sorted(REPORT_CAMERAS):
+            raise ValueError("robocasa_report_texts_require_the_report_cameras_and_world_maps")
+        definition = report_definition("object_table")
+    else:
+        definition = dict(type="function", name="object_table", description=CURRENT_DESCRIPTION,
+                          inputSchema=_object_table_schema(tuple(cameras)))
     return ToolSpec(definition, handler, frozenset({"actor", "program"}), "read", _unavailable, api_version="1.0",
                     output_schemas=dict(data=DATA_SCHEMA), parallel=False)

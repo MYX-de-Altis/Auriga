@@ -19,8 +19,19 @@ stage fields speed_preset and speed_scale with their mapping table, ``step_econo
 executor's step savings and their receipt fields, and ``carry_safety`` (robocasa.carry_safety) states the carry-safety
 rules, their stage field accept_insecure_grasp and their receipt fields; all off, the contract is the one without them,
 byte for byte.
+
+The technical-report condition (robocasa.legacy_observation_contract; ``report_texts``) publishes frozen definitions
+instead, the model-visible texts of the v1 package that measured the technical report's result, byte for byte: RPent's
+world-map contracts (``robot/backends/robocasa/robocasa_tools.json``) and the v1 robot_action, success_criteria and
+task_progress definitions (``robocasa_report_tools.json``, rendered once by revision 48f64ee). They are data, never
+edited or generated here: the handlers are the current ones, and the tests check that the frozen robot_action schema
+accepts exactly what the current stage contract accepts and that every executor constant its text states is still the
+executor's value. Only that condition adds the privileged task queries (``task_queries``, robocasa.legacy_task_queries)
+and task_progress in the execute display.
 """
 from dataclasses import dataclass
+import json
+from pathlib import Path
 from typing import Callable
 
 from ....core.contracts import SCHEMA_VERSION
@@ -28,6 +39,7 @@ from ....core.tool_output import StructuredText, ToolOutput, ToolResponse, outpu
 from ....robot.backends.robocasa import motion as M
 from ....robot.backends.robocasa import stages as S
 from ....robot.backends.robocasa import step_costs
+from ....robot.backends.robocasa.contracts import load_contracts
 from ..registry import ToolSpec
 
 # s, the deadline of one stage program (actor calls have no timeout_s field); the host waits REPLY_GRACE_S more.
@@ -44,6 +56,11 @@ MAX_PROJECTED_PIXELS = 50
 QUERY_DEFAULTS = dict(z_min=0.85, z_max=0.95, min_cluster_size=10)
 QUERY_SAMPLE_STRIDE = 5      # every 5th kept pixel, in row-major order, is a sample
 QUERY_MAX_CLUSTERS = 20
+# The technical-report condition's frozen tool definitions (robot_action, success_criteria, task_progress,
+# object_table), as the v1 package sent them; see the module docstring.
+REPORT_TOOLS = Path(__file__).with_name("robocasa_report_tools.json")
+# The cameras the technical-report condition publishes (RPent's set plus navview); the frozen camera enums name them.
+REPORT_CAMERAS = ("agentview", "wrist", "navview")
 
 
 @dataclass(frozen=True)
@@ -75,6 +92,23 @@ def _declared(kind, name):
         declared = (availability.capabilities or {}).get(kind) or ()
         return None if name in declared else f"backend_does_not_declare:{name}"
     return unavailable
+
+
+def report_definition(name):
+    """A fresh copy of one frozen definition of the technical-report condition (REPORT_TOOLS), key order kept."""
+    for entry in json.loads(REPORT_TOOLS.read_text())["tools"]:
+        if entry["name"] == name:
+            return entry
+    raise KeyError(f"robocasa_report_tool_unknown:{name}")
+
+
+def _rpent_definition(entry):
+    """An RPent world-map contract entry (contracts.load_contracts) as a function definition: its name, description
+    and input schema, closed to additional properties, as the v1 package sent it."""
+    schema = dict(entry["inputSchema"])
+    schema.setdefault("type", "object")
+    schema["additionalProperties"] = False
+    return dict(type="function", name=entry["name"], description=entry["description"], inputSchema=schema)
 
 
 def _query_spec(definition, port, query_name):
@@ -143,25 +177,51 @@ def world_point_queries(cameras):
     return [back_project, query]
 
 
-def make_robocasa_tools(port, *, cameras, world_maps=False, stage_steps=False, step_limit=False, step_estimates=False,
-                        speed_control=False, step_economy=False, carry_safety=False):
+def make_robocasa_tools(port, *, cameras, world_maps=False, task_queries=False, report_texts=False, stage_steps=False,
+                        step_limit=False, step_estimates=False, speed_control=False, step_economy=False,
+                        carry_safety=False):
     """The RoboCasa ToolSpecs of one run, in catalog order.
 
     ``cameras`` are the run's published camera ids; every camera enum is ``cameras`` in their order. ``world_maps``
-    (the run records world points: the observation record of robocasa.state_record='observation_v1') adds
-    back_project_batch and query_world_map and stage target_px. ``stage_steps`` (robocasa.stage_step_receipts)
+    (the run records world points: the observation record of robocasa.state_record='observation_v1', or RPent's record
+    of robocasa.legacy_world_maps) adds back_project_batch and query_world_map and stage target_px. ``report_texts``
+    (robocasa.legacy_observation_contract) gives the technical-report condition's frozen definitions instead
+    (report_tools), with the privileged task queries when ``task_queries`` (robocasa.legacy_task_queries), which only
+    that condition has; it excludes every switch below. ``stage_steps`` (robocasa.stage_step_receipts)
     documents the per-stage native_steps and native_step_parts of the execute receipts. ``step_limit`` (the worker
     declares a native step limit: robocasa.horizon='official') shows and documents native_steps_remaining next to
     executed_native_steps. ``step_estimates`` (robocasa.preview_step_estimates) documents the preview's step estimates
     and their cost model and, with ``step_limit``, adds the remaining native steps and the estimate_exceeds_remaining
     mark to every preview. ``speed_control`` (robocasa.speed_control), ``step_economy`` (robocasa.step_economy) and
     ``carry_safety`` (robocasa.carry_safety) extend the robot_action contract."""
+    if report_texts:
+        if stage_steps or step_limit or step_estimates or speed_control or step_economy or carry_safety:
+            # The frozen texts document none of these switches (the configuration refuses them together).
+            raise ValueError("robocasa_report_texts_exclude_the_contract_switches")
+        return report_tools(port, cameras=cameras, world_maps=world_maps, task_queries=task_queries)
+    if task_queries:
+        # Only the frozen report texts document the task tools and the receipt field.
+        raise ValueError("robocasa_task_queries_require_report_texts")
     specs = ([_query_spec(definition, port, definition["name"]) for definition in world_point_queries(cameras)]
              if world_maps else [])
     specs.append(make_native_robot_action(port, cameras=cameras, world_points=world_maps, stage_steps=stage_steps,
                                           step_limit=step_limit, step_estimates=step_estimates,
                                           speed_control=speed_control, step_economy=step_economy,
                                           carry_safety=carry_safety))
+    return specs
+
+
+def report_tools(port, *, cameras, world_maps, task_queries):
+    """The technical-report condition's ToolSpecs, in its catalog order: RPent's back_project_batch and query_world_map,
+    the v1 robot_action and, with ``task_queries``, success_criteria and task_progress; definitions frozen byte for byte
+    (RPent's contracts and REPORT_TOOLS), handlers the current ones. The condition publishes REPORT_CAMERAS and RPent's
+    world maps, which the frozen texts name; other cameras or no world maps are refused."""
+    if sorted(cameras) != sorted(REPORT_CAMERAS) or not world_maps:
+        raise ValueError("robocasa_report_texts_require_the_report_cameras_and_world_maps")
+    specs = [_query_spec(_rpent_definition(entry), port, entry["name"]) for entry in load_contracts()]
+    specs.append(_robot_action_spec(port, report_definition("robot_action"), task_queries=task_queries))
+    if task_queries:
+        specs += [_query_spec(report_definition(name), port, name) for name in ("success_criteria", "task_progress")]
     return specs
 
 
@@ -784,7 +844,17 @@ def make_native_robot_action(port, *, cameras, world_points=False, stage_steps=F
         continue_on_failure=dict(type="boolean", description="Default false."))
     definition = dict(type="function", name="robot_action", description=description,
         inputSchema=dict(type="object", additionalProperties=False, required=["stages"], properties=properties))
+    return _robot_action_spec(port, definition, stage_steps=stage_steps, step_limit=step_limit,
+                              step_estimates=step_estimates, speed_control=speed_control, step_economy=step_economy,
+                              carry_safety=carry_safety)
 
+
+def _robot_action_spec(port, definition, *, stage_steps=False, step_limit=False, step_estimates=False,
+                       speed_control=False, step_economy=False, carry_safety=False, task_queries=False):
+    """The robot_action ToolSpec for ``definition`` (the current contract of make_native_robot_action, or the frozen
+    report definition): the stage validation, preview and execute handler and the api_version the switches select.
+    ``task_queries`` (the technical-report condition's robocasa.legacy_task_queries) adds the receipt's task_progress
+    to the execute display."""
     def effect(arguments):
         return "read" if arguments.get("mode") == "preview" else "physical"
 
@@ -818,6 +888,8 @@ def make_native_robot_action(port, *, cameras, world_points=False, stage_steps=F
                                            executed_native_steps=receipt.get("executed_native_steps"),
                                            **({"native_steps_remaining": budget.get("native_steps_remaining")}
                                               if step_limit else {}),
+                                           **({"task_progress": receipt["task_progress"]}
+                                              if task_queries and "task_progress" in receipt else {}),
                                            result_observation_id=receipt.get("result_observation_id")),
                                       "action_display")]
             observation_id = receipt.get("result_observation_id")

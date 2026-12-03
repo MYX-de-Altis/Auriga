@@ -4,15 +4,19 @@ FixtureKitchen implements the RPentKitchen interface the worker uses: an env cli
 that advances the fixture world and a facade with the simulated clock. It has robosuite's own success read
 (``facade.env._check_success``, counted in ``native_success_checks``; RPent's client read is counted in
 ``env.success_reads``) and rendered RGB-D frames of a downward camera over a table plane at z 0.9 m (``camera_frame``,
-every render listed in ``frames``), from which the worker's observation record computes its world maps.
+every render listed in ``frames``), from which the worker's observation record computes its world maps. For the
+technical-report condition (robocasa.legacy_*) it also has RPent's env-client reads of the task predicates, the success
+criteria text and the live camera poses, and RPent-shaped world-map records (``record``, ``load``,
+``world_map_query``: planar 16 x 16 maps at z 0.9 m, pruned by the worker after ``keep_heavy`` records).
 FixtureExecutor stands in for the native MotionExecutor: hold() streams counted env.step calls and checks the
 worker's cancellation hook before each one, so the real StageRunner runs wait programs on it and a cancellation
 stops it between native steps; like the executor it attributes its steps to parts (``spending``, ``step_parts``).
 fixture_adapter(args) binds the real RoboCasaAdapter to both; worker subprocesses serve it with
 ``worker.serve(fixture_adapter, worker.parse_args(argv))``.
 
-FIXTURE_INPUTS are the fixed kitchen values the startup golden tests/fixtures/robocasa_dev_startup.json was rendered
-from; changing them invalidates it.
+FIXTURE_INPUTS are the fixed kitchen values the startup goldens tests/fixtures/robocasa_dev_startup.json and
+robocasa_report_startup.json and the worker golden robocasa_report_worker.json were rendered from; changing them
+invalidates them. They are the inputs on which revision 48f64ee checked its worker against the v1 package's worker.
 """
 from contextlib import contextmanager
 import os
@@ -23,12 +27,14 @@ from types import SimpleNamespace
 import numpy as np
 
 FIXTURE_INPUTS = {
-    "task": "OpenDrawer", "seed": 2, "split": "target", "size": 8, "pixel": 90,
+    "task": "OpenDrawer", "seed": 2, "split": "target", "keep_heavy": 25, "size": 8, "pixel": 90,
     "task_language": "Open the drawer.",
     "raw_obs": {"robot0_eef_pos": [0.4, 0.0, 0.9], "robot0_eef_quat": [0.0, 0.0, 0.0, 1.0],
                 "robot0_base_pos": [0.1, -0.2, 0.0], "robot0_base_quat": [0.0, 0.0, 0.6, 0.8],
                 "robot0_gripper_qpos": [0.021, -0.019]},
     "success": False,
+    "task_progress": {"drawer_open": True, "handle_dist": 0.034567, "count": 2},
+    "success_criteria": "def _check_success(self):\n    return self.drawer_open\n",
     "stage_results": {
         "completed": {"status": "completed", "stages": [{"index": 0, "kind": "wait", "ok": True}], "completed_stages": 1,
                       "tcp_position_m": [0.4, 0.0, 0.9], "finger_opening_m": 0.04, "success": True,
@@ -39,6 +45,8 @@ FIXTURE_INPUTS = {
                     "completed_stages": 0},
     },
 }
+# Side of the RPent-shaped world maps (px).
+MAP_SIZE = 16
 
 
 class FixtureEnvClient:
@@ -48,8 +56,8 @@ class FixtureEnvClient:
         self.inputs, self.steps = inputs, 0
         self.success_after_steps, self.step_delay_s = success_after_steps, step_delay_s
         self.current_raw_obs = {key: np.array(value, float) for key, value in inputs["raw_obs"].items()}
-        # RPent client reads of the success check, and every rendered camera.
-        self.success_reads = 0
+        # RPent client reads of the success check and of the traced task progress, and every rendered camera.
+        self.success_reads = self.progress_reads = 0
         self.rendered = []
 
     def step(self, action):
@@ -68,6 +76,11 @@ class FixtureEnvClient:
         rgb[0, 0] = (self.steps % 200, 0, 0)  # a frame changes only with native steps
         return rgb
 
+    def get_camera_meta(self, camera_id, height=None, width=None):
+        offset = {"agentview": 0.5, "wrist": 0.6, "navview": 0.7}[camera_id]
+        return {"extrinsic_cam2world": [[1.0, 0.0, 0.0, offset], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.5],
+                                        [0.0, 0.0, 0.0, 1.0]]}
+
     def success_state(self):
         if self.success_after_steps is not None:
             return self.steps >= self.success_after_steps
@@ -76,6 +89,14 @@ class FixtureEnvClient:
     def check_success(self):
         self.success_reads += 1
         return self.success_state()
+
+    def get_task_progress(self):
+        self.progress_reads += 1
+        return dict(self.inputs["task_progress"], numpy_flag=np.bool_(True), numpy_count=np.int64(3),
+                    numpy_value=np.float64(0.123456), dropped=float("nan"))
+
+    def get_success_criteria_text(self):
+        return self.inputs["success_criteria"]
 
     def get_task_language(self):
         return self.inputs["task_language"]
@@ -91,7 +112,8 @@ class _SimData:
 
 
 # Fixture cameras of the RGB-D frames: (x of the camera centre in m, height 1.5 m), looking straight down.
-CAMERA_X_M = {"robot0_agentview_left": 0.5, "robot0_agentview_right": 0.55, "robot0_eye_in_hand": 0.6}
+CAMERA_X_M = {"robot0_agentview_left": 0.5, "robot0_agentview_right": 0.55, "robot0_eye_in_hand": 0.6,
+              "mobilebase0_navview": 0.7}
 CAMERA_HEIGHT_M, TABLE_Z_M = 1.5, 0.9
 # Camera axes in the world (columns x right, y down, z forward), robosuite's convention after its axis correction.
 DOWNWARD = [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]
@@ -108,7 +130,8 @@ def camera_parameters(camera, height, width):
 
 
 class FixtureKitchen:
-    """RPentKitchen interface over FixtureEnvClient; its camera frames see a table plane at z 0.9 m."""
+    """RPentKitchen interface over FixtureEnvClient; its camera frames see a table plane at z 0.9 m, and its
+    RPent-shaped world maps are planar tables at z 0.9 m."""
 
     def __init__(self, inputs=FIXTURE_INPUTS, **client):
         self.env = FixtureEnvClient(inputs, **client)
@@ -116,7 +139,8 @@ class FixtureKitchen:
         self.facade = SimpleNamespace(env=SimpleNamespace(control_freq=20, sim=SimpleNamespace(
             data=_SimData(self.env), model=SimpleNamespace(_model=None)), _check_success=self._native_check_success),
             close=self._close)
-        self.closed = False
+        self.keep_heavy = inputs["keep_heavy"]
+        self.records, self.maps, self.queries, self.closed = [], {}, [], False
         self.frames = []
 
     def _native_check_success(self):
@@ -142,6 +166,44 @@ class FixtureKitchen:
 
     def close(self):
         self.facade.close()
+
+    def record(self, command, result):
+        step = len(self.records)
+        self.records.append(dict(command=command, steps=self.env.steps))
+        rows, cols = np.mgrid[0:MAP_SIZE, 0:MAP_SIZE]
+        world = np.stack([0.5 + cols * 0.01, rows * 0.01, np.full((MAP_SIZE, MAP_SIZE), 0.9)], axis=-1).astype(np.float32)
+        for camera in ("agentview", "wrist", "navview"):
+            self.maps[(f"{camera}_world.npz", step)] = world
+        for camera in ("agentview", "wrist"):
+            self.maps[(f"{camera}_metadata.json", step)] = {"depth_far": 10.0, "depth_near": 0.01}
+        return step
+
+    def load(self, artifact, step):
+        return self.maps[(artifact, step)]
+
+    def world_map_query(self, name, args):
+        """RPent's back_project_batch payload shape on the latest record; query_world_map echoes its filter."""
+        self.queries.append((name, dict(args)))
+        step = len(self.records) - 1 if args.get("step") is None else args["step"]
+        if name == "back_project_batch":
+            world = self.maps[(f"{args.get('camera', 'agentview')}_world.npz", step)]
+            results, valid = [], []
+            for row, col in args["pixels"]:
+                if 0 <= row < MAP_SIZE and 0 <= col < MAP_SIZE:
+                    point = [round(float(v), 4) for v in world[row, col]]
+                    results.append({"pixel": [row, col], "world_xyz": point, "valid": True, "error": None})
+                    valid.append(point)
+                else:
+                    results.append({"pixel": [row, col], "world_xyz": None, "valid": False, "error": "out of bounds"})
+            summary = {"valid_count": len(valid), "total_count": len(args["pixels"])}
+            if valid:
+                summary["median_xyz"] = [round(float(v), 4) for v in np.median(np.array(valid), axis=0)]
+            return {"results": results, "summary": summary, "step": step, "camera": args.get("camera", "agentview"),
+                    "resolution": args.get("resolution", "low")}
+        if name == "query_world_map":
+            return {"camera": args.get("camera", "agentview"), "step": step, "z_min": args.get("z_min", 0.85),
+                    "clusters": [{"centroid_xyz": np.array([0.575, 0.075, 0.9]), "pixel_count": np.int64(256)}]}
+        raise ValueError(f"backend_query_unavailable:{name}")
 
 
 class TrialFixtureKitchen(FixtureKitchen):

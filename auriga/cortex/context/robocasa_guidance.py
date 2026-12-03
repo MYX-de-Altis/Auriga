@@ -9,6 +9,13 @@ prompt lists the task's public success conditions and the guidance adds one sent
 condition against measured evidence, the camera images first (``TASK_RULES_RULE``). The text never says when or why an
 episode ends. The guidance was adapted from RPent ``robots/robocasa/prompts/evaluate.py`` (RLinf/RPent, Apache-2.0,
 Copyright 2026 The RPent Authors); its RPent-primitive and VLA rules are not ported, as only native stage control is.
+
+The technical-report condition (``robocasa.legacy_observation_contract``) keeps the frozen texts of the v1 package that
+measured the technical report's result instead, byte for byte: ``REPORT_OBSERVATION_CONTRACT`` with the shared ARX
+execution text and handoff policy of the actor instructions, and with ``robocasa.guidance`` ``report_guidance``. They
+name what that condition delivers (the navview camera, RPent's world maps, the privileged task predicates and the
+episode end at the task's success check), and they are not edited: their two known defects are documented at
+``REPORT_OBSERVATION_CONTRACT``.
 """
 from ...robot.backends.robocasa.binding import BENCHMARK_NAME  # noqa: F401  (the backend declares the name)
 from .actor_instructions import OPERATION_MEMORY_INSTRUCTIONS, SANDBOX_INSTRUCTIONS
@@ -37,6 +44,33 @@ OBJECT_TABLE_RULE = "\n- object_table(labels) returns SAM masks lifted to 3-D wo
 # robot state).
 TASK_RULES_RULE = ("\n- Before ending a turn as complete, check every listed task success condition against measured "
                    "evidence ({checks}), and act on any condition that is not clearly met.")
+
+# The technical-report condition's guidance (robocasa.guidance with robocasa.legacy_observation_contract), the v1
+# package's text verbatim. {request_limit} is model.max_completed_responses, which the v1 package counted the same way
+# (completed model responses). It names the task predicates (task_progress on every result, success_criteria) and says
+# the episode ends at the task's _check_success, which that condition's worker does (robocasa.success_check
+# 'action_end', robocasa.legacy_task_queries).
+REPORT_GUIDANCE = """## RoboCasa365 domain guidance (native control)
+- Budget: the episode has {request_limit} model requests in total and every tool call costs one. Spend them on robot_action programs that change the scene. Submit task_plan once at the start; update it only when the strategy changes, not after every action. Do not read harness source files.
+- The robot is a mobile-base PandaOmron in a kitchen. Coordinates are world metres; z is up and counter tops are near z 0.9. Base headings are world yaw in radians.
+- Name targets by pixels: give a move/grasp/place/press stage target_px (pixels firmly on the target in the LATEST image of that camera) INSTEAD of position_m, and the robot back-projects them itself (reported as target_position_m). Use back_project_batch only for points you need as numbers (base parking, axis points, line directions); query_world_map finds things within a height band.
+- Put a whole sub-goal in ONE robot_action call. Execution checks reachability of the arm targets before moving and rejects an unreachable program without motion, so preview only to compare alternatives.
+- Reachability (physical): the arm mount is about 0.70 m above the floor plus the torso height (0-0.34 m) and the grip site reaches roughly 0.85 m from it. Objects on the floor are out of reach, so a dropped object usually cannot be recovered.
+- There is no fixture collision model: choose entry poses and routes in free space (transit, via_m), and treat blocked_or_stalled as contact.
+- Every side action and threshold (tolerance, backoff_m, transit, grip_target, grip_guard, carry_check, tuck, probe_m, min_progress_fraction, chunk_deg, stall_guard) is a robot_action field with its default in the contract; results echo the values used (effective_tolerances, effective_params, armed_thresholds). Set grip_target 'fixture_handle' when the jaws hold a handle, knob or lever of a fixture.
+- Each result includes task_progress (live success predicates); the episode ends automatically when the task's _check_success() passes. Use success_criteria to read the exact predicate."""
+# The technical-report condition's object_table rule (robocasa.object_table), the v1 package's text verbatim.
+REPORT_OBJECT_TABLE_RULE = "- object_table(labels) returns SAM masks lifted to world-map 3D; labels are your own noun phrases."
+# The technical-report condition's observation contract (robocasa.legacy_observation_contract), the v1 package's text
+# verbatim. Known defects of the measured condition, kept as measured: it says robot_action is not available although
+# robot_action is that condition's physical tool, and the ARX execution text and handoff policy of the shared actor
+# instructions follow it, although the PandaOmron has a single arm.
+REPORT_OBSERVATION_CONTRACT = (
+    "Your observation contract is RGB from agentview, wrist and navview cameras, the measured end-effector pose, "
+    "mobile-base pose and gripper finger positions of a PandaOmron mobile manipulator in a RoboCasa365 kitchen. Act "
+    "with the declared RoboCasa primitives; each returns its result and a fresh observation. back_project_batch and "
+    "query_world_map read the latest recorded world map. Use the success_criteria and task_progress tools when they "
+    "are available. robot_action is not available for this backend.")
 
 # The world-point reads a run can publish, in the order the observation contract names them (the actor catalog decides).
 WORLD_POINT_TOOLS = ("back_project_batch", "query_world_map", "robot_action target_px", "object_table")
@@ -146,3 +180,13 @@ def guidance(*, request_limit, object_table=False, world_points=False, task_rule
                            evidence=("the images, the measured robot state and the world points" if world_points
                                      else "the images and the measured robot state"),
                            object_table=OBJECT_TABLE_RULE if object_table else "", task_rules=rules)
+
+
+def report_guidance(*, request_limit, object_table=False):
+    """The technical-report condition's domain guidance (robocasa.guidance with robocasa.legacy_observation_contract):
+    REPORT_GUIDANCE with the run's counted model-response budget ``request_limit`` (model.max_completed_responses,
+    required), followed by REPORT_OBJECT_TABLE_RULE when ``object_table`` (robocasa.object_table)."""
+    if type(request_limit) is not int or request_limit < 1:
+        raise ValueError("native_guidance_requires_request_limit")
+    text = REPORT_GUIDANCE.format(request_limit=request_limit)
+    return text + "\n" + REPORT_OBJECT_TABLE_RULE if object_table else text

@@ -1,0 +1,674 @@
+{
+ "source": "Frozen model-visible tool definitions of the technical-report condition (configs/robocasa-report.json): the v1 package's robot_action, success_criteria, task_progress and object_table texts, as rendered by revision 48f64ee for the cameras agentview, wrist and navview. RPent's back_project_batch and query_world_map are in auriga/robot/backends/robocasa/robocasa_tools.json. Key order is significant.",
+ "tools": [
+  {
+   "type": "function",
+   "name": "robot_action",
+   "description": "Move the PandaOmron with an ordered stage program, executed in one call. Put a whole sub-goal in one request (e.g. base, grasp, move, place) to save model calls. Positions are world metres of the grip site between the fingertips; there is no collision model of fixtures or objects, so choose approach/retreat points in free space and treat 'blocked_or_stalled' as contact. mode='preview' checks inverse-kinematic reachability (ik_accept: residual <= 0.03 m and 0.2 rad, the same pair execute's preflight uses) without moving; base/torso stages move a scratch body pose in order. Preview returns status planned|unreachable, ik_accept, assumed_body_pose and per stage {checks [{target, reachable, ik_position_error_m, ik_rotation_error_rad}], effective_tolerances, transit {mode, via_m}, body_pose}. mode='execute' stops at the first failed stage unless continue_on_failure=true and returns status, completed_stages, failed_stage, tcp pose, finger_opening_m, task_progress, a fresh observation and per stage: ok, reason, effective_tolerances, effective_params (side-action values used); motions add position_error_m, rotation_error_rad, travelled_m, final_position_m, path_kind (cartesian, or joint for a reorientation above 0.3 rad), setpoint_bias_m (when payload-sag compensation offset the setpoint), stall_guard (when it stopped the motion), backoff; macros add steps (sub-step results) and transit; closes add grip_target_used and armed_thresholds (with grasp_width_m; a grasp reports them once on the stage); base adds motion_profile (carry while the gripper is closed, else free: speed/acceleration limits), tuck, carry_check; arc/twist add swept_deg (rounds_deg); grip_shift (non-fatal narrowing) and grip_loss (object_dropped|handle_slipped) when they occur. An optional field given on a stage kind it does not act on is ignored rather than rejected: the program still runs and preview/execute list it in ignored_fields [{stage, field, reason}].",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "stages"
+    ],
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "execute",
+       "preview"
+      ],
+      "description": "Default execute."
+     },
+     "stages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "kind"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "enum": [
+          "move",
+          "move_relative",
+          "gripper",
+          "grasp",
+          "place",
+          "line",
+          "press",
+          "base",
+          "torso",
+          "wait",
+          "arc",
+          "twist"
+         ],
+         "description": "move: grip-site pose; move_relative: offset from the current pose; gripper: open/close; grasp: open, [transit], pregrasp, approach, close, lift; place: [transit], preplace, lower (stops on support contact), [probe], release, retreat; line: straight push/pull that may stop on resistance; press: close, [transit], standoff, press, withdraw; base: [carry_check], [tuck], drive; torso: set lift height; wait: hold still; arc: swing the held grip pose about a world axis (hinged doors, lids, levers); twist: rotate the grip about the finger axis (knobs, dials, caps). Every side action (backoff, probe, transit, tuck, carry check, grip guard, stall guard) is a field below with its default; results echo the values used."
+        },
+        "position_m": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "World [x,y,z] m of the grip site (move) or of the grasp/place/press point."
+        },
+        "axis_point_m": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "arc: world [x,y,z] m of a point on the rotation axis (e.g. on a door hinge line)."
+        },
+        "axis_dir": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "arc: world axis direction (unitless, normalized). Positive angle_deg turns counter-clockwise about it (right-hand rule)."
+        },
+        "angle_deg": {
+         "type": "number",
+         "minimum": -360,
+         "maximum": 360,
+         "description": "deg. arc: |angle| <= 180 about axis_dir; twist: about the finger approach axis (right-hand rule: positive is counter-clockwise looking along the approach), see chunk_deg for large twists."
+        },
+        "tolerance": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "position_m": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "maximum": 0.5,
+           "description": "m, final position residual accepted as ok. Defaults: arm kinds 0.012, base (origin xy) 0.06, torso (height) 0.01."
+          },
+          "rotation_rad": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "maximum": 3.1416,
+           "description": "rad, arm kinds: final grip-site orientation residual accepted as ok (default 0.12)."
+          },
+          "lift_position_m": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "maximum": 0.5,
+           "description": "m, grasp only: position tolerance of the lift sub-step (default 0.024)."
+          },
+          "yaw_rad": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "maximum": 3.1416,
+           "description": "rad, base only: heading tolerance (default 0.1)."
+          }
+         },
+         "description": "Per-stage success tolerance (all arm kinds, base, torso). A motion is ok when its final residual is within it; motions converge to 0.5 x the tolerance (or until the stall guard stops them). Tighten for precise insertions or alignment, loosen for compliant contact. Echoed as effective_tolerances in preview rows, stage results and every macro sub-step."
+        },
+        "stall_guard": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "window_steps": {
+           "type": "integer",
+           "minimum": 3,
+           "maximum": 200,
+           "description": "control steps (20 per second) without progress before the motion stops. Defaults: move/line/macro moves 25, press 12, arc/twist waypoints 15, place probe 10; base 40 (free) / 80 (carry)."
+          },
+          "min_progress_m": {
+           "type": "number",
+           "minimum": 0.0001,
+           "maximum": 0.05,
+           "description": "m, improvement of the progress measure that counts as progress (default arm 0.002, base 0.003)."
+          }
+         },
+         "description": "Arm kinds and base: when a motion counts as blocked (progress = position error + 0.1 m/rad x rotation error; base: distance + 0.3 m/rad x heading error). Set on a stage it applies to all its motions except the automatic backoff. A base drive also stops after 30 steps under 25% of the profiled progress and speed (pushing). Reported as stall_guard on the motion that it stopped."
+        },
+        "transit": {
+         "type": "string",
+         "enum": [
+          "direct",
+          "auto",
+          "explicit"
+         ],
+         "description": "grasp/place/press: path to the entry pose (pregrasp/preplace/standoff). 'direct' (default 'direct'): straight from the current pose. 'auto': one waypoint per transit_auto. 'explicit': through via_m in order. Results report transit {mode, via_m}."
+        },
+        "via_m": {
+         "type": "array",
+         "minItems": 1,
+         "maxItems": 4,
+         "items": {
+          "type": "array",
+          "items": {
+           "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+         },
+         "description": "transit 'explicit' only (required then): world [x,y,z] m waypoints of the grip site, visited in order before the entry pose. Use to route around fixtures."
+        },
+        "transit_auto": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "radius_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1.5,
+           "description": "m, horizontal distance from the arm mount the waypoint is pulled in to (default 0.45)."
+          },
+          "clearance_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1.5,
+           "description": "m, height of the waypoint above the higher of current and entry grip-site height (default 0.05)."
+          },
+          "min_travel_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1.5,
+           "description": "m, no waypoint for entries closer than this (default 0.2)."
+          }
+         },
+         "description": "transit 'auto' only: waypoint geometry. The waypoint is dropped when within 0.04 m of either end."
+        },
+        "direct": {
+         "type": "boolean",
+         "description": "Deprecated alias of transit on grasp/place/press: true = 'direct', false = 'auto'. Give transit instead (never both). Accepted as true on move/move_relative/line, which always go straight to their target."
+        },
+        "backoff_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.1,
+         "description": "m, move/move_relative/line/grasp/place/press: retreat distance after a blocked motion (against the motion direction) and after a failed grasp (approach_blocked_short, empty_grasp: against the approach). Default 0.03; 0 keeps the contact pose. Reported as backoff {distance_m, travelled_m} or a 'backoff' sub-step."
+        },
+        "no_backoff": {
+         "type": "boolean",
+         "description": "Deprecated alias: true = backoff_m 0. Give backoff_m instead."
+        },
+        "max_approach_shortfall_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.2,
+         "description": "m, grasp: an approach stopped by resistance farther than this from the grasp point fails as approach_blocked_short without closing (default 0.02). Raise it to close on whatever the fingers reached."
+        },
+        "probe_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.15,
+         "description": "m, place: when lowering ended without support contact, descend up to this much more searching for it before releasing (default 0.05; 0: no probe). Still no contact: the object stays held, reason no_support_contact."
+        },
+        "probe_axis": {
+         "type": "string",
+         "enum": [
+          "world_down",
+          "approach"
+         ],
+         "description": "place: probe direction. 'world_down' (default) or 'approach' (along the place approach, e.g. into a shelf back)."
+        },
+        "release_without_contact": {
+         "type": "boolean",
+         "description": "place: release even without support contact (e.g. dropping into a bin). Default false."
+        },
+        "min_progress_fraction": {
+         "type": "number",
+         "exclusiveMinimum": 0,
+         "maximum": 1,
+         "description": "line/arc/twist: ok when stopped by resistance after at least this fraction of distance_m/angle_deg. Defaults: line 0.5, arc 0.6, twist 0.6."
+        },
+        "chunk_deg": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 180,
+         "description": "deg, twist: a twist larger than chunk_deg + 15 ratchets in chunks of this size (turn, open, back off regrasp_backoff_m, unwind the wrist, move back, close with the same grip_target and grip_guard), until within 5 deg of angle_deg. Default 60; 0 or 10-180 (0: one continuous turn). Reports rounds_deg."
+        },
+        "regrasp_backoff_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.15,
+         "description": "m, twist ratchet: retreat along the approach before unwinding (default 0.05)."
+        },
+        "grip_target": {
+         "type": "string",
+         "enum": [
+          "object",
+          "fixture_handle"
+         ],
+         "description": "grasp and gripper close: what the jaws grip. 'object' (default): a loose object (drop -> grip_loss object_dropped; base stages run the carry check and may tuck). 'fixture_handle': a handle/knob/lever attached to a fixture (loss -> handle_slipped; no grip_shift warnings, drop only on near-full closure; base stages neither carry-check nor tuck). Echoed as grip_target_used."
+        },
+        "handle": {
+         "type": "boolean",
+         "description": "Deprecated alias (grasp, gripper close): true = grip_target 'fixture_handle', false = 'object'. Give grip_target instead (never both)."
+        },
+        "grip_guard": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "shift_warn_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 0.1,
+           "description": "m, narrowing below the grasp width reported as a non-fatal grip_shift (the width is then re-recorded). Default object 0.003, fixture_handle 0 (0: no warnings)."
+          },
+          "drop_below_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 0.1,
+           "description": "m, finger opening below which the grasp counts as lost. Default (omitted) object: max(empty_below_m + 0.002, min(w - 0.012, 0.5 x w)) with w the grasp width (re-armed at the width after a grasp's lift); fixture_handle: empty_below_m + 0.002."
+          },
+          "drop_consecutive_steps": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 20,
+           "description": "control steps in a row below drop_below_m before the loss is declared (default 3)."
+          },
+          "empty_below_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 0.1,
+           "description": "m, a settled close at or below this opening holds nothing (empty_grasp, guard unarmed); also the holding_likely threshold (default 0.005)."
+          }
+         },
+         "description": "grasp and gripper close: the grip guard armed when the close holds something. While armed, every motion reads the finger opening each step: a loss stops the stage with grip_lost_during_<kind>. A close keeps closing until the opening changes under 0.0003 m/step for 3 steps (at most 40). Place lower/probe treat a narrowing over 0.003 m as support contact. The close/grasp result reports armed_thresholds and grasp_width_m."
+        },
+        "tuck": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "enabled": {
+             "type": "boolean",
+             "description": "Default true: tuck when the tuck rule applies (see tuck)."
+            },
+            "radius_m": {
+             "type": "number",
+             "minimum": 0.2,
+             "maximum": 0.6,
+             "description": "m, grip-site horizontal distance from the arm mount after the tuck (default 0.38); only done when the grip site is farther out than max(0.4, radius_m)."
+            },
+            "raise_m": {
+             "type": "number",
+             "minimum": 0,
+             "maximum": 0.15,
+             "description": "m, raise of the grip site before pulling in (default 0.04; skipped when it would end above world z 1.3; 0: no raise)."
+            }
+           }
+          }
+         ],
+         "description": "base: before driving, raise the grip site and pull it in toward the arm mount at the same orientation. Applies with the gripper closed or for a turn above 0.3 rad, but not for moves under 0.3 m without such a turn and never while a fixture_handle grasp is held. true/false or {enabled, radius_m, raise_m}; default enabled. Pass false for any grip that must not move relative to the base. Reported as tuck {enabled, radius_m, raise_m, applied, skipped}."
+        },
+        "carry_check": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "enabled": {
+           "type": "boolean",
+           "description": "Default: true when an 'object' grasp is armed, else false."
+          },
+          "lift_m": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 0.1,
+           "description": "m, lift before the hold (default 0.025; skipped when it would end above world z 1.3)."
+          },
+          "fail_on_grip_shift": {
+           "type": "boolean",
+           "description": "Default false: a grip_shift during the check is reported but the base drives; true fails insecure_grasp_for_carry on a shift too."
+          }
+         },
+         "description": "base: before driving with a grasp, lift, hold 10 control steps and read the grip guard; a loss fails insecure_grasp_for_carry without driving. Reported as carry_check {lifted_m, finger_opening_m, grip_shifted, grip_lost, settings}."
+        },
+        "target_px": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "pixels"
+         ],
+         "properties": {
+          "camera": {
+           "type": "string",
+           "enum": [
+            "agentview",
+            "navview",
+            "wrist"
+           ],
+           "description": "Camera whose LATEST image the pixels refer to (default agentview)."
+          },
+          "pixels": {
+           "type": "array",
+           "minItems": 1,
+           "maxItems": 20,
+           "items": {
+            "type": "array",
+            "items": {
+             "type": "integer"
+            },
+            "minItems": 2,
+            "maxItems": 2
+           },
+           "description": "[row, col] pixels on the target in the LATEST image of that camera."
+          },
+          "offset_m": {
+           "type": "array",
+           "items": {
+            "type": "number"
+           },
+           "minItems": 3,
+           "maxItems": 3,
+           "description": "World [x,y,z] m offset added to the back-projected point (default [0,0,0])."
+          }
+         },
+         "description": "move/grasp/place/press: INSTEAD of position_m (never both), the median back-projected world point of these pixels (plus offset_m), resolved by the robot at execution. Saves a separate back_project_batch call; the resolved point is reported as target_position_m."
+        },
+        "delta_m": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "move_relative: world [x,y,z] m offset of the grip site from its current position."
+        },
+        "orientation": {
+         "anyOf": [
+          {
+           "type": "string",
+           "enum": [
+            "keep",
+            "top_down"
+           ]
+          },
+          {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "approach": {
+             "type": "array",
+             "items": {
+              "type": "number"
+             },
+             "minItems": 3,
+             "maxItems": 3,
+             "description": "World direction out of the fingers (unitless)."
+            },
+            "jaw_axis": {
+             "type": "array",
+             "items": {
+              "type": "number"
+             },
+             "minItems": 3,
+             "maxItems": 3,
+             "description": "World direction the fingers close along (unitless); preferred over yaw_deg."
+            },
+            "yaw_deg": {
+             "type": "number",
+             "description": "deg, jaw turn about the approach."
+            },
+            "quaternion_xyzw": {
+             "type": "array",
+             "items": {
+              "type": "number"
+             },
+             "minItems": 4,
+             "maxItems": 4,
+             "description": "Full world orientation of the grip site [x,y,z,w]."
+            }
+           }
+          }
+         ],
+         "description": "move/move_relative: tool orientation; default (or 'keep') keeps the current one. 'top_down' = approach [0,0,-1]. {approach[, jaw_axis|yaw_deg]}; jaw_axis or yaw_deg alone keeps the current approach and only turns the jaw; omitted jaw: the turn closest to the current wrist."
+        },
+        "gripper": {
+         "type": "string",
+         "enum": [
+          "open",
+          "close"
+         ],
+         "description": "move/move_relative/line: gripper command held during the motion (default: unchanged)."
+        },
+        "command": {
+         "type": "string",
+         "enum": [
+          "open",
+          "close"
+         ],
+         "description": "gripper stage: open or close."
+        },
+        "approach": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "grasp/place: world direction out of the fingers toward the point (default [0,0,-1], top-down). place without approach, jaw_axis and yaw_deg keeps the current grip orientation; its preplace/retreat offsets still follow the default approach."
+        },
+        "jaw_axis": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "grasp/place/press: world direction the fingers close along (unitless); set it across the thin dimension of the part grasped. Must not be parallel to the approach. Omitted: the jaw turn closest to the current wrist."
+        },
+        "yaw_deg": {
+         "type": "number",
+         "description": "deg, grasp/place/press: jaw turn about the approach (jaw_axis is preferred)."
+        },
+        "pregrasp_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.3,
+         "description": "m, grasp: entry pose distance back along the approach from the grasp point (default 0.08)."
+        },
+        "lift_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.4,
+         "description": "m, grasp: vertical lift from the measured grasp point after closing (default 0.08; 0 for a fixture handle you then pull or turn). Does not set grip_target."
+        },
+        "preplace_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.3,
+         "description": "m, place: entry pose distance back along the approach (default 0.08)."
+        },
+        "retreat_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.3,
+         "description": "m, place: retreat distance back along the approach after release (default 0.08)."
+        },
+        "direction": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "line: world direction of the straight motion (unitless)."
+        },
+        "distance_m": {
+         "type": "number",
+         "exclusiveMinimum": 0,
+         "maximum": 0.6,
+         "description": "m, line: distance along direction."
+        },
+        "normal": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 3,
+         "maxItems": 3,
+         "description": "press: outward surface normal at the button/switch (unitless)."
+        },
+        "depth_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.06,
+         "description": "m, press: travel past the surface point along -normal (default 0.02)."
+        },
+        "standoff_m": {
+         "type": "number",
+         "minimum": 0.01,
+         "maximum": 0.2,
+         "description": "m, press: entry and withdraw distance out along the normal (default 0.06)."
+        },
+        "xy": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "base: world [x,y] m goal of the base origin."
+        },
+        "yaw_rad": {
+         "type": "number",
+         "description": "rad, base: world heading goal."
+        },
+        "delta": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "forward": {
+           "type": "number",
+           "description": "m along the current base heading (default 0)."
+          },
+          "lateral": {
+           "type": "number",
+           "description": "m to the base's left (default 0)."
+          },
+          "yaw_rad": {
+           "type": "number",
+           "description": "rad, counter-clockwise heading change (default 0)."
+          }
+         },
+         "description": "base: relative goal in the current base frame (instead of xy/yaw_rad)."
+        },
+        "height_m": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 0.34,
+         "description": "m, torso: lift height."
+        },
+        "steps": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 100,
+         "description": "wait: control steps to hold still (20 per second; default 10)."
+        }
+       }
+      },
+      "description": "Ordered stage program, executed in one call (fields per stage below)."
+     },
+     "continue_on_failure": {
+      "type": "boolean",
+      "description": "Default false."
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "name": "success_criteria",
+   "description": "Read this RoboCasa task's success condition: the source of env._check_success and the helpers it calls. Object positions are not included; localize objects from images and world maps.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "function",
+   "name": "task_progress",
+   "description": "Read the live values of the flags, counters and local sub-predicates used by this task's success check, plus whether the success check currently passes. Read-only; does not step physics.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "function",
+   "name": "object_table",
+   "description": "Find objects by name in one camera image and measure them in 3-D. Each of your labels (noun phrases you choose, e.g. 'red mug', 'cabinet door handle') is segmented by SAM 3.1 on the stored RGB of that observation, and every mask is lifted to world metres with the world-map points of its own pixels from the same sim_step (the visible surface only: occluded parts are missing, robot pixels within self_exclusion_m of the robot's collision boxes are dropped). Rows, highest mask_score first, ids o1..oN per call: centre_m (median xyz), top_z/bottom_z (p98/p2 of the visible z), length/width (p98-p2 spans along the horizontal principal axes) and yaw_deg (major axis heading in world xy, (-90, 90]), ring_z_m (median z of the observed points in a ring_px band just outside the mask: the surface around it, which may be a support or a background), centroid_px (a [row, col] mask pixel whose point is part of the measurement), pixel_bbox [r0, c0, r1, c1], n_points. latest_observation is true when the segmented observation was still the latest one at reply time: only then may centroid_px be passed as target_px, because target_px is resolved on the LATEST image of the camera and after any motion the same pixel can hit a different point (wrist and navview move with the robot); centre_m is in world metres and does not depend on later steps. labels[] reports per label found / none_above_threshold / dropped_no_points (mask has no usable map points) / omitted_over_row_cap. One overlay image shows the mask contours and ids. Read-only; a missing service or a world map older than the retention window returns status 'unavailable' with the reason.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "labels"
+    ],
+    "properties": {
+     "labels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 80
+      },
+      "description": "Noun phrases of the objects or fixture parts to find, chosen by you; each is a separate text prompt and the only prompts sent."
+     },
+     "camera": {
+      "type": "string",
+      "enum": [
+       "agentview",
+       "wrist",
+       "navview"
+      ],
+      "description": "Camera whose image is segmented (default agentview); pixels and the overlay refer to this camera."
+     },
+     "observation_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Observation to segment (default: the latest). Its world map must still be retained: the worker keeps only the world maps of its most recently recorded states (count declared as capabilities.object_table.map_window_steps); an older observation returns status 'unavailable'."
+     },
+     "score_threshold": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 0.9,
+      "description": "Minimum SAM mask score, unitless 0-1 (default 0.5). Lower it to recover faint objects at the cost of false masks."
+     },
+     "max_per_label": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "description": "Most instances kept per label (default 5)."
+     },
+     "ring_px": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 12,
+      "description": "px, width of the band around each mask whose points give ring_z_m (default 4)."
+     },
+     "self_exclusion_m": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 0.05,
+      "description": "m, mask points closer than this to a robot collision box at map capture are dropped as robot pixels (default 0.03; 0 keeps only points outside the boxes)."
+     },
+     "overlay": {
+      "type": "boolean",
+      "description": "Return the overlay image (default true)."
+     }
+    }
+   }
+  }
+ ]
+}

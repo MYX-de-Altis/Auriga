@@ -8,8 +8,9 @@ catalogue and the first actor turn (``turn/start``: the presented task text, mod
 ``thread/start`` parameters come from ``CodexSession.thread_start_parameters``, the method ``start`` sends, and
 ``capabilities_full`` is the text an actor ``robot_capabilities(detail='full')`` call returns at that point. The
 script never inserts its own checkout, so it renders any revision with the same package layout: the condition file of
-``--condition`` (``dev``: ``configs/robocasa-dev.json``, the default; ``official``: ``configs/robocasa-official.json``)
-or ``--config``, and the real RoboCasa worker adapter, configured from the backend's own worker command line, on the
+``--condition`` (``dev``: ``configs/robocasa-dev.json``, the default; ``official``: ``configs/robocasa-official.json``;
+``report``: ``configs/robocasa-report.json``, the technical-report condition) or ``--config``, and the real RoboCasa
+worker adapter, configured from the backend's own worker command line, on the
 fixture kitchen of ``tests/robocasa_fixture.py`` (``tests`` must be on ``PYTHONPATH``; the official horizon resolves
 from the pinned table). A condition with ``robocasa.trial_protocol='official_sequential'`` renders trial 0
 (``run.trial_index`` 0) on the fixture's trial kitchen.
@@ -25,7 +26,10 @@ rendering tree; the result names it in ``local_config``, and ``--ignore-local-co
 ``tests/fixtures/robocasa_dev_startup.json`` is the render of the fixture cell (OpenDrawer, seed 2) under the
 development condition (the first command above): a change to any model-visible startup text must regenerate it
 deliberately. The official condition renders the same payload byte for byte (its protocol settings add nothing the
-actor reads), so it is compared with the same file.
+actor reads), so it is compared with the same file. ``tests/fixtures/robocasa_report_startup.json`` is the same cell
+under the technical-report condition (``--condition report``); its compared fields are byte for byte the render of the
+v1-parity condition of revision 48f64ee (``--condition parity`` there), whose startup payload was checked against the
+v1 package's own render of the same cell.
 
 ``compare`` reports every difference it finds (instructions by line, tools by name and field, the thread/start
 parameters and the first turn) and exits 1 when any remains. An archived reference (``--codex-raw``, the run's
@@ -51,7 +55,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("prompt", "thread_settings", "developer_instructions", "dynamic_tools", "catalog", "thread_start",
           "first_turn", "capabilities_full")
 # The condition files, by --condition.
-CONDITIONS = {"dev": "configs/robocasa-dev.json", "official": "configs/robocasa-official.json"}
+CONDITIONS = {"dev": "configs/robocasa-dev.json", "official": "configs/robocasa-official.json",
+              "report": "configs/robocasa-report.json"}
 JSON_FIELDS = ("thread_start", "first_turn")
 # A fixed label every render carries in its ``tree`` key, whichever tree rendered it; it is not one of the compared
 # FIELDS and stays as it is, so the renders of older trees and the golden keep the same bytes.
@@ -304,8 +309,8 @@ def main(argv=None):
     rendering = commands.add_parser("render", help="render the startup payload of one cell with the tree on PYTHONPATH")
     rendering.add_argument("--out", required=True)
     rendering.add_argument("--condition", choices=tuple(CONDITIONS), default="dev",
-                           help="the condition file: dev (configs/robocasa-dev.json) or official "
-                                "(configs/robocasa-official.json)")
+                           help="the condition file: dev (configs/robocasa-dev.json), official "
+                                "(configs/robocasa-official.json) or report (configs/robocasa-report.json)")
     rendering.add_argument("--config", help="config file instead of the condition's")
     rendering.add_argument("--task", default="OpenDrawer")
     rendering.add_argument("--seed", type=int, default=2)

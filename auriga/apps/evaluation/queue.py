@@ -21,8 +21,8 @@ from auriga.apps.library.scoring import load_effective_summary
 from auriga.cortex.agents.factory import agent_backend, backend_requirements, evidence_client
 from auriga.cortex.session.pidfd import pidfd_open, pidfd_send_signal
 from auriga.core.config import (EXTERNAL_PERCEPTION_FIELDS, MOTION_THRESHOLD_FIELDS, ROBOCASA_COMPLIANT_SETTINGS,
-                               TRIAL_RUN_FIELDS, AgentConfig, Config, QueueConfig, RoboCasaConfig, RoboColiseumConfig,
-                               cli_overrides, section_classes)
+                               ROBOCASA_REPORT_SETTINGS, TRIAL_RUN_FIELDS, AgentConfig, Config, QueueConfig,
+                               RoboCasaConfig, RoboColiseumConfig, cli_overrides, section_classes)
 from auriga.core.presentation.actor_payload import ACTOR_PAYLOAD_PROFILES, DEFAULT_ACTOR_PAYLOAD_PROFILE
 from auriga.core.observation_policy import ACTOR_PROFILES, has_calibration
 from auriga.apps.library.experiments import atomic_json
@@ -734,6 +734,10 @@ def project_config_for_runtimes(config_document, schemas, omissions=None):
                     # without step counts or estimates, the executor's motion without speed fields, step economy or
                     # carry safety, and independent episodes (no trial protocol).
                     *(f"robocasa.{name}" for name in ROBOCASA_COMPLIANT_SETTINGS),
+                    # A checkout without the technical-report switches runs none of them (all off): no v1 worker
+                    # contract, task queries, navview camera, RPent world-map record, frozen report texts or v1
+                    # continuation turn.
+                    *(f"robocasa.{name}" for name in ROBOCASA_REPORT_SETTINGS),
                     # A checkout without the sequential trial fields runs every episode outside one (null).
                     *(f"run.{name}" for name in TRIAL_RUN_FIELDS),
                     *(f"features.{name}" for name in MOTION_THRESHOLD_FIELDS),

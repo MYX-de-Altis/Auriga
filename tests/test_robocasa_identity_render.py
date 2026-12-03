@@ -1,6 +1,8 @@
 """scripts/robocasa_identity_render.py: the archived-payload reader, the difference report, the development
 condition's startup payload (tests/fixtures/robocasa_dev_startup.json) with its scan for task truth, the episode end and
-episode identity, and the official condition, which renders the same payload."""
+episode identity, the official condition, which renders the same payload, and the technical-report condition's payload
+(tests/fixtures/robocasa_report_startup.json), whose compared fields are those of revision 48f64ee's v1-parity
+condition and which discloses exactly what that condition gives the actor."""
 import contextlib
 import importlib.util
 import io
@@ -11,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / "tests/fixtures/robocasa_dev_startup.json"
+REPORT = ROOT / "tests/fixtures/robocasa_report_startup.json"
 GROUP = ROOT / "benchmarks/robocasa365-target50-dev/group.json"
 # What no model-visible startup text of the compliant condition may contain: the privileged task predicates and their
 # tools, the success check, any statement of the episode end (also as an unbounded budget label), a continuation text
@@ -250,6 +253,47 @@ class DevPayloadTests(unittest.TestCase):
     def test_an_unknown_condition_is_refused(self):
         with self.assertRaises(SystemExit):
             render.render_payload(condition="unknown")
+
+
+class ReportPayloadTests(unittest.TestCase):
+    """configs/robocasa-report.json (the technical-report condition) renders its golden startup payload. Unlike the
+    compliant conditions it gives the actor the task feedback and the episode identity the measured v1 condition gave:
+    the scan finds them, and nothing else changes between its fields."""
+
+    def test_the_report_condition_renders_its_golden_payload(self):
+        golden = json.loads(REPORT.read_text())
+        self.assertEqual((golden["tree"], golden["config"], golden["local_config"]),
+                         ("port", "configs/robocasa-report.json", None))
+        rendered = render.render_payload(condition="report", ignore_local_config=True)
+        self.assertEqual(render.differences(rendered, golden), [])         # a render: key order counts
+        self.assertEqual(set(rendered), set(golden))
+        self.assertEqual(rendered["cell"], dict(task="OpenDrawer", seed=2, instruction="Open the drawer.",
+                                                map_window_steps=25))
+
+    def test_the_payload_discloses_what_the_measured_condition_disclosed(self):
+        golden = json.loads(REPORT.read_text())
+        found = {word for _, word in leaks(golden, json.loads(GROUP.read_text())["tasks"], FORBIDDEN)}
+        # Task feedback, the episode end, the v1 continuation wording's stage budget label, the navview camera, the
+        # frozen contract's defect and the episode identity (capabilities task, split and seed).
+        self.assertLessEqual({"task_progress", "success_criteria", "_check_success", "terminal condition",
+                              "ends automatically", "ignore_done", "navview", "not available for this backend",
+                              '"seed"', '"split"', "OpenDrawer"}, found)
+        names = [tool["name"] for tool in golden["catalog"]]
+        self.assertEqual(names[-6:], ["back_project_batch", "query_world_map", "robot_action", "success_criteria",
+                                      "task_progress", "object_table"])
+        self.assertIn("The environment ends execution automatically on its terminal condition.", golden["prompt"])
+        self.assertIn("\n\nHarness instructions\n", golden["developer_instructions"])   # the robot briefing first
+        self.assertEqual(golden["thread_settings"], dict(model="gpt-6-astra", effort="high"))
+
+    def test_the_model_aliases_are_not_model_visible(self):
+        # The report file forwards gpt-6-astra unchanged; 48f64ee's parity file aliased it. Neither reaches the payload.
+        with tempfile.TemporaryDirectory() as directory:
+            document = json.loads((ROOT / "configs/robocasa-report.json").read_text())
+            document["model"]["request_model_aliases"].append("gpt-6-astra=gpt-6.2-astra")
+            path = Path(directory) / "robocasa-report-aliased.json"
+            path.write_text(json.dumps(document))
+            rendered = render.render_payload(config=path, ignore_local_config=True)
+        self.assertEqual(render.differences(rendered, json.loads(REPORT.read_text())), [])
 
 
 class OfficialPayloadTests(unittest.TestCase):

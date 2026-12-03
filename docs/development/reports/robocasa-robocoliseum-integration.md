@@ -7,6 +7,11 @@ This change adds two benchmark backends to `lose4578/Auriga` `main` (`dc22d90`):
 - **RoboCasa365**: the code of the reported RoboCasa365 Target50 development result (220 of 340 cells,
   [RoboCasa365 Reproduction](../robocasa.md#result)), from revision `48f64ee`: the run's code plus one later
   step-economy fix to the base calibration ([stack of the reported run](../robocasa.md#stack-of-the-reported-run)).
+  It also carries `48f64ee`'s v1-parity condition as the technical-report condition
+  ([`configs/robocasa-report.json`](../../../configs/robocasa-report.json)): the model-visible behaviour of the frozen
+  v1 package that measured the technical report's RoboCasa365 result (71.8% on 2,500 episodes), so
+  that the published number has a condition in this repository. The v1 package itself is not
+  published.
 - **RoboColiseum 2.0 Season II**: the code of the robocoliseum.ai Season II hosted evaluation `984582cd`, from its
   evaluated revision `59e0cb8` ([submission record](../../submission/robocoliseum-season2-984582cd.md)), with the
   host deploy scripts of that evaluation's launch.
@@ -29,6 +34,7 @@ Reference behaviour:
 | --- | --- | --- |
 | RoboDojo (`backend.environment=robodojo`, the default) | `main` `dc22d90` | the RoboDojo gate below |
 | RoboCasa365, development and official conditions | `48f64ee` | the RoboCasa goldens and render scripts |
+| RoboCasa365, technical-report condition | `48f64ee`'s v1-parity condition (itself checked against the v1 package) | the report goldens and the same render scripts |
 | RoboColiseum, Season II submission configuration and its robot profiles | `59e0cb8` | `scripts/s2_identity_render.py` and the in-suite goldens |
 
 ## How the two code bases were unified
@@ -84,8 +90,11 @@ sources:
   branches, tests, scripts, configurations and documentation that existed only for them (the RoboColiseum keepalive
   notice `v1` and manipulation guidance `v1`/`v2` included: those two options now accept only the evaluated `v2`
   and `v3`);
-- earlier protocol packages and parity conditions that no reported run used, and development partitions other than
-  the evaluated panels;
+- earlier protocol packages and the research conditions no reported result used (the compliant, rules and horizon
+  conditions of `48f64ee`), development partitions other than the evaluated panels, and the switches only they used
+  (`robocasa.continuation`, `public_task_rules_catalog`, `motion_early_stop`). The v1-parity condition is kept as the
+  technical-report condition, because the technical report's result was measured under it; its six
+  `robocasa.legacy_*` switches keep their `48f64ee` names, default off and are refused by every compliance profile;
 - internal experiment records, run-by-run figures, incident notes and iteration ledgers;
 - operator details: host names, personal paths, relay providers and domains, loopback ports and platform job ids.
   The RoboColiseum deploy scripts take operator paths and route base URLs from the environment, map any route label
@@ -109,6 +118,7 @@ Season II task list) is unchanged; the development `group.json` was reworded wit
 | --- | --- | --- |
 | RoboDojo: `Workbench.actor_tools` and `Config.to_dict()` | The registry actor catalogue and the configuration snapshot of `Config()`, `configs/auriga.json`, `configs/auriga.example.json`, `configs/rgbd-numeric-v1.json` and `configs/rgbd-skills-v3.json`, against `main` `dc22d90` | The catalogue must be byte-identical. The snapshots may differ only by nine keys RoboCasa added at values that reproduce `main`: `features.sandbox_bwrap=null`, `features.sandbox_package_egress=true`, `model.compaction_tool_namespaces=false`, `model.http_503_provider_unavailable=false`, `model.max_completed_responses=180`, `model.request_model_aliases=[]`, `run.inherited_artifact=null`, `run.inherited_artifact_sha256=null`, `run.trial_index=null`. |
 | RoboCasa goldens: [`robocasa_identity_render.py`](../../../scripts/robocasa_identity_render.py), [`robocasa_continuation_render.py`](../../../scripts/robocasa_continuation_render.py), `tests/fixtures/robocasa_dev_startup.json`, `robocasa_dev_continuation.json`, `robocasa_dev_stage_receipts.json`, `robocasa_stage_receipts.json` | Against what `48f64ee` renders: the development condition's startup payload (prompt, thread settings, developer instructions, dynamic tools, registry catalogue, `thread/start`, first turn, a full `robot_capabilities` read of the fixture cell; the official condition renders the same bytes), all 50 catalogue tasks, the continuation turns, and the stage receipts with the execution switches on and off | Model-visible text and the receipts of fixture scenarios. `derive_cases.py` re-derives `cases.csv` and the evaluated partition byte for byte ([Verifying a reproduction](../robocasa.md#verifying-a-reproduction)). |
+| Technical-report goldens: `tests/fixtures/robocasa_report_startup.json`, `robocasa_report_continuation.json`, `robocasa_report_worker.json`, `robocasa_report_effective_config.json` | Against `48f64ee`'s v1-parity condition: the startup payload of the fixture cell (all eight fields), the continuation turns, the worker outputs of its v1 worker golden (without one unreachable scenario), and the effective configuration apart from the audited `robocasa.sam_endpoint` and model aliases | Model-visible text and worker replies on CPU fixtures; the link to the unpublished v1 package rests on `48f64ee`'s own checks ([parity evidence](../robocasa.md#parity-evidence-of-the-technical-report-condition)). |
 | [`s2_identity_render.py`](../../../scripts/s2_identity_render.py) | The session start of every served Season II robot and task name under the hosted and the local configuration (task prompt, developer instructions, tool definitions, self-briefing text, the `robot_capabilities` and `robot_information` replies, the native runtimes' robot note, the rendered `features`/`model`/`robocoliseum` sections and the hold-only policy), against `59e0cb8` | The session start only; tool replies after it are not rendered ([submission record](../../submission/robocoliseum-season2-984582cd.md#evaluated-code)). |
 | [`test_geometry_depth_contract.py`](../../../tests/test_geometry_depth_contract.py) | For `Config()`, `configs/auriga.json`, `rgbd-numeric-v1` and `robocasa-official` against `a74e905`, and for `robocoliseum-submission-s2` against `59e0cb8`: the `geometry_query` and `depth_query` catalogue entries, the default public definitions, the geometry help and the depth help and `skill_help`, byte for byte including key order (goldens rendered read-only from those revisions with [`geometry_depth_contract_render.py`](../../../tests/geometry_depth_contract_render.py)) | Also checks that the backend fact, not the environment name, selects the variant. |
 | [`test_actor_source.py`](../../../tests/test_actor_source.py) with [`actor_source_trees.json`](../../../tests/fixtures/actor_source_trees.json) | The file list of the actor's Harness source snapshot per environment: RoboDojo and RoboCasa publish the `a74e905` list, RoboColiseum the `59e0cb8` list | File lists; a snapshot of one environment is refused for another. The RoboColiseum file contents differ where shared files changed after its fork ([submission record](../../submission/robocoliseum-season2-984582cd.md#evaluated-code)). |
@@ -121,8 +131,9 @@ None of these runs a simulator or a model. Task performance needs native episode
 
 These byte-identity gates against `dc22d90`, `48f64ee` and `59e0cb8` are a one-time migration check: they show that
 the merged tree presents the model what the evaluated revisions presented, and every fix made during review keeps
-them green. The merge commit will be tagged as the reproduction point of both results. Later changes may re-baseline
-the goldens, explicitly and in the change that alters the bytes, stating the effect on reproduction.
+them green. The same lifecycle applies to the technical-report condition's goldens. The merge commit will be tagged
+as the reproduction point of both results. Later changes may re-baseline the goldens, explicitly and in the change
+that alters the bytes, stating the effect on reproduction.
 
 ## Known global changes
 
@@ -173,6 +184,16 @@ The maintainers' review of this change led to these fixes besides those above. N
 reproductions show the model or do at run time, and the RoboDojo actor catalogue stays byte-identical to `dc22d90`
 ([gates](#identity-gates-and-their-scope)):
 
+- **Technical-report condition.** The README reports the technical report's RoboCasa365 result next to the
+  development result, so its condition is restored from `48f64ee` as `configs/robocasa-report.json` with the six
+  `robocasa.legacy_*` switches, each default off, documented as a contract and refused by every compliance profile.
+  The condition file states every setting that decides it. Its tool texts are frozen data
+  (`robocasa_report_tools.json`, RPent's `robocasa_tools.json`) behind the current handlers, not text patched at run
+  time, and combinations that would need text no reported condition has (the v1 worker contract, task queries,
+  RPent's record, `navview` or the v1 continuation turn under the current texts, the current execution switches or
+  public task rules under the frozen ones) are refused instead of kept as dead branches. The development and official conditions set the six switches to `false` explicitly; their
+  effective configurations, worker command lines and model-visible bytes are unchanged, and the queue omits the
+  switches at their defaults for a frozen checkout without them.
 - **RoboCasa.** The backend declares `lift_masks` as a world-map query, so `object_table` runs also list it in the
   manifest's `actor_information_disclosure.world_map_queries` (archive only; the information-policy label is
   unchanged). [`robocasa_official_report.py`](../../../scripts/robocasa_official_report.py) adds actor-only success
@@ -195,49 +216,59 @@ reproductions show the model or do at run time, and the RoboDojo actor catalogue
 
 ## Validation
 
-Run on a Linux test host (CPU only) on the review-fix revision: the change with its [review fixes](#review-fixes) on
-`dc22d90`, checked out as a fresh git worktree, so tests that read git metadata ran as well. Interpreter: a Python
+Run on a Linux test host (CPU only) on the revision with the technical-report condition: the change with its
+[review fixes](#review-fixes), the [technical-report condition](../robocasa.md#technical-report-condition) included,
+on `dc22d90`, checked out as a fresh git worktree, so tests that read git metadata ran as well. Interpreter: a Python
 3.12.14 environment with `requirements.lock.txt` (which now includes `msgpack==1.2.4`),
 `requirements-claude.lock.txt` (`claude-agent-sdk==0.2.180`), `websockets==15.0.1` (the `hosted` extra) and Node
 22.23.5. Model credentials and Auriga configuration variables were unset, and no test reached a real model.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| CPU suite | `PYTHONPATH=tests python -m unittest discover -s tests` | 4627 tests, 4 failures, 165 skipped |
+| CPU suite | `PYTHONPATH=tests python -m unittest discover -s tests` | 4661 tests, 4 failures, 165 skipped |
 | CPU suite, baseline | the same command on `main` `dc22d90` | 3139 tests, 4 failures, 163 skipped |
 | RoboDojo gate | `Workbench.actor_tools` and `Config.to_dict()` on `main` and on this tree, for `Config()`, `configs/auriga.json`, `configs/auriga.example.json`, `configs/rgbd-numeric-v1.json` and `configs/rgbd-skills-v3.json` | Actor tool catalogue byte-identical in all five. Config snapshots identical apart from the nine keys listed under [Identity gates](#identity-gates-and-their-scope); the queue projection lists them as omittable. |
-| RoboCasa gate | `scripts/robocasa_identity_render.py`, `scripts/robocasa_continuation_render.py` and the stage-receipt goldens on `48f64ee` and on this tree; `derive_cases.py` from the in-tree grid | The development and official startup payloads (fixture cell included), all 50 catalogue tasks, the continuation turns and the stage receipts with the execution switches on and off: 0 differences. `cases.csv` and `partition-t340.json` re-derive byte for byte. The three conditions' effective configurations and worker command lines equal `48f64ee`'s apart from the nine removed settings and `robocasa.sam_endpoint`, which the condition files leave at its default ([What was removed](#what-was-removed)). |
+| RoboCasa gate | `scripts/robocasa_identity_render.py`, `scripts/robocasa_continuation_render.py` and the stage-receipt goldens on `48f64ee` and on this tree; `derive_cases.py` from the in-tree grid | The development and official startup payloads (fixture cell included), all 50 catalogue tasks, the continuation turns and the stage receipts with the execution switches on and off: 0 differences. `cases.csv` and `partition-t340.json` re-derive byte for byte. The three conditions' effective configurations and worker command lines equal `48f64ee`'s apart from the three removed settings and `robocasa.sam_endpoint`, which the condition files leave at its default ([What was removed](#what-was-removed)). The six restored `robocasa.legacy_*` switches are `false` in these three files and in their effective configurations, at `48f64ee`'s positions. The technical-report condition against `48f64ee`'s v1-parity condition: the startup payload of the fixture cell (all eight fields and the cell) and of all 50 catalogue tasks, the continuation turns, the worker outputs, the tool replies and stage actions of scripted `robot_action` previews and executes (`task_progress` in the execute display), the task queries and the world-point reads: 0 differences. Its frozen tool definitions equal `48f64ee`'s v1 texts and RPent's contracts byte for byte; its effective configuration differs only in the audited `robocasa.sam_endpoint` and model aliases, and its worker command line is identical. The four report goldens and the `a74e905` key fixture regenerate byte for byte. The queue projects the development, official and sequential-development configurations onto a checkout without the six switches with them omitted at their defaults, and refuses the technical-report configuration there. |
 | RoboColiseum gate | `scripts/s2_identity_render.py --out` on `59e0cb8` and on this tree, then `--compare-all` | 131 renders (19 configurations, hold-only policy), 0 differing (config, field) pairs, 0 errors. Every compliant text the tree keeps (the dispatch paragraph without a keepalive hold and with keepalive `v2` at 45 s and 85 s, the physics note, `robot_wait` and guidance `v3`) has its `59e0cb8` sha256; the entries without a match are exactly the removed keepalive `v1` and guidance `v1`/`v2`, which the submission configuration does not select. The Season II case builder plans all 150 jobs of the 150-job reference list (instances 0, 1 and 2 of the 50 Season II tasks) with the same task, instance, robot, model and name. |
 | In-suite identity gates | `tests.test_geometry_depth_contract`, `tests.test_actor_source`, `tests.test_agent_source_snapshot`, `tests.test_config` (snapshot key fixtures), `tests.test_episode_summary_provenance`, `tests.test_backend_selection`, `tests.test_wire_golden`, `tests.test_robocoliseum_season2_cases` | pass (part of the CPU suite) |
 | Genie-gated RoboColiseum modules | `AURIGA_GENIE36_ROOT=<Genie Sim v3.7 checkout>` with `test_robocoliseum_hosted_mode`, `test_model_route_failover`, `test_robocoliseum_emb_arxagx`, `emb_g1`, `emb_wuji`, `hosted_route_health`, `submission_host_guard`, `wbc`, `embodiment_base`, `finemanip`, `motion_report` | 300 tests, OK, 5 skipped |
 | Hosted end to end with the official tunnel scripts | `AURIGA_RC_OFFICIAL_SCRIPTS=<challenge-route-inference/scripts>` with `tests.test_robocoliseum_hosted_e2e` | 6 tests, OK; the module also passed 5 further runs with cold imports (`PYTHONDONTWRITEBYTECODE=1`, no `__pycache__`) |
 | Web | `npm ci --prefix web && npm run check --prefix web && npm run build --prefix web` | pass; built 5 assets and 2 pages |
-| Wheel | `python scripts/build_package.py --output dist && python scripts/check_package.py dist/auriga_harness-0.2.0-py3-none-any.whl` | pass |
+| Wheel | `python scripts/build_package.py --output dist && python scripts/check_package.py dist/auriga_harness-0.2.0-py3-none-any.whl` | pass; the wheel ships `robocasa_tools.json` and `robocasa_report_tools.json` |
 | Whitespace | `git diff --check dc22d90 HEAD` | clean |
+| Markdown links | relative links and anchors of the 121 tracked Markdown files | 0 broken |
 
 The CPU failures are not caused by this change:
 
 - `test_agent_claude_code_conformance` `test_budget_denial_single_attempt` and `test_usage_accumulates`, and
   `test_agent_claude_session_smoke` `test_tool_turn_interrupt_and_close` (the pinned Claude Code binary on this host)
   fail the same way on `main`.
-- `test_agent_opencode_session_unit` `test_steer_written_while_a_reconcile_holds_the_final_snapshot_keeps_the_turn`
-  is timing-dependent (a 5 s wait for the fake server's snapshot): it failed once in the suite run, passed 7 of 9
-  runs of its test class alone, and fails the same way on `main` (9 of 12 runs alone passed; the test file is
-  unchanged).
+- `test_read_models` `test_streamed_digest_cache_detects_same_size_mutation_and_scope` is timing-dependent: it
+  rewrites a stored file with content of the same size, and the store's digest cache, keyed by the file's size and
+  timestamps, misses the change when both writes fall within one file-system timestamp tick. It failed in the suite
+  run, and alone it fails the same way on `main` (5 of 8 runs) as on this tree (6 of 8); the test and the digest
+  cache are unchanged from `main`.
 - The fourth `main` failure, `test_isolation` `test_children_cannot_read_hidden_files`, passed on this tree.
 
-Not run: native simulator episodes (RoboDojo, RoboCasa or Genie Sim), the official RoboCasa protocol and any
-leaderboard submission. In the suite run the Genie-gated modules skipped themselves; they ran separately (rows
-above). Tests that need the pinned OpenCode binary, the Genie IK SDK, a USD interpreter or the RoboCasa Python
-3.10 interpreter were skipped and are counted among the skips ([Validation Guide](../validation.md)). The
-published commit differs from the validated one only in documentation and code comments: this section, the wording
-of the session-record check of the RoboDojo task recipes in the
-[submission compliance](../../design/robocoliseum-submission-compliance.md#without-the-sandbox) design and the
-[submission record](../../submission/robocoliseum-season2-984582cd.md#evaluated-code), and three comments
-(`ROBOCASA_COMPLIANCE_REQUIREMENTS` in `auriga/core/config.py`, the `backend_class` docstring in
-`auriga/robot/backends/factory.py` and one test comment). Two later commits change documentation (the RoboColiseum
-results report evaluation `984582cd` only) and add the archive-read mapping of retired text versions
-(`RETIRED_TEXT_VERSIONS` in `auriga/core/config.py`: a snapshot that recorded keepalive `v1` or guidance `v1`/`v2`
-with the feature off reads as the kept version). After them `tests.test_config`,
-`tests.test_robocoliseum_text_versions`, `tests.test_g2_tool_replay` and `tests.test_experiment_comparisons` (145
-tests, OK, 1 skipped) and `s2_identity_render.py` (131 renders identical to `59e0cb8`) were run again.
+`test_agent_opencode_session_unit` `test_steer_written_while_a_reconcile_holds_the_final_snapshot_keeps_the_turn` is
+also timing-dependent (a 5 s wait for the fake server's snapshot): it passed in this suite run and in 2 of 3 runs of
+its test class alone, and fails the same way on `main` (9 of 12 runs alone passed; the test file is unchanged).
+
+Not run: native simulator episodes (RoboDojo, RoboCasa or Genie Sim), the official RoboCasa protocol, any
+leaderboard submission and the tool replay of recorded technical-report episodes, which needs the recordings and the
+simulator stack. In the suite run the Genie-gated modules skipped themselves; they ran separately (rows above). Tests
+that need the pinned OpenCode binary, the Genie IK SDK, a USD interpreter or the RoboCasa Python 3.10 interpreter
+were skipped and are counted among the skips ([Validation Guide](../validation.md)). The published commit differs
+from the validated one only in documentation and code comments: this report, the READMEs, `docs/README.md`,
+`robocasa.md`, `configuration.md` and `actor-progress.md`, two `RoboCasaConfig` field comments in
+`auriga/core/config.py`, the `_continuation_policy` docstring in `auriga/apps/gateway/workbench.py` and the
+`step_costs.py` module docstring. After them `tests.test_config`, `tests.test_robocasa_workbench`,
+`tests.test_robocasa_continuation`, `tests.test_robocasa_identity_render`, `tests.test_robocasa_step_estimates`,
+`tests.test_tool_registry_prose_bounds` and `tests.test_actor_source` (131 tests, OK, 1 skipped) were run again.
+A last change after the run reports the technical-report condition with its reported result only and refuses
+`robocasa.legacy_world_maps`, `legacy_navview_camera` and `legacy_continuation` without
+`legacy_observation_contract` (`robocasa_legacy_reads_and_continuation_require_legacy_observation_contract`; no
+reported condition runs them under the current contracts, and the condition files are unchanged). After it
+`tests.test_config`, `tests.test_queue_config`, `tests.test_tool_registry`, `tests.test_wire_golden`,
+`tests.test_backend_selection` and the 29 `tests.test_robocasa_*` modules, the startup, continuation, worker and
+receipt goldens of both RoboCasa conditions included, were run again (620 tests, OK, 6 skipped).

@@ -48,6 +48,19 @@ python -m auriga.apps.evaluation.queue "$RUN_ROOT/queue-manifest.json" --output 
 
 (`python` is the project interpreter.) The RoboCasa adapter requires `backend.environment=robocasa` and `robocasa.split=target` in the resolved configuration (`auriga_adapter.required_config`, defaults included), so a configuration with another split cannot produce cases labelled `target`; it rejects the ARX-only `pi05` tool and validates every case with the queue's own command builder without starting anything. The group declares `grasp_memory_isolation: fresh_per_attempt`: every case receives its own grasp-memory directory under `--memory-root` (default `<run-root>/case-memories/<case_id>`), which must not exist yet. Under the compliance profile of `configs/robocasa-dev.json` every run and memory directory is a random case token (`case_naming: opaque_per_attempt`) and relaunches draw fresh ones, while titles, tags and `protocol_cases` keep the case identity for the report and the library. `--max-cases-per-gpu` writes the queue's per-GPU case cap into the manifest. Launch the manifest as the [Experiment Completion Hook](../../docs/development/experiment-completion-hook.md) describes.
 
+## The Technical-Report Condition
+
+The technical report's RoboCasa365 result (71.8%) covers **all 2,500 cells** of this
+group. Its condition is [`configs/robocasa-report.json`](../../configs/robocasa-report.json) ([RoboCasa365
+Reproduction](../../docs/development/robocasa.md#technical-report-condition)): generate the manifest as above with that
+configuration and **without `--partition`**. The cells are the ones the frozen v1 package ran (`case_id`
+`<task>__target__g<seed>__l0`; `run.seed` is the RoboCasa environment seed, split `target`, layout 0). The condition
+has no compliance profile, so case directories are named by their case identity rather than by opaque tokens, and no
+sandbox, so the sandbox preflight does not apply. Report with `scripts/robocasa_report.py` as below.
+[`group.json`](group.json) is unchanged: its `known_differences` name the development condition, and its cells are the
+same for both conditions. The two results are not comparable ([Step
+limits](../../docs/development/robocasa.md#step-limits)).
+
 ## Retries and Reporting
 
 The queue relaunches a case only after an infrastructure failure the RoboCasa backend declares retryable (a corrupted offscreen render, `robot_render_corrupted`, or a native GPU allocation failure) and, under the compliance profile, only when the attempt provably executed no native step ([Benchmark OOM Retries](../../docs/development/benchmark-oom-retries.md)). Results are reported on the **first launch only**: a relaunch never replaces the first launch's outcome, and unscored or missing cells stay in every denominator as non-successes. The weighted score is `(18 × atomic + 16 × composite_seen + 16 × composite_unseen) / 50` over the category means of per-task fixed-denominator success rates (`reporting` in `group.json`).

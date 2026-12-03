@@ -6,10 +6,11 @@ percentiles) and ``estimate_terms`` (the parts the estimate adds up), and the pr
 promise: it comes from the receipts of earlier runs, not from simulating this scene.
 
 Source of every fitted constant (``n`` samples, ``p10``/``p90`` residual or ratio percentiles, ``fit`` what it was
-fitted on): the robot_action receipts of one earlier development run, 340 Target50 episodes of a parity condition
-this tree no longer has (5,526 execute calls), made with the v1 executor (this executor before the motion switches
-existed) at speed_scale 1 and without step economy. The run's cells were not recorded with the constants, so it may
-be the t340 panel itself; only control steps against measured travel were fitted, and no task outcome. A motion's
+fitted on): the robot_action receipts of one earlier development run, 340 Target50 episodes of revision 48f64ee's
+v1-parity condition (what configs/robocasa-report.json, the technical-report condition, presents the model; 5,526
+execute calls), made with the v1 executor (this executor before the motion switches existed) at speed_scale 1 and
+without step economy. The run's cells were not recorded with the constants, so it may be the t340 panel itself; only
+control steps against measured travel were fitted, and no task outcome. A motion's
 control steps are its receipt ``steps`` (without its post-motion hold) against its measured straight travel
 ``travelled_m``, fitted by least squares over the motions that reached their target (``ok``);
 the base drives over the base stages with a relative goal (``delta``) that reached it; an ok arc or twist and the tuck
