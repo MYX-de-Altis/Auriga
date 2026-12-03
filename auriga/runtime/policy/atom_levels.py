@@ -40,12 +40,36 @@ def normalize(args, present=lambda text: text):
 
 ARM_FIELDS = ("left_arm_motion", "right_arm_motion")
 MAX_NEXT_MOTIONS = 3
+# wall_oss.atom_level_updates = gripper: per arm of every motion item, the gripper change that ends that arm's part.
+END_FIELDS = ("left_arm_ends_on", "right_arm_ends_on")
+END_EVENTS = ("close", "open", "none")
+
+
+def normalize_ends(item):
+    """The declared end events {left_arm_ends_on, right_arm_ends_on} of one motion item (the call's arm fields or a
+    next_motions item): each required, one of END_EVENTS; an arm that keeps still (left out or 'Keep still') is 'none'."""
+    ends = {}
+    for side, name in zip(("left", "right"), END_FIELDS):
+        value = item.get(name)
+        if value not in END_EVENTS:
+            raise ValueError(f"invalid_{name}: required, one of close, open, none")
+        motion = item.get(f"{side}_arm_motion")
+        if value != "none" and (motion is None or _is_still(motion)):
+            raise ValueError(f"invalid_{name}: an arm that keeps still ends on none")
+        ends[name] = value
+    return ends
+
+
+def item_ends(item):
+    """The declared end events {left, right} of one normalised motion item."""
+    return {side: item[name] for side, name in zip(("left", "right"), END_FIELDS)}
 
 
 def normalize_next_motions(value, present=lambda text: text):
     """wall_oss.atom_level_updates = gripper: the motions that follow the first one in a call, in order, as a list of
-    {left_arm_motion, right_arm_motion} (stripped; None when absent). At most MAX_NEXT_MOTIONS items, each with at least
-    one arm; every text is checked like the first motion's fields."""
+    {left_arm_motion, right_arm_motion, left_arm_ends_on, right_arm_ends_on} (texts stripped, None when absent). At most
+    MAX_NEXT_MOTIONS items, each with at least one arm and both declared end events; every text is checked like the
+    first motion's fields."""
     if value is None:
         return []
     if not isinstance(value, list):
@@ -54,16 +78,17 @@ def normalize_next_motions(value, present=lambda text: text):
         raise ValueError(f"invalid_next_motions: at most {MAX_NEXT_MOTIONS} motions follow the first one")
     items = []
     for index, item in enumerate(value):
-        if not isinstance(item, dict) or not set(item) <= set(ARM_FIELDS):
+        if not isinstance(item, dict) or not set(item) <= set(ARM_FIELDS + END_FIELDS):
             raise ValueError(f"invalid_next_motions[{index}]: expected an object with left_arm_motion and/or "
-                             "right_arm_motion")
+                             "right_arm_motion, left_arm_ends_on and right_arm_ends_on")
         if all(item.get(name) is None for name in ARM_FIELDS):
             raise ValueError(f"invalid_next_motions[{index}]: give left_arm_motion and/or right_arm_motion")
         try:
             levels = normalize({name: item.get(name) for name in ARM_FIELDS}, present)
+            ends = normalize_ends(dict(item, **levels))
         except ValueError as error:
             raise ValueError(f"invalid_next_motions[{index}]: {error}") from None
-        items.append({name: levels[name] for name in ARM_FIELDS})
+        items.append(dict({name: levels[name] for name in ARM_FIELDS}, **ends))
     return items
 
 

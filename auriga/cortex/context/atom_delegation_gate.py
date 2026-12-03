@@ -247,11 +247,12 @@ EXAMPLES_L1 = [dict(observation_id="obs_1", sub_task="<the step in progress>",
 
 
 # ------------------------------------------- gate atom_l1_v1, wall_oss.atom_level_updates = gripper: a motion list per call
-# A call carries the motions of one step in order (the arm fields as the first motion, next_motions for up to three more);
-# the run switches to the next motion when a gripper named in the current one closes or opens (the event the training
-# motions were cut at) and returns after the last one. Only the sentences that state the call format, the use paragraph's
-# "one motion per call", the supervisor target and the field help / example differ from the one-motion text; the
-# training facts, the memory, the task-rule and stopping sentences are unchanged.
+# A call carries the motions of one step in order (the arm fields as the first motion, next_motions for up to three more)
+# and declares per arm and motion the gripper change that ends it (left_arm_ends_on / right_arm_ends_on: close, open or
+# none); the run switches to the next motion when every arm declared close or open has made that change (the event the
+# training motions were cut at) and returns after the last one. Only the sentences that state the call format, the use
+# paragraph's "one motion per call", the supervisor target and the field help / example differ from the one-motion text;
+# the training facts, the memory, the task-rule and stopping sentences are unchanged.
 def _swap(text, *pairs):
     for old, new in pairs:
         if text.count(old) != 1:
@@ -271,16 +272,24 @@ USE_L1_SUITED_GRIPPER = _swap(USE_L1_SUITED,
                               ("you hand single arm motions to the policy where it is suited, one motion per call.",
                                "you hand arm motions to the policy where it is suited, the suited motions of one step "
                                "per call."), _RETRY)
+ENDS_ON = ("close", "open", "none")
+_LIST_DEFAULT = (
+    "Give the motions of a step as one list by default when, at the time of the call, their order is already known and "
+    "the next motion does not depend on what the camera shows after the previous one, typically acquiring an object and "
+    "then placing it; give a single motion when the next motion depends on the observed outcome of this one.")
 MOTION_LIST = (
     "A call carries the motions of one step in order: left_arm_motion and/or right_arm_motion are the first motion, and "
-    "next_motions lists up to three following ones, each with its own left_arm_motion and/or right_arm_motion. Each "
-    "motion ends when the gripper of an arm named in it closes or opens; this is where the training motions were cut: "
-    "the approach and the closing are one grasp motion, the carry and the release are one placing motion, and what "
-    "follows a release is a separate motion. At that moment the run switches to the next motion without returning to "
-    "you, and the call returns after the last one. When both arms act and their grippers close or open at different "
-    "times, give them as consecutive motions and repeat the text of the arm that is not finished. A motion without a "
-    "gripper change (such as moving an empty gripper away, or a hold) can only be the last motion of a call; it ends by "
-    "the supervisor's check or the step budget. ")
+    "next_motions lists up to three following ones, each with its own left_arm_motion and/or right_arm_motion. For every "
+    "motion you also state, per arm, the gripper change that ends that arm's part of it (left_arm_ends_on / "
+    "right_arm_ends_on): close for a motion that ends with the gripper closing on an object, open for a motion that ends "
+    "with the gripper releasing, and none for a motion without a gripper change, such as pushing, pressing, moving or "
+    "holding, and for an arm that keeps still. The training motions were cut at these changes: the approach and the "
+    "closing are one grasp motion (close), the carry and the release are one placing motion (open), and what follows a "
+    "release is a separate motion. Only a change into the stated state counts: a gripper that is already closed when a "
+    "grasp motion starts has to open and then close again, and a change in the other direction or of an arm stated none "
+    "does not end the motion. A motion ends when every arm stated close or open has made its change; the run then "
+    "switches to the next motion without returning to you, and the call returns after the last one. A motion whose arms "
+    "are all none is ended by the supervisor's check, or by the step budget. " + _LIST_DEFAULT + " ")
 _LEVELS_L1_BODY_GRIPPER = _swap(
     _LEVELS_L1_BODY,
     ("sub_task, the step this motion belongs to, and left_arm_motion and/or right_arm_motion, the motion itself,",
@@ -292,8 +301,8 @@ LEVELS_L1_OMIT_GRIPPER = ("Every call sends two levels. The policy does not rece
                           "has to name the object and the destination by itself; you give " + _LEVELS_L1_BODY_GRIPPER)
 SUPERVISOR_TARGET_L1_GRIPPER = (
     "The supervisor judges the current motion, not the whole step: when it judges that motion done, the run switches to "
-    "the next motion, or the call returns after the last one (monitor_done). When the gripper of the last motion closes "
-    "or opens, the call returns with stop_reason motions_done. The step limit applies per motion: a call with several "
+    "the next motion, or the call returns after the last one (monitor_done). When the last motion has made its stated "
+    "gripper changes, the call returns with stop_reason motions_done. The step limit applies per motion: a call with several "
     "motions may use that many steps for each of them, within the same share of the remaining budget; the receipt lists "
     "every switch (atom_updates) and the motion the call ended in.")
 _DEVELOPER_L1_FORMAT = (
@@ -305,13 +314,14 @@ _DEVELOPER_L1_FORMAT = (
     "then hand the arm motions to robot_policy_delegate, the motions of one step per call. Every call gives the step the "
     "motions belong to (sub_task: usually one object handled, like 'Place the <object> on the <place>.'; keep its "
     "wording across the calls of one step) and the motions in order (left_arm_motion / right_arm_motion for the first, "
-    "next_motions for up to three following ones; a motion is cut where a gripper named in it closes or opens, "
-    "typically 30 to 75 policy steps, like 'Grasp the <object> on the <place>.' (approach and close) or 'Place the "
-    "<object> in the <place>.' (carry and release); an arm left out is told 'Keep still'){sent} The run switches to the "
-    "next motion when a gripper named in the current one closes or opens, without returning, and returns after the last "
-    "one (motions_done). Give the two arms as consecutive motions when their grippers close or open at different times, "
-    "repeating the text of the arm that is not finished; a motion without a gripper change (moving an empty gripper "
-    "away, a hold) can only be the last one.")
+    "next_motions for up to three following ones; a motion typically takes 30 to 75 policy steps, like 'Grasp the "
+    "<object> on the <place>.' (approach and close) or 'Place the <object> in the <place>.' (carry and release); an arm "
+    "left out is told 'Keep still'){sent} For each arm of each motion state the gripper change that ends it "
+    "(left_arm_ends_on / right_arm_ends_on): close when it ends with the gripper closing on an object, open when it ends "
+    "with the gripper releasing, none when it has no gripper change (pushing, pressing, moving, holding, or an arm that "
+    "keeps still). Only a change into the stated state counts. A motion ends when every arm stated close or open has "
+    "made its change; the run then switches to the next motion without returning, and returns after the last one "
+    "(motions_done). A motion whose arms are all none is ended by the supervisor's check. " + _LIST_DEFAULT)
 _DEVELOPER_L1_SUPERVISOR = (
     "A camera supervisor ends the call when the motion looks done (monitor_done) or after {streak} consecutive check(s) "
     "with progress not as expected (monitor_takeover), otherwise after at most {fraction}% of the remaining native step "
@@ -345,20 +355,34 @@ FIELD_HELP_L1_GRIPPER = {
                          "'Place the <object> in the <place>.' or 'Hold the <object> steady above the <place>.' If only "
                          "the left arm has a motion, the right arm is told 'Keep still'. Give at least one of the two arm "
                          "fields."),
+    "left_arm_ends_on": ("Required. The gripper change that ends the left arm's part of the first motion: 'close' (the "
+                         "gripper closes on an object), 'open' (the gripper releases) or 'none' (no gripper change, such "
+                         "as pushing, pressing, moving or holding; always 'none' for an arm that keeps still). Only a "
+                         "change into the stated state counts."),
+    "right_arm_ends_on": ("Required. The gripper change that ends the right arm's part of the first motion: 'close' (the "
+                          "gripper closes on an object), 'open' (the gripper releases) or 'none' (no gripper change, "
+                          "such as pushing, pressing, moving or holding; always 'none' for an arm that keeps still). "
+                          "Only a change into the stated state counts."),
     "next_motions": ("Optional. Up to three motions of the same step that follow the first one, in order; each gives "
                      "left_arm_motion and/or right_arm_motion in the same style (an arm left out is told 'Keep "
-                     "still'). The run switches to the next motion when a gripper named in the current one closes or "
-                     "opens, so every motion before the last must end with such a gripper change; repeat the text of an "
-                     "arm that is not finished."),
+                     "still') and left_arm_ends_on and right_arm_ends_on. The run switches to the next motion when "
+                     "every arm stated close or open in the current one has made that change, or when the supervisor "
+                     "judges the current motion done."),
 }
 NEXT_MOTION_ITEM_HELP = {
     "left_arm_motion": "The left arm's motion in this item as one sentence, 1..300 characters, without naming the arm.",
     "right_arm_motion": "The right arm's motion in this item as one sentence, 1..300 characters, without naming the arm.",
+    "left_arm_ends_on": ("Required. The gripper change that ends the left arm's part of this motion: close, open or none "
+                         "(none for no gripper change and for an arm that keeps still)."),
+    "right_arm_ends_on": ("Required. The gripper change that ends the right arm's part of this motion: close, open or "
+                          "none (none for no gripper change and for an arm that keeps still)."),
 }
 EXAMPLES_L1_GRIPPER = [dict(observation_id="obs_1", sub_task="<the step in progress>",
                             left_arm_motion="<the first motion of the left arm, ending when its gripper closes>",
+                            left_arm_ends_on="close", right_arm_ends_on="none",
                             next_motions=[dict(left_arm_motion="<the next motion of the left arm, ending when its "
-                                                               "gripper opens>")],
+                                                               "gripper opens>",
+                                               left_arm_ends_on="open", right_arm_ends_on="none")],
                             subtask_note="<which motions these are and the expected end state>")]
 LEVEL_UPDATES_L1 = ("fixed", "gripper")
 
@@ -458,15 +482,22 @@ def adjust_schema(schema):
 
 def adjust_schema_l1(schema, updates="fixed"):
     """The robot_policy_delegate input schema at atom_l1_v1: sub_task (required) and the two arm motion fields (at least
-    one is required, checked at admission); no instruction. With wall_oss.atom_level_updates = gripper also
-    next_motions: up to three further {left_arm_motion, right_arm_motion} items (at least one arm each)."""
+    one is required, checked at admission); no instruction. With wall_oss.atom_level_updates = gripper also the required
+    left_arm_ends_on / right_arm_ends_on (close, open or none) and next_motions: up to three further {left_arm_motion,
+    right_arm_motion, left_arm_ends_on, right_arm_ends_on} items (at least one arm each, both end events required)."""
     schema["properties"].pop("instruction", None)
     for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
-    if _l1_gripper(updates):
-        arm = {name: dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS, description=NEXT_MOTION_ITEM_HELP[name])
-               for name in ("left_arm_motion", "right_arm_motion")}
-        schema["properties"]["next_motions"] = dict(type="array", maxItems=3, items=dict(
-            type="object", properties=arm, minProperties=1, additionalProperties=False))
     schema["required"] = ["observation_id", "sub_task"]
+    if _l1_gripper(updates):
+        ends = ("left_arm_ends_on", "right_arm_ends_on")
+        for name in ends:
+            schema["properties"][name] = dict(type="string", enum=list(ENDS_ON))
+        item = {name: dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS, description=NEXT_MOTION_ITEM_HELP[name])
+                for name in ("left_arm_motion", "right_arm_motion")}
+        item.update({name: dict(type="string", enum=list(ENDS_ON), description=NEXT_MOTION_ITEM_HELP[name])
+                     for name in ends})
+        schema["properties"]["next_motions"] = dict(type="array", maxItems=3, items=dict(
+            type="object", properties=item, required=list(ends), minProperties=3, additionalProperties=False))
+        schema["required"] = ["observation_id", "sub_task", *ends]
     return schema
