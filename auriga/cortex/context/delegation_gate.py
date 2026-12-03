@@ -121,7 +121,7 @@ def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1,
         # Every call at this gate sends an Atom Task, so the supervisor cadence is the Atom Task cadence.
         return atom_delegation_gate.tool_description_l1(call_budget, atom[0], monitor_streak, call_fraction, atom[1],
                                                         atom[3] if len(atom) > 3 else "send",
-                                                        atom[4] if len(atom) > 4 else "every")
+                                                        atom[4] if len(atom) > 4 else "every", atom[2])
     return MECHANISM
 
 
@@ -130,12 +130,14 @@ def fixed_budget(gate):
     return supervised(gate)
 
 
-def call_budget(settings, native_remaining=None):
+def call_budget(settings, native_remaining=None, motions=1):
     """The per-call budget the run fixes, or None when the actor chooses max_policy_steps. pickplace_v9:
-    wall_oss.call_budget_fraction of the episode's remaining native budget, at most wall_oss.call_budget_max_steps."""
+    wall_oss.call_budget_fraction of the episode's remaining native budget, at most wall_oss.call_budget_max_steps.
+    ``motions`` (wall_oss.atom_level_updates = gripper): a call with n motion items may use n times the single-motion
+    cap, still within the same share of the remaining budget."""
     if not fixed_budget(settings.gate):
         return None
-    cap = settings.call_budget_max_steps
+    cap = settings.call_budget_max_steps * motions
     if not isinstance(native_remaining, int):
         return cap
     return max(1, min(cap, int(native_remaining * settings.call_budget_fraction)))
@@ -162,24 +164,27 @@ def motions_only(gate):
     return gate == atom_delegation_gate.GATE_L1
 
 
-def field_help(gate):
-    """Gate-specific overrides of robot_policy_delegate field help (empty for none)."""
+def field_help(gate, updates="fixed"):
+    """Gate-specific overrides of robot_policy_delegate field help (empty for none). ``updates``:
+    wall_oss.atom_level_updates (gate atom_l1_v1 with 'gripper' describes the motion list)."""
     if gate == atom_delegation_gate.GATE:
         return dict(atom_delegation_gate.FIELD_HELP)
     if gate == atom_delegation_gate.GATE_L3L2:
         return dict(atom_delegation_gate.FIELD_HELP_L3L2)
     if gate == atom_delegation_gate.GATE_L1:
-        return dict(atom_delegation_gate.FIELD_HELP_L1)
+        return dict(atom_delegation_gate.FIELD_HELP_L1_GRIPPER if updates == "gripper"
+                    else atom_delegation_gate.FIELD_HELP_L1)
     return dict(PICKPLACE_V9_FIELD_HELP) if gate == "pickplace_v9" else {}
 
 
-def examples(gate):
+def examples(gate, updates="fixed"):
     if gate == atom_delegation_gate.GATE:
         return [dict(item) for item in atom_delegation_gate.EXAMPLES]
     if gate == atom_delegation_gate.GATE_L3L2:
         return [dict(item) for item in atom_delegation_gate.EXAMPLES_L3L2]
     if gate == atom_delegation_gate.GATE_L1:
-        return [dict(item) for item in atom_delegation_gate.EXAMPLES_L1]
+        return [dict(item) for item in (atom_delegation_gate.EXAMPLES_L1_GRIPPER if updates == "gripper"
+                                        else atom_delegation_gate.EXAMPLES_L1)]
     return [dict(item) for item in PICKPLACE_V9_EXAMPLES] if gate == "pickplace_v9" else None
 
 
@@ -212,9 +217,9 @@ def developer_instructions(config):
                                                         settings.monitor_takeover_consecutive,
                                                         settings.call_budget_fraction, atom_settings(settings)[1])
     if settings.gate == atom_delegation_gate.GATE_L1:
-        every, memory, _, global_task, use = atom_settings(settings)
+        every, memory, updates, global_task, use = atom_settings(settings)
         return atom_delegation_gate.developer_text_l1(published_budget(settings), every,
                                                       settings.monitor_takeover_consecutive,
-                                                      settings.call_budget_fraction, memory, global_task, use)
+                                                      settings.call_budget_fraction, memory, global_task, use, updates)
     return developer_pickplace_v9(published_budget(settings), monitor_steps(settings),
                                   settings.monitor_takeover_consecutive, settings.call_budget_fraction)

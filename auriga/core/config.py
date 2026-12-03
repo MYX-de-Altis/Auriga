@@ -756,7 +756,15 @@ class WallOssConfig(Section):
     # gate atom_levels_v1: 'fixed' = the actor's level texts stay fixed during a call; 'supervisor' = at its checks of a
     # call with a Sub Task and an Atom Task the supervisor may replace the Atom Task with the next motions (next_motion),
     # which starts a new Atom atom (runtime/policy/delegation.py).
-    atom_level_updates: str = option('fixed', choices=('fixed', 'supervisor'))
+    # gate atom_l1_v1 (adapter atom): 'gripper' = a call carries the motions of one step in order (the arm fields plus
+    # next_motions, up to 3 more); when a gripper named in the current motion closes or opens on the predicted rows
+    # (runtime/policy/gripper_events.py) the chunk is cut and the next motion starts as a new Atom atom, and the call ends
+    # after the last one (stop_reason motions_done); the call budget is n motions x call_budget_max_steps within the same
+    # share of the remaining native budget.
+    atom_level_updates: str = option('fixed', choices=('fixed', 'supervisor', 'gripper'))
+    # atom_level_updates = gripper: predicted rows executed after the event row (the event row is the first of the rows
+    # that confirm the change; 2 executes exactly those rows, see runtime/policy/gripper_events.py).
+    atom_l1_event_settle_steps: int = option(2, minimum=0, maximum=23)
     # gate atom_l1_v1: 'send' = the native task instruction is Atom's Global Task (L3); 'omit' = the policy reads only
     # the Sub Task (L2) and the Atom Task (L1): every request still carries the native text as its instruction (the
     # server requires one) plus omit_global_task, and the server leaves the Global Task line out of the prompt.
@@ -1568,8 +1576,11 @@ class Config(Section):
             raise ConfigError('wall_oss_gate_atom_levels_v1_requires_instruction_levels_model_choice_and_vice_versa')
         if self.wall_oss.gate == 'atom_l3l2_v1' and self.wall_oss.instruction_levels != 'l3_l2':
             raise ConfigError('wall_oss_gate_atom_l3l2_v1_requires_instruction_levels_l3_l2')
-        if self.wall_oss.atom_level_updates != 'fixed' and self.wall_oss.gate != 'atom_levels_v1':
+        if self.wall_oss.atom_level_updates == 'supervisor' and self.wall_oss.gate != 'atom_levels_v1':
             raise ConfigError('wall_oss_atom_level_updates_requires_gate_atom_levels_v1')
+        if self.wall_oss.atom_level_updates == 'gripper' and (self.wall_oss.adapter != 'atom'
+                                                             or self.wall_oss.gate != 'atom_l1_v1'):
+            raise ConfigError('wall_oss_atom_level_updates_gripper_requires_adapter_atom_and_gate_atom_l1_v1')
         if self.wall_oss.atom_global_task != 'send' and (self.wall_oss.adapter != 'atom'
                                                          or self.wall_oss.gate != 'atom_l1_v1'):
             # Only atom_l1_v1 requires a Sub Task in every call, so the policy always keeps at least one text level.

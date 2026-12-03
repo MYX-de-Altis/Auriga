@@ -38,6 +38,41 @@ def normalize(args, present=lambda text: text):
     return levels
 
 
+ARM_FIELDS = ("left_arm_motion", "right_arm_motion")
+MAX_NEXT_MOTIONS = 3
+
+
+def normalize_next_motions(value, present=lambda text: text):
+    """wall_oss.atom_level_updates = gripper: the motions that follow the first one in a call, in order, as a list of
+    {left_arm_motion, right_arm_motion} (stripped; None when absent). At most MAX_NEXT_MOTIONS items, each with at least
+    one arm; every text is checked like the first motion's fields."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("invalid_next_motions: expected a list of motions")
+    if len(value) > MAX_NEXT_MOTIONS:
+        raise ValueError(f"invalid_next_motions: at most {MAX_NEXT_MOTIONS} motions follow the first one")
+    items = []
+    for index, item in enumerate(value):
+        if not isinstance(item, dict) or not set(item) <= set(ARM_FIELDS):
+            raise ValueError(f"invalid_next_motions[{index}]: expected an object with left_arm_motion and/or "
+                             "right_arm_motion")
+        if all(item.get(name) is None for name in ARM_FIELDS):
+            raise ValueError(f"invalid_next_motions[{index}]: give left_arm_motion and/or right_arm_motion")
+        try:
+            levels = normalize({name: item.get(name) for name in ARM_FIELDS}, present)
+        except ValueError as error:
+            raise ValueError(f"invalid_next_motions[{index}]: {error}") from None
+        items.append({name: levels[name] for name in ARM_FIELDS})
+    return items
+
+
+def item_atom(item):
+    """The Atom Task {left, right} (None = Keep still) of one motion item {left_arm_motion, right_arm_motion}."""
+    return {side: (None if item.get(f"{side}_arm_motion") is None or _is_still(item[f"{side}_arm_motion"])
+                   else item[f"{side}_arm_motion"]) for side in ("left", "right")}
+
+
 def has_atom(levels):
     return bool(levels) and (levels.get("left_arm_motion") is not None or levels.get("right_arm_motion") is not None)
 

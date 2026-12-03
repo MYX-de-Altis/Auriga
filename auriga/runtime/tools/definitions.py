@@ -597,21 +597,26 @@ def public_definitions(*, vggt_height=False, object_table=False, scene3d=False, 
         if name in DESCRIPTIONS:
             item["description"] = DESCRIPTIONS[name]
         if name == "robot_policy_delegate":
+            updates = wall_oss_atom[2] if len(wall_oss_atom) > 2 else "fixed"
             # wall_oss_monitor = (policy steps between supervisor checks, consecutive takeover verdicts, call budget
             # fraction); used by the supervised gates. wall_oss_atom = (policy steps between supervisor checks of a call
-            # with an Atom Task, atom memory mode, atom level updates[, atom global task]); used by the Atom gates only.
+            # with an Atom Task, atom memory mode, atom level updates[, atom global task[, atom l1 use]]); used by the
+            # Atom gates only (atom level updates 'gripper' at atom_l1_v1 adds next_motions).
             item["description"] = tool_description(wall_oss_gate, wall_oss_call_budget, *wall_oss_monitor,
                                                    atom=wall_oss_atom)
             if delegation_gate.requires_instruction(wall_oss_gate):
                 item["inputSchema"]["required"] = ["observation_id", "instruction"]
             if delegation_gate.level_fields(wall_oss_gate):
                 from ...cortex.context.atom_delegation_gate import adjust_schema, adjust_schema_l1
-                (adjust_schema_l1 if delegation_gate.motions_only(wall_oss_gate) else adjust_schema)(item["inputSchema"])
+                if delegation_gate.motions_only(wall_oss_gate):
+                    adjust_schema_l1(item["inputSchema"], updates)
+                else:
+                    adjust_schema(item["inputSchema"])
             if delegation_gate.fixed_budget(wall_oss_gate):
                 # The run fixes the call budget (wall_oss.call_budget_*); the actor does not choose one.
                 item["inputSchema"]["properties"].pop("max_policy_steps", None)
-            item["_field_help"] = delegation_gate.field_help(wall_oss_gate)
-            item["_examples"] = delegation_gate.examples(wall_oss_gate)
+            item["_field_help"] = delegation_gate.field_help(wall_oss_gate, updates)
+            item["_examples"] = delegation_gate.examples(wall_oss_gate, updates)
         if name == "robot_observe" and any(observe3d[:2]):
             from ...perception.external.obs3d import catalogue_sentence
             item["description"] += catalogue_sentence(*observe3d)
