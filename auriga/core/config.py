@@ -766,6 +766,13 @@ class WallOssConfig(Section):
     # atom_level_updates = gripper: predicted rows executed after the event row (the event row is the first of the rows
     # that confirm the change; 2 executes exactly those rows, see runtime/policy/gripper_events.py).
     atom_l1_event_settle_steps: int = option(2, minimum=0, maximum=23)
+    # atom_level_updates = gripper: the least number of motion items a call gives. 1 = a single motion is allowed; 2 =
+    # every call gives at least one next_motions item, and the actor may give a hold item (both arms keep still: no arm
+    # motion, both end events none) when nothing follows the first motion within the call.
+    atom_l1_min_motions: int = option(1, minimum=1, maximum=2)
+    # atom_l1_min_motions = 2: executed policy steps of a hold item before it ends (advances with trigger hold_elapsed,
+    # or ends the call with motions_done when it is the last item); None = one replan chunk (wall_oss.replan_steps).
+    atom_l1_hold_steps: int | None = option(None, minimum=1, maximum=2000)
     # gate atom_l1_v1: 'send' = the native task instruction is Atom's Global Task (L3); 'omit' = the policy reads only
     # the Sub Task (L2) and the Atom Task (L1): every request still carries the native text as its instruction (the
     # server requires one) plus omit_global_task, and the server leaves the Global Task line out of the prompt.
@@ -1582,6 +1589,9 @@ class Config(Section):
         if self.wall_oss.atom_level_updates == 'gripper' and (self.wall_oss.adapter != 'atom'
                                                              or self.wall_oss.gate != 'atom_l1_v1'):
             raise ConfigError('wall_oss_atom_level_updates_gripper_requires_adapter_atom_and_gate_atom_l1_v1')
+        if ((self.wall_oss.atom_l1_min_motions != 1 or self.wall_oss.atom_l1_hold_steps is not None)
+                and self.wall_oss.atom_level_updates != 'gripper'):
+            raise ConfigError('wall_oss_atom_l1_min_motions_and_hold_steps_require_atom_level_updates_gripper')
         if self.wall_oss.atom_global_task != 'send' and (self.wall_oss.adapter != 'atom'
                                                          or self.wall_oss.gate != 'atom_l1_v1'):
             # Only atom_l1_v1 requires a Sub Task in every call, so the policy always keeps at least one text level.

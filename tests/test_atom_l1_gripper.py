@@ -672,5 +672,301 @@ class LoopCheck(DelegationFixture):
         self.assertTrue(all("gripper_event" not in i for i in finished["inferences"]))
 
 
+# --------------------------------------------- wall_oss.atom_l1_min_motions = 2: at least two motions, hold items
+MIN2 = dict(GRIP, atom_l1_min_motions=2)
+HOLD = dict(left_arm_ends_on="none", right_arm_ends_on="none")
+# sha256 of json.dumps(robot_policy_delegate definition, sort_keys, ensure_ascii=False) + "\n----\n" + startup guidance,
+# rendered by ``rendered(config(...))`` at feec5f5 (memory episode): atom_l1_min_motions = 1 must keep these bytes.
+FEEC5F5_DIGESTS = {
+    ("gripper", "every", "send"): "3bcaeb5dff5b7a72099040fdb457a63838c31f32d26da7fc94fa56933c722348",
+    ("gripper", "every", "omit"): "74738211f478c14010190f18263804d7a1371eab3e485070f300478210c35979",
+    ("gripper", "suited", "send"): "2f3ffae33ab7f1b972ba1cb07a315edfa350fa14afab522e0d661777010abf21",
+    ("gripper", "suited", "omit"): "616d6b683993ba57d18fd66d5dcb7645b529dfc2c4eb70dc91eab8179912f009",
+    ("fixed", "every", "send"): "3f86bd9aadc8374d70fc0f24697a0c2d589a2930d3fed12a2e794a1a9dd7a1af",
+    ("fixed", "suited", "send"): "0d1b5bbdba14005fa9916754b0d053b3508abf14346d371e24e13ab50cbf4ea8",
+}
+
+
+def digest_of(cfg):
+    import hashlib
+    item, developer = rendered(cfg)
+    blob = json.dumps(item, sort_keys=True, ensure_ascii=False) + "\n----\n" + developer
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+class MinMotionsConfigCheck(unittest.TestCase):
+    def test_options(self):
+        settings = Config.from_dict(dict(wall_oss=GRIP)).wall_oss
+        self.assertEqual((settings.atom_l1_min_motions, settings.atom_l1_hold_steps), (1, None))
+        settings = Config.from_dict(dict(wall_oss=dict(MIN2, atom_l1_hold_steps=30))).wall_oss
+        self.assertEqual((settings.atom_l1_min_motions, settings.atom_l1_hold_steps), (2, 30))
+        for bad in (dict(L1, atom_l1_min_motions=2), dict(L1, atom_l1_hold_steps=24)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                    ConfigError, "wall_oss_atom_l1_min_motions_and_hold_steps_require_atom_level_updates_gripper"):
+                Config.from_dict(dict(wall_oss=bad))
+        for bad in (dict(MIN2, atom_l1_min_motions=3), dict(MIN2, atom_l1_min_motions=0), dict(MIN2, atom_l1_hold_steps=0)):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                Config.from_dict(dict(wall_oss=bad))
+        self.assertEqual(delegation._hold_steps(Config.from_dict(dict(wall_oss=MIN2)).wall_oss), 24)
+        self.assertEqual(delegation_gate.atom_settings(Config.from_dict(dict(wall_oss=MIN2)).wall_oss)[5:], (2, 24))
+
+
+class MinMotionsRequestCheck(unittest.TestCase):
+    def test_single_motion_is_rejected(self):
+        settings = Config.from_dict(dict(wall_oss=MIN2)).wall_oss
+        base = dict(observation_id="o", sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+        for args in (base, dict(base, next_motions=[]), dict(base, next_motions=None)):
+            with self.subTest(args=args), self.assertRaisesRegex(
+                    ValueError, "^next_motions_required: every call gives at least two consecutive motions; add the "
+                                "motion that follows the first one in next_motions, or, when nothing follows it within "
+                                "this call, a hold item"):
+                delegation._request(args, settings, 1000)
+        # Errors of the first motion come first.
+        with self.assertRaisesRegex(ValueError, "^invalid_right_arm_ends_on: required"):
+            delegation._request(dict(observation_id="o", sub_task=SUB, left_arm_motion=GRASP, left_arm_ends_on="close"),
+                                settings, 1000)
+
+    def test_hold_item(self):
+        settings = Config.from_dict(dict(wall_oss=MIN2)).wall_oss
+        base = dict(observation_id="o", sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+        request = delegation._request(dict(base, next_motions=[HOLD]), settings, 1000)
+        self.assertEqual(request["next_motions"], [dict(left_arm_motion=None, right_arm_motion=None, **ends())])
+        self.assertTrue(atom_levels.is_hold(request["next_motions"][0]))
+        self.assertEqual(request["max_policy_steps"], 2 * 144)
+        # Both arms 'Keep still' is the same hold item; a following motion is not.
+        still = dict(left_arm_motion="Keep still", right_arm_motion="keep still.", **ends())
+        self.assertTrue(atom_levels.is_hold(delegation._request(dict(base, next_motions=[still]), settings, 1000)
+                                            ["next_motions"][0]))
+        place = dict(left_arm_motion=PLACE, **ends("open"))
+        request = delegation._request(dict(base, next_motions=[place]), settings, 1000)
+        self.assertFalse(atom_levels.is_hold(request["next_motions"][0]))
+        self.assertEqual(len(delegation._request(dict(base, next_motions=[HOLD, place, HOLD]), settings, 1000)
+                             ["next_motions"]), 3)
+        for bad, pattern in (([dict(left_arm_ends_on="close", right_arm_ends_on="none")],
+                              "invalid_left_arm_ends_on: an arm that keeps still ends on none"),
+                             ([dict(left_arm_ends_on="none")], "invalid_right_arm_ends_on: required"),
+                             ([{}], "invalid_left_arm_ends_on: required"),
+                             ([dict(HOLD, sub_task=SUB)], "expected an object")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "invalid_next_motions.*" + pattern):
+                delegation._request(dict(base, next_motions=bad), settings, 1000)
+        # atom_l1_min_motions = 1: an item without an arm motion is rejected as before, a single motion is allowed.
+        one = Config.from_dict(dict(wall_oss=GRIP)).wall_oss
+        with self.assertRaisesRegex(ValueError, "invalid_next_motions.*give left_arm_motion and/or right_arm_motion"):
+            delegation._request(dict(base, next_motions=[HOLD]), one, 1000)
+        self.assertEqual(delegation._request(dict(base), one, 1000)["next_motions"], [])
+
+
+class MinMotionsTextCheck(unittest.TestCase):
+    def test_min1_text_is_byte_identical_to_feec5f5(self):
+        for (updates, use, task), expected in FEEC5F5_DIGESTS.items():
+            for extra in ({}, dict(atom_l1_min_motions=1)):
+                wall = dict(atom_level_updates=updates, atom_l1_use=use, atom_global_task=task, atom_memory="episode",
+                            **(extra if updates == "gripper" else {}))
+                with self.subTest(updates=updates, use=use, task=task, extra=extra):
+                    self.assertEqual(digest_of(config(**wall)), expected)
+
+    def test_min2_text_schema_and_examples(self):
+        texts = {}
+        for use in ("every", "suited"):
+            for task in ("send", "omit"):
+                item, developer = rendered(config(atom_l1_min_motions=2, atom_l1_use=use, atom_global_task=task,
+                                                  atom_memory="episode"))
+                one, one_developer = rendered(config(atom_l1_use=use, atom_global_task=task, atom_memory="episode"))
+                text = item["description"]
+                blob = text + developer + json.dumps(item["inputSchema"])
+                with self.subTest(use=use, task=task):
+                    self.assertIsNone(PLACEHOLDER.search(blob), PLACEHOLDER.search(blob))
+                    self.assertNotIn("&#", blob)
+                    passage = gate._render(gate._LIST_MIN2, 144, 24, 1, 0.8, hold=24)
+                    self.assertIn(passage, text)
+                    self.assertIn(passage, developer)
+                    self.assertIn("both arms keep still for a short time (24 policy steps)", passage)
+                    for phrase in ("give a single motion", "as one list by default"):
+                        self.assertNotIn(phrase, text)
+                        self.assertNotIn(phrase, developer)
+                    # Only the list-default sentence (and the field help, schema and examples) differ from min 1.
+                    self.assertEqual(developer, one_developer.replace(
+                        gate._LIST_DEFAULT, passage))
+                    schema = item["inputSchema"]
+                    self.assertEqual(schema["required"], ["observation_id", "sub_task", "left_arm_ends_on",
+                                                          "right_arm_ends_on", "next_motions"])
+                    nxt = schema["properties"]["next_motions"]
+                    self.assertEqual((nxt["minItems"], nxt["maxItems"], nxt["items"]["minProperties"],
+                                      nxt["items"]["required"]), (1, 3, 2, ["left_arm_ends_on", "right_arm_ends_on"]))
+                    self.assertTrue(nxt["description"].startswith("Required, at least one item."))
+                    self.assertIn("give a hold item", nxt["description"])
+                    self.assertIn("Leave out both arm motions for a hold item.",
+                                  nxt["items"]["properties"]["left_arm_motion"]["description"])
+                    self.assertEqual(schema["examples"], gate.EXAMPLES_L1_GRIPPER_MIN2)
+                    self.assertEqual(schema["examples"][1]["next_motions"], [HOLD])
+                    one_schema = one["inputSchema"]
+                    self.assertNotIn("minItems", one_schema["properties"]["next_motions"])
+                texts[(use, task)] = (text, developer)
+        # every / suited: same passage, the use paragraphs differ as at min 1.
+        every, suited = texts[("every", "send")], texts[("suited", "send")]
+        self.assertEqual(suited[0], every[0].replace(gate._render(gate.USE_L1_GRIPPER, 144, 24, 1, 0.8),
+                                                     gate._render(gate.USE_L1_SUITED_GRIPPER, 144, 24, 1, 0.8)))
+        # The configured hold length is the number in the text.
+        item, developer = rendered(config(atom_l1_min_motions=2, atom_l1_hold_steps=16))
+        self.assertIn("(16 policy steps)", item["description"])
+        self.assertIn("(16 policy steps)", developer)
+
+    def test_min2_wording_rules(self):
+        item, developer = rendered(config(atom_l1_min_motions=2, atom_memory="episode"))
+        blob = " ".join((item["description"], developer, json.dumps(item["inputSchema"])))
+        for noun in test_policy_delegation.PickPlaceV9Check.NOUNS:
+            self.assertIsNone(re.search(rf"\b{noun}(e?s)?\b", blob, re.I), noun)
+        for name in ("RoboDojo", "max_policy_steps", "instruction_levels", "atom_level_updates", "atom_l1_min_motions",
+                     "0.8", "0.9", "%"):
+            self.assertNotIn(name, gate._LIST_MIN2 + json.dumps(gate.FIELD_HELP_L1_GRIPPER_MIN2))
+        for phrase in ("Every call gives at least two consecutive motions of the step",
+                       "trained on demonstrations in which one motion is always followed by the next",
+                       "because you continue with your own tools or the next motion depends on what you observe afterwards",
+                       "the second item is a hold item", "without left_arm_motion and right_arm_motion",
+                       "left_arm_ends_on and right_arm_ends_on none", "told 'Keep still' for both arms",
+                       "the hold ends by itself after its steps"):
+            self.assertIn(phrase, item["description"])
+            self.assertIn(phrase, developer)
+
+    def test_min2_needs_gripper(self):
+        with self.assertRaisesRegex(ValueError, "atom_l1_min_motions_2_requires_atom_level_updates_gripper"):
+            gate.tool_description_l1(min_motions=2)
+        with self.assertRaisesRegex(ValueError, "unsupported_atom_l1_min_motions"):
+            gate.developer_text_l1(updates="gripper", min_motions=3)
+
+
+class MinMotionsLoopCheck(DelegationFixture):
+    call_policy, events = LoopCheck.call_policy, LoopCheck.events
+
+    def call_min2(self, script, monitor=None, wall_oss=None, **args):
+        return self.call_policy(script, monitor, wall_oss=dict(atom_l1_min_motions=2, **(wall_oss or {})), **args)
+
+    def test_admission_rejects_a_single_motion(self):
+        with self.assertRaisesRegex(ValueError, "next_motions_required|invalid_tool_arguments"):
+            self.call_min2([], sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+
+    def test_grasp_then_hold_ends_after_the_hold_steps(self):
+        harness, policy, robot, response = self.call_min2([(closing(10), [1.0] * 32)], FakeMonitor(["takeover"]),
+                                                          sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                                          next_motions=[HOLD])
+        self.assertTrue(response.success, response.data)
+        receipt = response.data["receipt"]
+        # The grasp ends on its close event (row 11 + 2 settle rows), the hold runs exactly 24 steps.
+        self.assertEqual([len(action["actions"]) for action in robot.received], [14, 24])
+        self.assertEqual((receipt["status"], receipt["stop_reason"], receipt["stop_detail"]),
+                         ("finished", "motions_done", "hold elapsed after 24 policy steps in the last motion (2 of 2)"))
+        self.assertEqual(receipt["policy_steps_used"], 38)
+        self.assertEqual(receipt["atom_updates"], [dict(
+            policy_steps=14, atom_key=1, atom_task="Left arm: Keep still; right arm: Keep still.", motion=2,
+            trigger="gripper_event", arm="left", gripper="closed", event_policy_step=11,
+            arm_events=[dict(arm="left", gripper="closed", policy_step=11)], hold=True)])
+        self.assertEqual((receipt["holds_given"], receipt["holds_reached"]), (1, 1))
+        self.assertEqual(receipt["holds"], [dict(motion=2, start_policy_step=14, policy_steps=24, end="hold_elapsed",
+                                                 done_verdicts_ignored=0)])
+        self.assertEqual(receipt["motion_ends"], [dict(left="close", right="none"), dict(left="none", right="none")])
+        # The policy reads the normal three levels, both arms told 'Keep still'.
+        native = harness.actor_presentation.present_text(harness.latest["task_instruction"]).strip()
+        self.assertEqual(policy.levels[1], dict(global_task=native, sub_task=SUB, atom=dict(left=None, right=None),
+                                                atom_key=1))
+        self.assertEqual(atom_levels.render(policy.levels[1]).splitlines()[-1],
+                         "Atom Task: Left arm: Keep still; right arm: Keep still.")
+        # No supervisor verdict was needed (the takeover scripted for a first check never ran).
+        self.assertEqual(harness.delegate_monitor.calls, [])
+        request = harness.store.read("policy_delegation_request", receipt["delegation_id"])
+        self.assertEqual(request["policy_task_levels"]["motion_holds"], [False, True])
+        finished = self.events(harness, "policy_delegation.finished")[-1]
+        self.assertEqual(finished["gate_log"]["motions"], dict(given=2, reached=2, gripper_event=1, supervisor_done=0,
+                                                               end_events=1, ignored_events=0, hold_elapsed=0,
+                                                               holds=dict(given=1, reached=1, elapsed=1)))
+        summary = harness.store.read_state("runtime", "policy_delegation")
+        self.assertEqual(summary["motion_advances"], dict(gripper_event=1, supervisor_done=0, hold_elapsed=0))
+        self.assertEqual(summary["motion_holds"], dict(calls_with_hold=1, given=1, reached=1, elapsed=1))
+        self.assertEqual(summary["stop_reasons"], {"motions_done": 1})
+
+    def test_hold_steps_option_and_done_verdict_during_the_hold(self):
+        # 30 hold steps: 24 + 6 executed rows; the supervisor's done after the first hold chunk changes nothing.
+        harness, policy, robot, response = self.call_min2([(closing(10), [1.0] * 32)], FakeMonitor(["done"]),
+                                                          wall_oss=dict(atom_l1_hold_steps=30), sub_task=SUB,
+                                                          left_arm_motion=GRASP, **ends("close"), next_motions=[HOLD])
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [14, 24, 6])
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"]), ("motions_done", 44))
+        self.assertEqual(receipt["holds"], [dict(motion=2, start_policy_step=14, policy_steps=30, end="hold_elapsed",
+                                                 done_verdicts_ignored=1)])
+        self.assertEqual(len(harness.delegate_monitor.calls), 1)
+        self.assertTrue(harness.delegate_monitor.calls[0][0]["instruction"].startswith(
+            "Arm motions: Left arm: Keep still; right arm: Keep still."))
+
+    def test_hold_in_the_middle_advances_with_hold_elapsed(self):
+        script = [(closing(10), [1.0] * 32), ([0.33] * 32, [1.0] * 32), (opening(4), [1.0] * 32)]
+        harness, policy, robot, response = self.call_min2(script, sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                                          next_motions=[HOLD, dict(left_arm_motion=PLACE, **ends("open"))])
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [14, 24, 10])
+        self.assertEqual([update["trigger"] for update in receipt["atom_updates"]], ["gripper_event", "hold_elapsed"])
+        self.assertEqual(receipt["atom_updates"][1], dict(
+            policy_steps=38, atom_key=2, atom_task="Left arm: Place the red apple in the basket; right arm: Keep still.",
+            motion=3, trigger="hold_elapsed", hold_policy_steps=24))
+        self.assertEqual((receipt["stop_reason"], receipt["stop_detail"]),
+                         ("motions_done", "left gripper opened at policy step 45 in the last motion (3 of 3)"))
+        self.assertEqual([levels.get("atom_key") for levels in policy.levels], [None, 1, 2])
+        self.assertEqual((receipt["motions_given"], receipt["motion_reached"], receipt["holds_reached"]), (3, 3, 1))
+        summary = harness.store.read_state("runtime", "policy_delegation")
+        self.assertEqual(summary["motion_advances"], dict(gripper_event=1, supervisor_done=0, hold_elapsed=1))
+        self.assertEqual(summary["calls"][0]["motions"]["holds"], dict(given=1, reached=1, elapsed=1))
+
+    def test_gripper_changes_during_a_hold_are_ignored(self):
+        script = [(closing(10), [1.0] * 32), ([0.33] * 32, closing(3))]
+        harness, policy, robot, response = self.call_min2(script, sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                                          next_motions=[HOLD])
+        receipt = response.data["receipt"]
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"]), ("motions_done", 38))
+        self.assertEqual(receipt["ignored_gripper_events"], [dict(motion=2, arm="right", gripper="closed",
+                                                                  policy_step=18, reason="arm_none")])
+
+    def test_takeover_during_the_hold_ends_the_call(self):
+        harness, policy, robot, response = self.call_min2([(closing(10), [1.0] * 32)], FakeMonitor(["takeover"]),
+                                                          wall_oss=dict(atom_l1_hold_steps=48), sub_task=SUB,
+                                                          left_arm_motion=GRASP, **ends("close"), next_motions=[HOLD])
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [14, 24])
+        self.assertEqual((receipt["stop_reason"], receipt["motion_reached"]), ("monitor_takeover", 2))
+        self.assertEqual(receipt["holds"], [dict(motion=2, start_policy_step=14, policy_steps=24, end="monitor_takeover",
+                                                 done_verdicts_ignored=0)])
+        finished = self.events(harness, "policy_delegation.finished")[-1]
+        self.assertEqual(finished["gate_log"]["motions"]["holds"], dict(given=1, reached=1, elapsed=0))
+
+    def test_hold_not_reached(self):
+        # The grasp is taken over before the hold: given 1, reached 0.
+        harness, policy, robot, response = self.call_min2([], FakeMonitor(["takeover"]), sub_task=SUB,
+                                                          left_arm_motion=GRASP, **ends("close"), next_motions=[HOLD])
+        receipt = response.data["receipt"]
+        self.assertEqual((receipt["stop_reason"], receipt["holds_given"], receipt["holds_reached"], receipt["holds"]),
+                         ("monitor_takeover", 1, 0, []))
+
+    def test_two_motions_without_hold(self):
+        harness, policy, robot, response = self.call_min2([(closing(10), [1.0] * 32), (opening(4), [1.0] * 32)],
+                                                          sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                                          next_motions=[dict(left_arm_motion=PLACE, **ends("open"))])
+        receipt = response.data["receipt"]
+        self.assertEqual((receipt["stop_reason"], receipt["holds_given"], receipt["holds_reached"]), ("motions_done", 0, 0))
+        self.assertEqual(harness.store.read_state("runtime", "policy_delegation")["motion_holds"],
+                         dict(calls_with_hold=0, given=0, reached=0, elapsed=0))
+
+    def test_min1_records_are_unchanged(self):
+        harness, policy, robot, response = self.call_policy([(closing(10), [1.0] * 32)], sub_task=SUB,
+                                                            left_arm_motion=GRASP, **ends("close"))
+        receipt = response.data["receipt"]
+        for key in ("holds_given", "holds_reached", "holds"):
+            self.assertNotIn(key, receipt)
+        request = harness.store.read("policy_delegation_request", receipt["delegation_id"])
+        self.assertNotIn("motion_holds", request["policy_task_levels"])
+        summary = harness.store.read_state("runtime", "policy_delegation")
+        self.assertEqual(summary["motion_advances"], dict(gripper_event=0, supervisor_done=0))
+        self.assertNotIn("motion_holds", summary)
+        self.assertEqual(summary["calls"][0]["motions"], dict(given=1, reached=1, gripper_event=0, supervisor_done=0,
+                                                              end_events=1, ignored_events=0))
+
+
 if __name__ == "__main__":
     unittest.main()
