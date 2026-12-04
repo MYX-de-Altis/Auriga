@@ -14,8 +14,6 @@
   policy is suited to (``USE_L1_SUITED``, ``DEVELOPER_L1_SUITED``); the call format and everything else stay the
   same. With ``wall_oss.atom_level_updates = gripper`` a call carries the motions of one step in order (``next_motions``)
   and the run switches to the next one at a gripper event (``*_GRIPPER`` texts; runtime/policy/gripper_events.py).
-  With ``wall_oss.atom_l1_min_motions = 2`` (gripper only) every call gives at least two motions, the second a hold item
-  when nothing follows the first within the call (``_LIST_MIN2``, ``*_MIN2``).
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -388,48 +386,10 @@ EXAMPLES_L1_GRIPPER = [dict(observation_id="obs_1", sub_task="<the step in progr
                             subtask_note="<which motions these are and the expected end state>")]
 LEVEL_UPDATES_L1 = ("fixed", "gripper")
 
-# ------------------------- gate atom_l1_v1, atom_level_updates = gripper, wall_oss.atom_l1_min_motions = 2: two or more
-# Every call gives at least two consecutive motions, as in the training demonstrations, where one motion is always
-# followed by the next under the policy's control. When nothing follows the first motion within the call, the second item
-# is a hold item (both arms keep still for wall_oss.atom_l1_hold_steps policy steps, then the call returns). Only the
-# list-default sentence (tool and developer text), the next_motions field help, the item help of the arm fields, the
-# schema (next_motions required, an item may leave both arm motions out) and the examples differ from the gripper text.
-MIN_MOTIONS_L1 = (1, 2)
-_LIST_MIN2 = (
-    "Every call gives at least two consecutive motions of the step, because the policy was trained on demonstrations in "
-    "which one motion is always followed by the next. Give the motions that follow as one list when, at the time of the "
-    "call, their order is already known and the next motion does not depend on what the camera shows after the previous "
-    "one, typically acquiring an object and then placing it. When nothing follows the first motion within this call, "
-    "because you continue with your own tools or the next motion depends on what you observe afterwards, the second item "
-    "is a hold item: both arms keep still for a short time ({hold} policy steps), after which the call returns with "
-    "stop_reason motions_done. Write a hold item as a next_motions item without left_arm_motion and right_arm_motion and "
-    "with left_arm_ends_on and right_arm_ends_on none; the policy is told 'Keep still' for both arms, and the hold ends by "
-    "itself after its steps, without the supervisor's check.")
-FIELD_HELP_L1_GRIPPER_MIN2 = dict(FIELD_HELP_L1_GRIPPER, next_motions=(
-    "Required, at least one item. Up to three motions of the same step that follow the first one, in order; each gives "
-    "left_arm_motion and/or right_arm_motion in the same style (an arm left out is told 'Keep still') and "
-    "left_arm_ends_on and right_arm_ends_on. The run switches to the next motion when every arm stated close or open in "
-    "the current one has made that change, or when the supervisor judges the current motion done. When nothing follows "
-    "the first motion within this call, give a hold item: no left_arm_motion and no right_arm_motion, left_arm_ends_on "
-    "and right_arm_ends_on none; both arms keep still for a short time, then the call returns."))
-NEXT_MOTION_ITEM_HELP_MIN2 = dict(
-    NEXT_MOTION_ITEM_HELP,
-    left_arm_motion=("The left arm's motion in this item as one sentence, 1..300 characters, without naming the arm. "
-                     "Leave out both arm motions for a hold item."),
-    right_arm_motion=("The right arm's motion in this item as one sentence, 1..300 characters, without naming the arm. "
-                      "Leave out both arm motions for a hold item."))
-EXAMPLES_L1_GRIPPER_MIN2 = [dict(EXAMPLES_L1_GRIPPER[0]),
-                            dict(observation_id="obs_1", sub_task="<the step in progress>",
-                                 left_arm_motion="<the motion of the left arm, ending when its gripper closes>",
-                                 left_arm_ends_on="close", right_arm_ends_on="none",
-                                 next_motions=[dict(left_arm_ends_on="none", right_arm_ends_on="none")],
-                                 subtask_note="<which motion this is; a hold item follows because nothing follows it "
-                                              "within this call>")]
 
-
-def _render(template, steps, every, streak, fraction, every_l1=24, hold=24):
+def _render(template, steps, every, streak, fraction, every_l1=24):
     return template.replace("{fraction}", str(int(round(fraction * 100)))).format(
-        steps=steps, every=every, streak=streak, every_l1=every_l1, hold=hold)
+        steps=steps, every=every, streak=streak, every_l1=every_l1)
 
 
 def tool_description(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode", updates="fixed"):
@@ -476,50 +436,33 @@ def _l1_use(use):
     return use
 
 
-def _l1_min2(updates, min_motions):
-    """wall_oss.atom_l1_min_motions at gate atom_l1_v1: 1 (as before) or 2 (only with atom_level_updates = gripper)."""
-    if min_motions not in MIN_MOTIONS_L1:
-        raise ValueError("unsupported_atom_l1_min_motions:" + str(min_motions))
-    if min_motions == 2 and not _l1_gripper(updates):
-        raise ValueError("atom_l1_min_motions_2_requires_atom_level_updates_gripper")
-    return min_motions == 2
-
-
 def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
-                        use="every", updates="fixed", min_motions=1, hold=24):
+                        use="every", updates="fixed"):
     """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate);
     ``global_task``: wall_oss.atom_global_task; ``use``: wall_oss.atom_l1_use; ``updates``:
-    wall_oss.atom_level_updates ('gripper': a call carries the motion list of one step); ``min_motions``:
-    wall_oss.atom_l1_min_motions (2: at least two motions per call, a hold item when nothing follows); ``hold``: the
-    policy steps of a hold item (wall_oss.atom_l1_hold_steps, by default wall_oss.replan_steps)."""
+    wall_oss.atom_level_updates ('gripper': a call carries the motion list of one step)."""
     gripper = _l1_gripper(updates)
-    min2 = _l1_min2(updates, min_motions)
     policy, levels = _l1_texts(global_task, gripper)
     every_use = _l1_use(use) == "every"
     if gripper:
         use_text, target = (USE_L1_GRIPPER if every_use else USE_L1_SUITED_GRIPPER), SUPERVISOR_TARGET_L1_GRIPPER
     else:
         use_text, target = (USE_L1 if every_use else USE_L1_SUITED), SUPERVISOR_TARGET_L1
-    if min2:
-        levels = _swap(levels, (_LIST_DEFAULT, _LIST_MIN2))
     return _render(policy + use_text + levels + MEMORY[memory] + TASK_RULE + STOPPING + " " + target,
-                   steps, every, streak, fraction, hold=hold)
+                   steps, every, streak, fraction)
 
 
 def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
-                      use="every", updates="fixed", min_motions=1, hold=24):
+                      use="every", updates="fixed"):
     gripper = _l1_gripper(updates)
-    min2 = _l1_min2(updates, min_motions)
     _l1_texts(global_task)
     every_use = _l1_use(use) == "every"
     if gripper:
         template = DEVELOPER_L1_GRIPPER if every_use else DEVELOPER_L1_SUITED_GRIPPER
     else:
         template = DEVELOPER_L1 if every_use else DEVELOPER_L1_SUITED
-    if min2:
-        template = _swap(template, (_LIST_DEFAULT, _LIST_MIN2))
     text = template.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{sent}", DEVELOPER_L1_SENT[global_task])
-    return _render(text, steps, every, streak, fraction, hold=hold)
+    return _render(text, steps, every, streak, fraction)
 
 
 def supervisor_motions(motion_line):
@@ -537,32 +480,26 @@ def adjust_schema(schema):
     return schema
 
 
-def adjust_schema_l1(schema, updates="fixed", min_motions=1):
+def adjust_schema_l1(schema, updates="fixed"):
     """The robot_policy_delegate input schema at atom_l1_v1: sub_task (required) and the two arm motion fields (at least
     one is required, checked at admission); no instruction. With wall_oss.atom_level_updates = gripper also the required
     left_arm_ends_on / right_arm_ends_on (close, open or none) and next_motions: up to three further {left_arm_motion,
-    right_arm_motion, left_arm_ends_on, right_arm_ends_on} items (at least one arm each, both end events required).
-    With wall_oss.atom_l1_min_motions = 2 next_motions is required (at least one item) and an item may leave both arm
-    motions out (a hold item: both end events none, checked at admission)."""
+    right_arm_motion, left_arm_ends_on, right_arm_ends_on} items (at least one arm each, both end events required)."""
     schema["properties"].pop("instruction", None)
     for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
     schema["required"] = ["observation_id", "sub_task"]
-    min2 = _l1_min2(updates, min_motions)
     if _l1_gripper(updates):
         ends = ("left_arm_ends_on", "right_arm_ends_on")
-        helps = NEXT_MOTION_ITEM_HELP_MIN2 if min2 else NEXT_MOTION_ITEM_HELP
         for name in ends:
             schema["properties"][name] = dict(type="string", enum=list(ENDS_ON))
-        item = {name: dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS, description=helps[name])
+        item = {name: dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS,
+                           description=NEXT_MOTION_ITEM_HELP[name])
                 for name in ("left_arm_motion", "right_arm_motion")}
-        item.update({name: dict(type="string", enum=list(ENDS_ON), description=helps[name])
+        item.update({name: dict(type="string", enum=list(ENDS_ON), description=NEXT_MOTION_ITEM_HELP[name])
                      for name in ends})
         schema["properties"]["next_motions"] = dict(type="array", maxItems=3, items=dict(
-            type="object", properties=item, required=list(ends), minProperties=2 if min2 else 3,
+            type="object", properties=item, required=list(ends), minProperties=3,
             additionalProperties=False))
         schema["required"] = ["observation_id", "sub_task", *ends]
-        if min2:
-            schema["properties"]["next_motions"]["minItems"] = 1
-            schema["required"].append("next_motions")
     return schema
