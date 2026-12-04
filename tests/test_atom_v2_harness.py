@@ -1,0 +1,512 @@
+"""Atom v2 harness regression suite: two-phase GripperTracker settlement, physical close verification,
+removal of dummy hold synthesis, explicit_recent_v1 modulo-4 [M_j] regression, continuous IK head-camera ring
+buffer, hello_ack capability fail-fast, omit_global_task & per-arm described flags, and v2 cadence defaults.
+
+CPU only; runs in-process against FakeAtomServer when msgpack/websockets are present.
+"""
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+from auriga.core.config import Config
+from auriga.cortex.context import atom_delegation_gate, delegation_gate
+from auriga.robot.motion.ee_chunk_motion import PolicyCaptureWriter
+from auriga.runtime.policy import atom_levels, delegation, gripper_events
+from auriga.runtime.policy.gripper_events import GripperTracker, verify_physical_close
+from auriga.runtime.policy.policy_capture import HeadFrameRing
+from auriga.runtime.policy.policy_workers.xpolicylab_ws_client import (
+    AtomSession,
+    chosen_task_levels,
+    load_capture,
+)
+from test_atom_l1_gripper import GRASP, GRIP, PLACE, SUB, ends, rows
+from test_atom_levels import LevelPolicy
+from test_policy_delegation import CameraRobot, DelegationFixture, FakeMonitor, temporary
+
+HAVE_WIRE = all(importlib.util.find_spec(name) for name in ("msgpack", "msgpack_numpy", "websockets"))
+if HAVE_WIRE:
+    from test_xpolicylab_client import STATE, images
+    from xpolicylab_fake_server import FakeAtomServer
+    from auriga.runtime.policy.delegate_policy import PolicyBridgeError, XPolicyLabProcessPolicy
+    from auriga.runtime.policy.policy_workers.xpolicylab_ws_client import XPolicyLabClient
+
+
+def _head(tag):
+    return np.full((4, 4, 3), int(tag) % 251, dtype=np.uint8)
+
+
+class PhysicalGripperRobot(CameraRobot):
+    """CameraRobot that exposes measured physical finger positions & optional velocity per chunk."""
+
+    def __init__(self, root, *, physical_sequence=(), **kwargs):
+        super().__init__(root, **kwargs)
+        self.physical_sequence = list(physical_sequence)
+        self.physical_idx = 0
+        self.current_physical = dict(opening_m=0.0888, goal_normalized=1.0, goal_source_kind="command")
+
+    def observe(self):
+        value = super().observe()
+        value["robot_state"]["arms"]["left"]["gripper"] = dict(self.current_physical)
+        return value
+
+    def execute(self, action, progress_callback=None, cancel_flag=None):
+        if self.physical_idx < len(self.physical_sequence):
+            self.current_physical = dict(self.physical_sequence[self.physical_idx])
+            self.physical_idx += 1
+        return super().execute(action, progress_callback=progress_callback, cancel_flag=cancel_flag)
+
+
+class ScriptedGripperPolicy(LevelPolicy):
+    def __init__(self, script):
+        super().__init__()
+        self.script = list(script)
+
+    def infer(self, capture_paths, instruction, task_instruction=None, task_levels=None):
+        result = super().infer(capture_paths, instruction, task_instruction, task_levels)
+        idx = len(self.calls) - 1
+        if idx < len(self.script):
+            left, right = self.script[idx]
+        else:
+            last = self.script[-1] if self.script else ([1.0], [1.0])
+            left, right = [last[0][-1]] * 32, [last[1][-1]] * 32
+        result["actions"] = rows(left, right)
+        return result
+
+
+# ----------------------------------------------------------------- 1. GripperTracker two-phase plateau & physical guard
+class GripperPlateauSettlementTests(unittest.TestCase):
+    def _tracker(self, left_init=1.0, left="close", right="none", **kwargs):
+        tr = GripperTracker(dict(left=left_init, right=1.0), **kwargs)
+        tr.begin(dict(left=left, right=right), 1)
+        return tr
+
+    def test_wide_object_plateau_at_0_60(self):
+        # Wide object stops closing at 0.60: trigger at row 5 (0.78), settles at row 10 (3rd flat row @ 0.60).
+        cmd = [1.0] * 4 + [0.89, 0.78, 0.68, 0.61, 0.60, 0.60, 0.60, 0.60] + [0.60] * 12
+        tr = self._tracker()
+        event = tr.scan(rows(cmd), 16)
+        self.assertIsNotNone(event)
+        self.assertEqual(event["row"], 5)
+        self.assertEqual(event["trigger_row"], 5)
+        self.assertEqual(event["settled_row"], 10)
+        self.assertEqual(event["settled_by"], "plateau")
+        self.assertAlmostEqual(event["gripper_at_settle"]["left"], 0.60)
+
+    def test_thin_object_deep_close_at_0_10_does_not_cut_prematurely(self):
+        # Thin object closes from 1.0 -> 0.10 over 9 rows: old code cut at row 7 (0.56); v2 waits until 0.10 plateau!
+        cmd = [1.0] * 4 + [0.89, 0.78, 0.67, 0.56, 0.45, 0.34, 0.23, 0.12, 0.10, 0.10, 0.10, 0.10] + [0.10] * 8
+        tr = self._tracker()
+        event = tr.scan(rows(cmd), 24)
+        self.assertIsNotNone(event)
+        self.assertEqual(event["trigger_row"], 5)
+        self.assertEqual(event["settled_row"], 15)
+        self.assertAlmostEqual(event["gripper_at_settle"]["left"], 0.10)
+        self.assertIn(event["settled_by"], ("plateau", "max_settle"))
+
+    def test_slow_close_hits_max_close_settle_rows_cap(self):
+        # Monotonic slow ramp (-0.04/row) never plateaus within 10 rows -> hits max_close_settle_rows=10 cap.
+        cmd = [1.0] * 2 + [0.78 - 0.04 * i for i in range(20)]
+        tr = self._tracker(max_close_settle_rows=10)
+        event = tr.scan(rows(cmd), 24)
+        self.assertIsNotNone(event)
+        self.assertEqual(event["trigger_row"], 2)
+        self.assertEqual(event["settled_row"], 12)
+        self.assertEqual(event["settled_by"], "max_settle")
+
+    def test_mid_close_at_chunk_boundary_continues_into_next_replan_chunk(self):
+        # replan_steps=16: gripper crosses 0.80 at row 13 and is still falling at row 15 (0.56).
+        chunk0 = [1.0] * 12 + [0.89, 0.78, 0.67, 0.56] + [0.45] * 16
+        chunk1 = [0.45, 0.34, 0.23, 0.15, 0.15, 0.15, 0.15] + [0.15] * 25
+        tr = self._tracker()
+        first = tr.scan(rows(chunk0), 16, offset=0)
+        self.assertIsNone(first, "Must NOT cut mid-close at chunk boundary")
+        self.assertIsNotNone(tr.pending_settlement)
+        second = tr.scan(rows(chunk1), 16, offset=16)
+        self.assertIsNotNone(second)
+        self.assertEqual(second["policy_step"], 13)
+        self.assertEqual(second["settled_row"], 6)
+        self.assertEqual(second["settled_policy_step"], 22)
+        self.assertEqual(second["settled_by"], "next_chunk_plateau")
+        self.assertAlmostEqual(second["gripper_at_settle"]["left"], 0.15)
+
+    def test_open_settlement_waits_for_plateau(self):
+        cmd = [0.2] * 3 + [0.45, 0.65, 0.82, 0.91, 0.96, 1.0, 1.0, 1.0, 1.0] + [1.0] * 12
+        tr = self._tracker(left_init=0.2, left="open")
+        event = tr.scan(rows(cmd), 16)
+        self.assertIsNotNone(event)
+        self.assertEqual(event["trigger_row"], 6)
+        self.assertEqual(event["settled_row"], 11)
+        self.assertEqual(event["settled_by"], "plateau")
+        self.assertAlmostEqual(event["gripper_at_settle"]["left"], 1.0)
+
+    def test_verify_physical_close_helper(self):
+        arm_events = [dict(arm="left", gripper="closed", policy_step=10)]
+        # Wide open physical jaw (0.043 + 0.043 = 0.086 m ~ 0.97 normalized) -> rejected!
+        ok, info = verify_physical_close(dict(arms=dict(left=dict(gripper=dict(position_m=[0.043, 0.043])))), arm_events)
+        self.assertFalse(ok)
+        self.assertEqual(info["left"]["reason"], "jaw_still_open")
+        # Closed on object (0.015 + 0.015 = 0.030 m ~ 0.34 normalized) -> confirmed!
+        ok, info = verify_physical_close(dict(arms=dict(left=dict(gripper=dict(position_m=[0.015, 0.015])))), arm_events)
+        self.assertTrue(ok)
+        self.assertLess(info["left"]["aperture_normalized"], gripper_events.CLOSED_AT_MOST)
+        # Still moving rapidly -> rejected!
+        ok, info = verify_physical_close(
+            dict(arms=dict(left=dict(gripper=dict(position_m=[0.02, 0.02], velocity_m_s=[0.08, 0.08])))),
+            arm_events,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(info["left"]["reason"], "jaw_still_moving")
+
+
+class PhysicalCloseDelegationLoopTests(DelegationFixture):
+    def test_air_grasp_physical_aperture_blocks_blind_advance_to_place(self):
+        # Chunk 0 commands close to 0.30 plateau, but physical jaw stays wide open (0.043, 0.043) -> blocked!
+        # Chunk 1 keeps executing Grasp; physical jaw closes (0.012, 0.012) -> advances to Place!
+        close_cmd = [1.0] * 3 + [0.89, 0.78, 0.60, 0.40, 0.30, 0.30, 0.30, 0.30] + [0.30] * 21
+        hold_closed = [0.30] * 32
+        open_cmd = [0.30] * 2 + [0.60, 0.85, 0.95, 1.0, 1.0, 1.0, 1.0] + [1.0] * 23
+        policy = ScriptedGripperPolicy([(close_cmd, [1.0] * 32), (hold_closed, [1.0] * 32), (open_cmd, [1.0] * 32)])
+
+        class RobotWithPhys(PhysicalGripperRobot):
+            def __init__(self, root, **kwargs):
+                super().__init__(
+                    root,
+                    physical_sequence=[
+                        dict(opening_m=0.086, goal_normalized=0.30, goal_source_kind="command"),
+                        dict(opening_m=0.024, goal_normalized=0.30, goal_source_kind="command"),
+                        dict(opening_m=0.088, goal_normalized=1.0, goal_source_kind="command"),
+                    ],
+                    **kwargs,
+                )
+
+        harness, robot = self.harness(
+            temporary(self),
+            policy,
+            wall_oss=dict(GRIP, replan_steps=16, atom_l1_monitor_every_chunks=2),
+            robot_class=RobotWithPhys,
+        )
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor([])
+        response = self.delegate(
+            harness,
+            call="phys-guard",
+            sub_task=SUB,
+            left_arm_motion=GRASP,
+            **ends("close"),
+            next_motions=[dict(left_arm_motion=PLACE, **ends("open"))],
+        )
+        self.assertTrue(response.success, response.data)
+        # Policy ran Grasp TWICE (chunk 0 blocked by physical jaw still open, chunk 1 confirmed closed), then Place!
+        self.assertEqual(policy.levels[0]["atom"]["left"], GRASP)
+        self.assertEqual(policy.levels[1]["atom"]["left"], GRASP)
+        self.assertEqual(policy.levels[2]["atom"]["left"], PLACE)
+        unconfirmed_events = [
+            e["payload"] for e in harness.store.events(limit=2000)
+            if e["type"] == "policy_delegation.physical_close_unconfirmed"
+        ]
+        self.assertEqual(len(unconfirmed_events), 1)
+        self.assertEqual(unconfirmed_events[0]["details"]["left"]["reason"], "jaw_still_open")
+        self.assertEqual(response.data["receipt"]["stop_reason"], "motions_done")
+
+
+# ----------------------------------------------------------------- 2. Dummy hold removal & v2 defaults
+class NoDummyHoldAndDefaultsTests(unittest.TestCase):
+    def test_v2_defaults_replan_16_and_monitor_every_2_chunks(self):
+        defaults = Config.from_dict({}).wall_oss
+        self.assertEqual(defaults.replan_steps, 16)
+        self.assertEqual(defaults.atom_l1_monitor_every_chunks, 2)
+        self.assertEqual(delegation_gate.atom_settings(defaults)[0], 32)
+
+    def test_dummy_hold_removed_from_config_gate_and_admission(self):
+        defaults = Config.from_dict({}).wall_oss
+        self.assertFalse(hasattr(defaults, "atom_l1_min_motions"))
+        self.assertFalse(hasattr(defaults, "atom_l1_hold_steps"))
+        self.assertFalse(hasattr(atom_levels, "is_hold"))
+        self.assertFalse(hasattr(atom_levels, "min_motions_error"))
+        self.assertNotIn("hold item", atom_delegation_gate.tool_description_l1(updates="gripper"))
+        self.assertNotIn("hold item", atom_delegation_gate.developer_text_l1(updates="gripper"))
+
+        settings = Config.from_dict(dict(wall_oss=GRIP)).wall_oss
+        base = dict(observation_id="o", sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+        # Empty next_motions item and both-Keep-still item are both rejected!
+        for bad_next in (
+            [dict(left_arm_ends_on="none", right_arm_ends_on="none")],
+            [dict(left_arm_motion="Keep still", right_arm_motion="Keep still.", **ends())],
+        ):
+            with self.subTest(bad_next=bad_next), self.assertRaises(ValueError):
+                delegation._request(dict(base, next_motions=bad_next), settings, 1000)
+        # First motion with both arms Keep still is also rejected!
+        with self.assertRaisesRegex(ValueError, "both arms cannot be Keep still"):
+            delegation._request(
+                dict(observation_id="o", sub_task=SUB, left_arm_motion="Keep still", right_arm_motion="keep still.", **ends()),
+                settings,
+                1000,
+            )
+
+
+# ----------------------------------------------------------------- 3. explicit_recent_v1, mod-4 regression, capabilities, IK ring
+@unittest.skipUnless(HAVE_WIRE, "msgpack, msgpack_numpy and websockets required")
+class AtomV2WireAndMemoryTests(unittest.TestCase):
+    def test_explicit_recent_v1_modulo_4_regression_never_drops_mj(self):
+        # Build 12 earlier atoms, then jump across an IK gap and test EVERY residue (now - start) % 4 in {0, 1, 2, 3}!
+        server = FakeAtomServer()
+        self.addCleanup(server.close)
+        client = XPolicyLabClient(server.url, evaluation_id="eval-v2", trial_id="trial-v2", timeout_s=5.0)
+        self.addCleanup(client.close)
+        self.assertIn("explicit_recent_v1", client.capabilities)
+        self.assertIn("omit_global_task", client.capabilities)
+        self.assertEqual(client.policy_meta["replan_steps"], 16)
+
+        session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode="explicit")
+        self.assertEqual(session.effective_recent_mode, "explicit")
+        levels = dict(global_task="Put fruits into basket.", sub_task=SUB, atom=dict(left=GRASP, right=None))
+
+        # Record 12 distinct atoms at steps 0, 16, 32, ..., 176 (full 12 > capacity=10).
+        session.reset(task_id="task", context_key="c0", memory="episode", episode_key="run/ep/1")
+        step = 0
+        for atom_idx in range(12):
+            if atom_idx == 0:
+                session.add_frames([_head(step)], [step])
+            else:
+                steps = list(range(step + 1, step + 17))
+                session.add_frames([_head(s) for s in steps], steps)
+                step += 16
+            session.infer(images(atom_idx), STATE, "rendered", None, dict(levels, atom_key=atom_idx))
+
+        # IK gap: actor moves robot from step 176 to step 500 without policy!
+        session.reset(task_id="task", context_key="c1", memory="episode", episode_key="run/ep/1")
+        session.add_frames([_head(500)], [500])
+
+        # Check residues d = 0, 1, 2, 3, 4, 5, 6, 7 (specifically d = 3 and d = 7 where (now - start) % 4 == 3!).
+        for delta in range(8):
+            now_step = 500 + delta
+            if delta > 0:
+                session.add_frames([_head(now_step)], [now_step])
+            res = session.infer(images(delta), STATE, "rendered", None, dict(levels, atom_key=100))
+            obs = server.observations[-1]
+            self.assertEqual(obs["sim_frame"], now_step)
+            self.assertEqual(obs["atom_memory_v1"]["recent_mode"], "explicit")
+            # NEVER drops to 0 on mod-4 == 3; ALWAYS retains full capacity=10 earlier [M_j] frames!
+            self.assertEqual(len(res["long_term_frames"]), 10, f"delta={delta} (mod4={delta % 4})")
+            self.assertEqual(res["recent_mode"], "explicit")
+            expected_recent = [now_step - 4 * k for k in range(delta // 4, 0, -1)]
+            self.assertEqual(res["recent_frame_ids"], expected_recent)
+            self.assertEqual([a["sim_frame"] for a in obs["atom_memory_v1"]["atoms"][:-1]], res["long_term_frames"])
+        self.assertEqual(server.errors, [])
+
+    def test_hello_ack_capability_fail_fast_and_legacy_opt_in(self):
+        legacy_server = FakeAtomServer(capabilities=(), policy_meta={})
+        self.addCleanup(legacy_server.close)
+        client = XPolicyLabClient(legacy_server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        self.assertEqual(client.capabilities, frozenset())
+
+        # Fail-fast when omit_global_task is requested against a legacy server.
+        with self.assertRaisesRegex(ValueError, "policy_server_missing_capability:omit_global_task"):
+            AtomSession(client, replan_steps=16, instruction_levels="model_choice", global_task="omit")
+
+        # Fail-fast when explicit_recent_v1 is requested against a legacy server.
+        with self.assertRaisesRegex(ValueError, "policy_server_missing_capability:explicit_recent_v1"):
+            AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode="explicit")
+
+        # Fail-fast on per-call omit_global_task=True against a legacy server.
+        strict_session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode="auto")
+        self.assertEqual(strict_session.effective_recent_mode, "strict")
+        strict_session.reset(task_id="task", context_key="c0")
+        strict_session.add_frames([_head(0)], [0])
+        with self.assertRaisesRegex(ValueError, "policy_server_missing_capability:omit_global_task"):
+            strict_session.infer(
+                images(0),
+                STATE,
+                "rendered",
+                None,
+                dict(global_task="Task.", sub_task=SUB, atom=dict(left=GRASP, right=None), omit_global_task=True),
+            )
+
+        # Explicit opt-in allow_legacy_server=True allows running against legacy server.
+        allowed = AtomSession(
+            client,
+            replan_steps=16,
+            instruction_levels="model_choice",
+            global_task="omit",
+            allow_legacy_server=True,
+        )
+        self.assertTrue(allowed.omit_global_task)
+
+        # Bridge process also fails fast on missing capability!
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(PolicyBridgeError, "policy_server_missing_capability:omit_global_task"):
+                XPolicyLabProcessPolicy(
+                    legacy_server.url,
+                    python=sys.executable,
+                    timeout_s=5.0,
+                    replan_steps=16,
+                    log_path=Path(tmp) / "bridge.log",
+                    adapter="atom",
+                    instruction_levels="model_choice",
+                    atom_global_task="omit",
+                )
+
+    def test_continuous_ik_head_ring_populates_recent_on_mid_episode_call(self):
+        server = FakeAtomServer()
+        self.addCleanup(server.close)
+        ring = HeadFrameRing(maxlen=64)
+        # Simulate 60 IK steps (40..99) captured into the ring buffer before a mid-episode VLA call at step 100.
+        for s in range(40, 100):
+            ring.record(s, _head(s))
+        self.assertEqual(len(ring), 60)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ring_cap = ring.write_history_capture(Path(tmp), before_sim_step=100)
+            self.assertTrue(ring_cap["head_only"])
+            obs_path = Path(tmp) / "obs_100.npz"
+            np.savez(
+                obs_path,
+                head=np.stack([_head(100)]),
+                sim_steps=np.asarray([100], dtype=np.int64),
+                **{"final_" + c: v for c, v in images(1).items()},
+                **{"state_" + k: v for k, v in STATE.items()},
+            )
+            policy = XPolicyLabProcessPolicy(
+                server.url,
+                python=sys.executable,
+                timeout_s=5.0,
+                replan_steps=16,
+                log_path=Path(tmp) / "bridge.log",
+                adapter="atom",
+                instruction_levels="model_choice",
+                atom_recent_mode="explicit",
+            )
+            try:
+                self.assertIn("explicit_recent_v1", policy.metadata["capabilities"])
+                self.assertEqual(policy.metadata["recent_mode"], "explicit")
+                policy.reset(task_id="task", context_key="ctx-ik", memory="episode", episode_key="run/ep/1")
+                res = policy.infer(
+                    [ring_cap["path"], str(obs_path)],
+                    "rendered",
+                    None,
+                    task_levels=dict(global_task="Task.", sub_task=SUB, atom=dict(left=GRASP, right=None)),
+                )
+                self.assertEqual(server.errors, [])
+                self.assertEqual(res["sim_frame"], 100)
+                # Full 15 real Recent view frames from IK ring buffer instead of blind rec=0!
+                self.assertEqual(res["recent_frame_ids"], list(range(40, 100, 4)))
+                self.assertEqual(len(res["recent_frame_ids"]), 15)
+                obs = server.observations[-1]
+                self.assertEqual(obs["atom_memory_v1"]["recent_mode"], "explicit")
+                self.assertEqual([int(f["face_view"][0, 0, 0]) for f in obs["atom_memory_v1"]["recent"]],
+                                 list(range(40, 100, 4)))
+            finally:
+                policy.close()
+
+    def test_policy_capture_writer_add_head_bundles_ik_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = PolicyCaptureWriter(Path(tmp))
+            sample_imgs = images(2)
+            shape = sample_imgs["cam_head"].shape
+            for s in (92, 96):
+                writer.add_head(s, np.full(shape, s % 251, dtype=np.uint8))
+            raw = dict(
+                vision={c: dict(color=v) for c, v in sample_imgs.items()},
+                state=STATE,
+                instruction="Task.",
+            )
+            writer.add(100, raw)
+            cap = writer.write()
+            heads, imgs, st, sim_steps = load_capture(cap["path"])
+            self.assertEqual(sim_steps, [92, 96, 100])
+            self.assertEqual(len(heads), 3)
+            self.assertIsNotNone(imgs)
+            self.assertIsNotNone(st)
+
+    def test_omit_global_task_per_call_and_per_arm_described_wire_contract(self):
+        server = FakeAtomServer()
+        self.addCleanup(server.close)
+        client = XPolicyLabClient(server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        # Session defaults to global_task="send", but per-call omit_global_task=True overrides it!
+        session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", global_task="send")
+        session.reset(task_id="task", context_key="c0")
+        session.add_frames([_head(0)], [0])
+        atom_with_flags = dict(left=GRASP, right=None, left_described=True, right_described=False)
+        res = session.infer(
+            images(0),
+            STATE,
+            "rendered",
+            None,
+            dict(global_task="Overall episode task.", sub_task=SUB, atom=atom_with_flags, omit_global_task=True),
+        )
+        self.assertEqual(server.errors, [])
+        obs = server.observations[-1]
+        self.assertIs(obs["omit_global_task"], True)
+        self.assertEqual(obs["instruction"], "Overall episode task.")
+        self.assertEqual(obs["atom_task"], atom_with_flags)
+        self.assertIsNone(res["task_levels"]["l3"])
+        self.assertTrue(res["task_levels"]["global_task_omitted"])
+        # Validate atom_levels.wire / render with left_described/right_described
+        wired = atom_levels.wire(
+            "Overall episode task.",
+            dict(sub_task=SUB, left_arm_motion=GRASP, right_arm_motion=None, left_described=True, right_described=False),
+        )
+        self.assertEqual(wired["atom"], atom_with_flags)
+        self.assertEqual(
+            atom_levels.render(wired, omit_global_task=True).splitlines(),
+            [f"Sub Task: {SUB}", f"Atom Task: Left arm: {GRASP}"],
+        )
+        # chosen_task_levels rejects non-bool described flag.
+        with self.assertRaises(ValueError):
+            chosen_task_levels(dict(global_task="Task.", atom=dict(left=GRASP, right=None, left_described="yes")))
+
+
+class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
+    def test_per_call_omit_global_task_and_ik_ring_wired_in_harness(self):
+        captured_paths_count = []
+
+        class RecordingPolicy(LevelPolicy):
+            def infer(self, capture_paths, instruction, task_instruction=None, task_levels=None):
+                captured_paths_count.append(len(capture_paths))
+                return super().infer(capture_paths, instruction, task_instruction, task_levels)
+
+        policy = RecordingPolicy()
+        harness, robot = self.harness(
+            temporary(self),
+            policy,
+            wall_oss=dict(GRIP, replan_steps=16, atom_memory="episode", atom_global_task="send"),
+            robot_class=CameraRobot,
+        )
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor(["done"])
+        # Simulate IK head frames buffered before a mid-episode delegation at step 20.
+        robot.sim_step = 20
+        harness.observe()
+        for s in range(4, 20):
+            harness.record_ik_head_frame(s, _head(s))
+        response = self.delegate(
+            harness,
+            call="per-call-omit",
+            sub_task=SUB,
+            left_arm_motion=GRASP,
+            omit_global_task=True,
+            **ends("none"),
+        )
+        self.assertTrue(response.success, response.data)
+        # First infer call received BOTH the IK head ring capture AND the current policy_observation capture!
+        self.assertEqual(captured_paths_count[0], 2)
+        # Per-call omit_global_task=True omitted Global Task from rendered receipt & set flag on task_levels!
+        self.assertIs(policy.levels[0]["omit_global_task"], True)
+        receipt = response.data["receipt"]
+        self.assertFalse(receipt["instruction"].startswith("Global Task:"))
+        record = harness.store.read("policy_delegation_request", receipt["delegation_id"])
+        self.assertEqual(record["policy_task_levels"]["atom_global_task"], "omit")
+        # Default atom_l1_monitor_every_chunks=2 x replan_steps=16 = 32 steps before first supervisor check!
+        self.assertEqual(receipt["policy_steps_used"], 32)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -76,6 +76,8 @@ def measured_gripper_state(robot_state, side):
     raw_norm = gripper.get("measured_normalized")
     if isinstance(raw_norm, (int, float)) and not isinstance(raw_norm, bool):
         aperture = float(raw_norm)
+    elif isinstance(gripper.get("opening_m"), (int, float)) and not isinstance(gripper.get("opening_m"), bool):
+        aperture = float(gripper["opening_m"]) / ARX_MAX_OPENING_M
     else:
         pos = gripper.get("position_m")
         if isinstance(pos, (list, tuple)) and pos and all(
