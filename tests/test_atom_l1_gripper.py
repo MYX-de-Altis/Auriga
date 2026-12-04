@@ -427,7 +427,8 @@ class GripperRobot(CameraRobot):
 class LoopCheck(DelegationFixture):
     def call_policy(self, script, monitor=None, robot_class=CameraRobot, wall_oss=None, call="g1", **args):
         policy = GripperPolicy(script)
-        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(GRIP, **(wall_oss or {})),
+        harness, robot = self.harness(temporary(self), policy,
+                                      wall_oss=dict(GRIP, atom_l1_monitor_every_chunks=1, **(wall_oss or {})),
                                       robot_class=robot_class)
         from auriga.runtime.tools.builtins import create_registry
         harness.tool_registry = create_registry((), runtime=harness)

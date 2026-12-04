@@ -239,6 +239,8 @@ FIELD_HELP_L1 = {
     "right_arm_motion": ("The right arm's motion as one sentence, 1..300 characters, without naming the arm, e.g. 'Place "
                          "the <object> in the <place>.' or 'Hold the <object> steady above the <place>.' If only the left "
                          "arm has a motion, the right arm is told 'Keep still'. Give at least one of the two arm fields."),
+    "omit_global_task": ("Optional boolean. When true, the policy reads only your sub_task and arm motions without the "
+                         "episode's overall task instruction — use for out-of-order or custom intermediate steps."),
 }
 L1_FIELDS = ("sub_task", "left_arm_motion", "right_arm_motion")
 EXAMPLES_L1 = [dict(observation_id="obs_1", sub_task="<the step in progress>",
@@ -368,6 +370,7 @@ FIELD_HELP_L1_GRIPPER = {
                      "still') and left_arm_ends_on and right_arm_ends_on. The run switches to the next motion when "
                      "every arm stated close or open in the current one has made that change, or when the supervisor "
                      "judges the current motion done."),
+    "omit_global_task": FIELD_HELP_L1["omit_global_task"],
 }
 NEXT_MOTION_ITEM_HELP = {
     "left_arm_motion": "The left arm's motion in this item as one sentence, 1..300 characters, without naming the arm.",
@@ -387,17 +390,17 @@ EXAMPLES_L1_GRIPPER = [dict(observation_id="obs_1", sub_task="<the step in progr
 LEVEL_UPDATES_L1 = ("fixed", "gripper")
 
 
-def _render(template, steps, every, streak, fraction, every_l1=24):
+def _render(template, steps, every, streak, fraction, every_l1=32):
     return template.replace("{fraction}", str(int(round(fraction * 100)))).format(
         steps=steps, every=every, streak=streak, every_l1=every_l1)
 
 
-def tool_description(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode", updates="fixed"):
+def tool_description(steps=2000, every=64, streak=1, fraction=0.8, every_l1=32, memory="episode", updates="fixed"):
     return _render(POLICY + LEVELS[updates] + MEMORY[memory] + TASK_RULE + STOPPING + " "
                    + SUPERVISOR_TARGET[updates].rstrip(), steps, every, streak, fraction, every_l1)
 
 
-def developer_text(steps=2000, every=72, streak=1, fraction=0.8, every_l1=24, memory="episode", updates="fixed"):
+def developer_text(steps=2000, every=64, streak=1, fraction=0.8, every_l1=32, memory="episode", updates="fixed"):
     text = DEVELOPER.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{updates}", DEVELOPER_UPDATES[updates])
     return _render(text, steps, every, streak, fraction, every_l1)
 
@@ -436,7 +439,7 @@ def _l1_use(use):
     return use
 
 
-def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
+def tool_description_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="episode", global_task="send",
                         use="every", updates="fixed"):
     """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate);
     ``global_task``: wall_oss.atom_global_task; ``use``: wall_oss.atom_l1_use; ``updates``:
@@ -452,7 +455,7 @@ def tool_description_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="ep
                    steps, every, streak, fraction)
 
 
-def developer_text_l1(steps=2000, every=24, streak=1, fraction=0.8, memory="episode", global_task="send",
+def developer_text_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="episode", global_task="send",
                       use="every", updates="fixed"):
     gripper = _l1_gripper(updates)
     _l1_texts(global_task)
@@ -488,6 +491,7 @@ def adjust_schema_l1(schema, updates="fixed"):
     schema["properties"].pop("instruction", None)
     for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
+    schema["properties"]["omit_global_task"] = dict(type="boolean")
     schema["required"] = ["observation_id", "sub_task"]
     if _l1_gripper(updates):
         ends = ("left_arm_ends_on", "right_arm_ends_on")

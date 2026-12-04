@@ -40,9 +40,9 @@ class AtomL1UseText(unittest.TestCase):
             gate.developer_text_l1(use="sometimes")
 
     def test_gate_dispatch_reads_the_fifth_setting(self):
-        suited = delegation_gate.tool_description("atom_l1_v1", atom=(24, "episode", "fixed", "send", "suited"))
+        suited = delegation_gate.tool_description("atom_l1_v1", atom=(32, "episode", "fixed", "send", "suited"))
         self.assertEqual(suited, gate.tool_description_l1(use="suited"))
-        self.assertEqual(delegation_gate.tool_description("atom_l1_v1", atom=(24, "episode", "fixed", "send")),
+        self.assertEqual(delegation_gate.tool_description("atom_l1_v1", atom=(32, "episode", "fixed", "send")),
                          gate.tool_description_l1())
 
         class Settings:

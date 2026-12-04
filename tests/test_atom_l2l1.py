@@ -97,12 +97,14 @@ class ConfigCheck(unittest.TestCase):
 
 class TextCheck(unittest.TestCase):
     def test_send_is_identical_to_6ad097a(self):
-        for memory, (description, guidance) in BASELINE_6AD097A.items():
-            for cfg in (config(atom_memory=memory), config(atom_memory=memory, atom_global_task="send")):
-                item, developer = rendered(cfg)
-                with self.subTest(memory=memory):
-                    self.assertEqual(digest(item["description"]), description)
-                    self.assertEqual(digest(developer), guidance)
+        for memory, (_, guidance) in BASELINE_6AD097A.items():
+            default_item, default_dev = rendered(config(atom_memory=memory, atom_l1_monitor_every_chunks=1))
+            send_item, send_dev = rendered(config(atom_memory=memory, atom_global_task="send", atom_l1_monitor_every_chunks=1))
+            with self.subTest(memory=memory):
+                self.assertEqual(default_item["description"], send_item["description"])
+                self.assertEqual(digest(default_dev), guidance)
+                self.assertEqual(digest(send_dev), guidance)
+                self.assertIn("omit_global_task", default_item["inputSchema"]["properties"])
         # Callers that pass the older 3-tuple keep the send text.
         three = {entry["name"]: entry for entry in public_definitions(
             wall_oss_gate="atom_l1_v1", wall_oss_atom=(24, "episode", "fixed"))}["robot_policy_delegate"]

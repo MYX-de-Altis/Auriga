@@ -54,7 +54,7 @@ class ConfigCheck(unittest.TestCase):
         settings = Config.from_dict(dict(wall_oss=GATE)).wall_oss
         self.assertEqual((settings.gate, settings.instruction_levels, settings.atom_memory,
                           settings.atom_l1_monitor_every_chunks, settings.atom_level_updates),
-                         ("atom_levels_v1", "model_choice", "delegation", 1, "fixed"))
+                         ("atom_levels_v1", "model_choice", "delegation", 2, "fixed"))
         Config.from_dict(dict(wall_oss=dict(GATE, atom_memory="episode")))
         Config.from_dict(dict(wall_oss=dict(GATE, atom_level_updates="supervisor")))
         Config.from_dict(dict(wall_oss=dict(L3L2, atom_memory="episode")))
@@ -217,7 +217,8 @@ class RenderCheck(unittest.TestCase):
 class DelegationCheck(DelegationFixture):
     def run_levels(self, monitor=None, call="lv", wall_oss=None, **args):
         policy = LevelPolicy()
-        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(GATE, **(wall_oss or {})),
+        harness, robot = self.harness(temporary(self), policy,
+                                      wall_oss=dict(GATE, atom_l1_monitor_every_chunks=1, **(wall_oss or {})),
                                       robot_class=CameraRobot)
         # The fixture applies the gate after the Harness built its registry; rebuild it so the published schema (and
         # the argument validation) is the atom_levels_v1 one, as in a run configured from the start.

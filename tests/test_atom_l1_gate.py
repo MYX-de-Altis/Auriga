@@ -23,7 +23,7 @@ class ConfigCheck(unittest.TestCase):
     def test_combinations(self):
         settings = Config.from_dict(dict(wall_oss=L1)).wall_oss
         self.assertEqual((settings.gate, settings.instruction_levels, settings.atom_l1_monitor_every_chunks),
-                         ("atom_l1_v1", "model_choice", 1))
+                         ("atom_l1_v1", "model_choice", 2))
         Config.from_dict(dict(wall_oss=dict(L1, atom_memory="episode")))
         for bad in (dict(L1, instruction_levels="l3_l2"), dict(L1, instruction_levels="l3"), dict(L1, adapter="wallx"),
                     dict(L1, atom_level_updates="supervisor")):
@@ -106,7 +106,8 @@ class TextCheck(unittest.TestCase):
 class DelegationCheck(DelegationFixture):
     def run_l1(self, monitor=None, call="l1", **args):
         policy = LevelPolicy()
-        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(L1), robot_class=CameraRobot)
+        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(L1, atom_l1_monitor_every_chunks=1),
+                                      robot_class=CameraRobot)
         from auriga.runtime.tools.builtins import create_registry
         harness.tool_registry = create_registry((), runtime=harness)
         harness.delegate_monitor = monitor or FakeMonitor([])
@@ -133,7 +134,8 @@ class DelegationCheck(DelegationFixture):
 
     def test_omit_global_task_sends_the_same_levels_and_records_the_omission(self):
         policy = LevelPolicy()
-        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(L1, atom_global_task="omit"),
+        harness, robot = self.harness(temporary(self), policy,
+                                      wall_oss=dict(L1, atom_global_task="omit", atom_l1_monitor_every_chunks=1),
                                       robot_class=CameraRobot)
         from auriga.runtime.tools.builtins import create_registry
         harness.tool_registry = create_registry((), runtime=harness)

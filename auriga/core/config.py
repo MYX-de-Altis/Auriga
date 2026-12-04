@@ -751,8 +751,9 @@ class WallOssConfig(Section):
     # consecutive calls of one RoboDojo episode continue one Atom episode (atom_index increasing, earlier atom-start
     # head frames kept as long-term memory; see AtomSession in policy_workers/xpolicylab_ws_client.py).
     atom_memory: str = option('delegation', choices=('delegation', 'episode'))
-    # gate atom_levels_v1: supervisor cadence (chunks) of a call that sends an Atom Task (L1 describes one short motion).
-    atom_l1_monitor_every_chunks: int = option(1, minimum=1, maximum=16)
+    # gate atom_levels_v1 / atom_l1_v1: supervisor cadence (chunks) of a call that sends an Atom Task
+    # (default 2 chunks x 16 replan_steps = 32 steps = 1.28 s, matching macro-L1 duration).
+    atom_l1_monitor_every_chunks: int = option(2, minimum=1, maximum=16)
     # gate atom_levels_v1: 'fixed' = the actor's level texts stay fixed during a call; 'supervisor' = at its checks of a
     # call with a Sub Task and an Atom Task the supervisor may replace the Atom Task with the next motions (next_motion),
     # which starts a new Atom atom (runtime/policy/delegation.py).
@@ -775,6 +776,11 @@ class WallOssConfig(Section):
     # 'suited' = the actor works with its own tools and hands over the motions the policy is suited to (loose end
     # tolerance), keeping motions that need a fit or an alignment. The call format (all task levels) is the same.
     atom_l1_use: str = option('every', choices=('every', 'suited'))
+    # adapter 'atom': recent-frame wire mode ('auto' uses explicit_recent_v1 when advertised by hello_ack, 'explicit'
+    # requires explicit_recent_v1 and fails fast if absent, 'strict' forces legacy strict mode).
+    atom_recent_mode: str = option('auto', choices=('auto', 'explicit', 'strict'))
+    # adapter 'atom': explicitly opt in to legacy servers missing v2 hello_ack capabilities.
+    atom_allow_legacy_server: bool = False
 
 
 @dataclass(frozen=True)

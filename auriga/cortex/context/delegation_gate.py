@@ -106,7 +106,7 @@ def supervised(gate):
 
 
 def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1, call_fraction=0.8,
-                     atom=(24, "episode", "fixed", "send", "every")):
+                     atom=(32, "episode", "fixed", "send", "every")):
     """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory,
     wall_oss.atom_level_updates[, wall_oss.atom_global_task[, wall_oss.atom_l1_use]]); used by the Atom gates only."""
     if gate == "pickplace_v9":
@@ -196,7 +196,7 @@ def monitor_steps(settings):
 def atom_settings(settings):
     """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates,
     atom global task, atom l1 use) for the Atom gates."""
-    return (getattr(settings, "atom_l1_monitor_every_chunks", 1) * settings.replan_steps,
+    return (getattr(settings, "atom_l1_monitor_every_chunks", 2) * settings.replan_steps,
             getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"),
             getattr(settings, "atom_global_task", "send"), getattr(settings, "atom_l1_use", "every"))
 
