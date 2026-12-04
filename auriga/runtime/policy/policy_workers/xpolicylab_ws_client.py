@@ -126,6 +126,9 @@ class XPolicyLabClient:
         try:
             self.hello = self.request("hello", {})["payload"]
             self.server_instance_id = self.hello.get("server_instance_id")
+            self.capabilities = frozenset(str(c) for c in (self.hello.get("capabilities") or ()))
+            raw_meta = self.hello.get("policy_meta")
+            self.policy_meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
         except BaseException:
             self.close()
             raise
@@ -388,6 +391,7 @@ ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM = 15, 4, 10
 INSTRUCTION_LEVELS = ("l3", "l3_l2", "model_choice")
 ATOM_MEMORY = ("delegation", "episode")
 GLOBAL_TASK = ("send", "omit")
+ATOM_RECENT_MODES = ("auto", "explicit", "strict")
 
 
 def _same_text(a, b):
@@ -414,7 +418,11 @@ def atom_task_levels(instruction, task_instruction, levels):
 
 
 def chosen_task_levels(task_levels):
-    """model_choice: ``(L3 text, [L2 text] or [], {left, right} or None)`` from the gateway's ``task_levels``."""
+    """model_choice: ``(L3 text, [L2 text] or [], atom dict or None)`` from the gateway's ``task_levels``.
+
+    ``atom`` requires ``left`` and ``right`` (str or None) and accepts optional boolean ``left_described`` /
+    ``right_described`` flags forwarded verbatim in ``observation["atom_task"]``.
+    """
     if not isinstance(task_levels, dict):
         raise ValueError("model_choice_requires_task_levels")
     global_task, sub_task, atom = task_levels.get("global_task"), task_levels.get("sub_task"), task_levels.get("atom")
@@ -423,10 +431,20 @@ def chosen_task_levels(task_levels):
     if sub_task is not None and (not isinstance(sub_task, str) or not sub_task.strip()):
         raise ValueError("invalid_sub_task")
     if atom is not None:
-        if (not isinstance(atom, dict) or set(atom) != {"left", "right"}
-                or any(v is not None and (not isinstance(v, str) or not v.strip()) for v in atom.values())):
+        allowed = {"left", "right", "left_described", "right_described"}
+        if (not isinstance(atom, dict) or not {"left", "right"} <= set(atom) or not set(atom) <= allowed):
             raise ValueError("invalid_atom_task")
-        atom = {"left": atom["left"], "right": atom["right"]}
+        for side in ("left", "right"):
+            v = atom[side]
+            if v is not None and (not isinstance(v, str) or not v.strip()):
+                raise ValueError("invalid_atom_task")
+        out_atom = {"left": atom["left"], "right": atom["right"]}
+        for flag in ("left_described", "right_described"):
+            if flag in atom:
+                if type(atom[flag]) is not bool:
+                    raise ValueError("invalid_atom_task")
+                out_atom[flag] = atom[flag]
+        atom = out_atom
     return global_task.strip(), ([sub_task.strip()] if sub_task else []), atom
 
 
@@ -458,19 +476,47 @@ class AtomSession:
       0..10 long-term frames independently (``atom_dataset``), so both cases are inside its distribution.
     """
 
-    def __init__(self, client, *, replan_steps=24, instruction_levels="l3_l2", global_task="send"):
+    def __init__(self, client, *, replan_steps=16, instruction_levels="l3_l2", global_task="send",
+                 recent_mode="auto", allow_legacy_server=False):
         if type(replan_steps) is not int or not 1 <= replan_steps <= MAX_ADVANCE:
             raise ValueError("replan_steps_must_be_1_to_48")
         if instruction_levels not in INSTRUCTION_LEVELS:
             raise ValueError("unsupported_instruction_levels:" + str(instruction_levels))
         if global_task not in GLOBAL_TASK or (global_task == "omit" and instruction_levels != "model_choice"):
             raise ValueError("atom_global_task_omit_requires_instruction_levels_model_choice:" + str(global_task))
+        if recent_mode not in ATOM_RECENT_MODES:
+            raise ValueError("unsupported_atom_recent_mode:" + str(recent_mode))
         self.client, self.replan_steps, self.instruction_levels = client, replan_steps, instruction_levels
+        hello = getattr(client, "hello", None)
+        self._has_hello = isinstance(hello, dict)
+        raw_caps = getattr(client, "capabilities", None)
+        if raw_caps is None and self._has_hello:
+            raw_caps = hello.get("capabilities")
+        self.server_capabilities = frozenset(str(c) for c in (raw_caps or ()))
+        raw_meta = getattr(client, "policy_meta", None)
+        if raw_meta is None and self._has_hello:
+            raw_meta = hello.get("policy_meta")
+        self.policy_meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+        self.recent_mode_requested = recent_mode
+        self.allow_legacy_server = bool(allow_legacy_server)
+        if self._has_hello and not self.allow_legacy_server:
+            if global_task == "omit" and "omit_global_task" not in self.server_capabilities:
+                raise ValueError("policy_server_missing_capability:omit_global_task")
+            if recent_mode == "explicit" and "explicit_recent_v1" not in self.server_capabilities:
+                raise ValueError("policy_server_missing_capability:explicit_recent_v1")
+        if recent_mode == "explicit":
+            self.effective_recent_mode = "explicit"
+        elif recent_mode == "strict":
+            self.effective_recent_mode = "strict"
+        else:
+            self.effective_recent_mode = "explicit" if "explicit_recent_v1" in self.server_capabilities else "strict"
         # 'omit': the request still carries the native text as its instruction (the server rejects an empty one) and
         # adds omit_global_task, so the server leaves the Global Task line out of the model's prompt.
         self.omit_global_task = global_task == "omit"
         self.task_id, self.episode_key, self.memory_mode, self.inferences = None, None, "delegation", 0
-        self.short_term, self.stride, self.capacity = ATOM_SHORT_TERM, ATOM_STRIDE, ATOM_LONG_TERM
+        self.short_term = int(self.policy_meta.get("short_term", ATOM_SHORT_TERM))
+        self.stride = int(self.policy_meta.get("stride", ATOM_STRIDE))
+        self.capacity = int(self.policy_meta.get("capacity", ATOM_LONG_TERM))
         self._fresh()
 
     def _fresh(self):
@@ -499,25 +545,56 @@ class AtomSession:
                 and self.clock >= 0)
         if not keep:
             self._fresh()
-            self.short_term, self.stride = ATOM_SHORT_TERM, ATOM_STRIDE
+            self.short_term = int(self.policy_meta.get("short_term", ATOM_SHORT_TERM))
+            self.stride = int(self.policy_meta.get("stride", ATOM_STRIDE))
+            self.capacity = int(self.policy_meta.get("capacity", ATOM_LONG_TERM))
         self.task_id, self.episode_key, self.memory_mode, self.inferences = task_id, episode_key, memory, 0
         self.new_call, self.atom_key, self.continued, self.call_frames = True, None, bool(keep), 0
 
-    def add_frames(self, heads, sim_steps=None):
-        """Head frames of consecutive executed steps; ``sim_steps`` (native step of each frame) when known."""
+    def add_frames(self, heads, sim_steps=None, *, history=False):
+        """Head frames of executed steps; ``sim_steps`` (native step of each frame) when known.
+
+        ``history=True`` marks head-only ring-buffer prefix captures (already-recorded steps <= ``self.last_sim`` are
+        skipped rather than treated as new executed frames).
+        """
         import numpy as np
 
         if self.task_id is None:
             raise RuntimeError("atom_session_not_reset")
         if sim_steps is not None and len(sim_steps) != len(heads):
             raise ValueError("capture_sim_steps_length_mismatch")
+        explicit = self.effective_recent_mode == "explicit"
         for index, image in enumerate(heads):
             image = np.asarray(image)
             if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
                 raise ValueError("frame_image_must_be_uint8_hwc3")
             step = None if sim_steps is None else int(sim_steps[index])
             first_of_continued_call = self.continued and self.call_frames == 0
+            if history and step is not None and self.last_sim is not None and step <= self.last_sim:
+                continue
             self.call_frames += 1
+            if explicit and step is not None:
+                if first_of_continued_call and self.last_sim is not None and step == self.last_sim:
+                    continue
+                if self.clock < 0:
+                    self.segment_start = step
+                    self.clock = step
+                elif step > self.clock:
+                    if step > self.clock + self.stride:
+                        # Real discontinuity (IK gap without intermediate ring frames): record hand-back frame
+                        # as an earlier atom start and begin a new contiguous segment at real step id.
+                        if self.atom_starts and self.atom_starts[-1] != self.clock:
+                            self.atom_starts.append(self.clock)
+                        self.segment_start = step
+                    self.clock = step
+                else:
+                    # Synthetic capture with relative/reset sim_steps (e.g. 0..N-1) within the same call.
+                    self.clock += 1
+                if self.segment_start is None:
+                    self.segment_start = self.clock
+                self.frames[self.clock] = np.ascontiguousarray(image).copy()
+                self.last_sim = step
+                continue
             if first_of_continued_call:
                 # Within a call the captures are consecutive executed steps; only where a continued call starts can
                 # the robot have moved without the policy. Compare native steps there (unknown counts as a jump).
@@ -544,10 +621,25 @@ class AtomSession:
     def plan(self):
         """``(sim_frame, recent [(id, clock)], long_term [(id, clock)], current (id, clock))`` for the next request."""
         now, start = self.clock, self.segment_start
+        current = self.atom_starts[-1]
+        if self.effective_recent_mode == "explicit":
+            # Explicit mode (explicit_recent_v1): real monotonic frame IDs, exact stride-spaced recent chain within
+            # the current contiguous segment, and full long-term capacity (up to self.capacity) without fake 4R+3
+            # renumbering or modulo-4 [M_j] vanishing.
+            recent = []
+            for k in range(1, self.short_term + 1):
+                candidate = now - self.stride * k
+                if candidate < start or candidate not in self.frames:
+                    break
+                recent.append(candidate)
+            recent.reverse()
+            boundary = recent[0] if recent else now
+            earlier = [c for c in self.atom_starts[:-1] if c < boundary]
+            shown = earlier[-self.capacity:]
+            return (now, [(c, c) for c in recent], [(c, c) for c in shown], (current, current))
         count = min(self.short_term, (now - start) // self.stride)
         recent = [now - self.stride * k for k in range(count, 0, -1)]
         boundary = recent[0] if recent else now
-        current = self.atom_starts[-1]
         earlier = [c for c in self.atom_starts[:-1] if c < boundary]
         if count == self.short_term or not earlier:
             # Clock numbers already satisfy the server: every frame now - stride*k >= 0 it demands is in the segment
@@ -574,7 +666,13 @@ class AtomSession:
         if self.task_id is None or self.clock < 0:
             raise RuntimeError("atom_infer_requires_recorded_frames")
         global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
-        if self.omit_global_task and not sub_tasks and atom is None:
+        per_call_omit = task_levels.get("omit_global_task") if isinstance(task_levels, dict) else None
+        if per_call_omit is not None and type(per_call_omit) is not bool:
+            raise ValueError("invalid_omit_global_task")
+        omit = self.omit_global_task if per_call_omit is None else per_call_omit
+        if omit and self._has_hello and not self.allow_legacy_server and "omit_global_task" not in self.server_capabilities:
+            raise ValueError("policy_server_missing_capability:omit_global_task")
+        if omit and not sub_tasks and atom is None:
             raise ValueError("atom_omit_global_task_requires_a_sub_task_or_atom_task")
         key = task_levels.get("atom_key") if isinstance(task_levels, dict) else None
         if self.new_call or (key is not None and key != self.atom_key):
@@ -588,6 +686,8 @@ class AtomSession:
         atoms = [{"sim_frame": i, "face_view": self.frames[c]} for i, c in long_term + [current]]
         memory = {"version": 1, "atom_index": self.atom_index, "atoms": atoms,
                   "recent": [{"sim_frame": i, "face_view": self.frames[c]} for i, c in recent]}
+        if self.effective_recent_mode == "explicit":
+            memory["recent_mode"] = "explicit"
         observation = {
             "vision": {camera: {"color": np.ascontiguousarray(images[camera], dtype=np.uint8)} for camera in POLICY_CAMERAS},
             "state": {key: np.asarray(state[key], dtype=np.float64).reshape(-1) for key in STATE_KEYS},
@@ -597,7 +697,7 @@ class AtomSession:
             observation["sub_tasks"] = list(sub_tasks)
         if atom is not None:
             observation["atom_task"] = dict(atom)
-        if self.omit_global_task:
+        if omit:
             observation["omit_global_task"] = True
         started = time.perf_counter()
         result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
@@ -620,24 +720,25 @@ class AtomSession:
         oldest = self.clock - count * stride
         self.frames = {c: image for c, image in self.frames.items() if c in keep or c > oldest}
         levels = dict(l3=global_task, l2=list(sub_tasks), l1=atom)
-        if self.omit_global_task:
+        if omit:
             # What the model read: no L3 (the native text travelled only as the request's instruction).
             levels.update(l3=None, global_task_omitted=True, instruction_sent=global_task)
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
                     long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
-                    task_levels=levels)
+                    recent_mode=self.effective_recent_mode, task_levels=levels)
 
 
 # --------------------------------------------------------------------------- stdio bridge
 def load_capture(path):
-    """Read one worker capture npz: head frames and the final three-camera RGB + EE state."""
+    """Read one worker capture npz: head frames and (for full captures) the final three-camera RGB + EE state."""
     import numpy as np
 
     with np.load(path, allow_pickle=False) as data:
         heads = list(data["head"])
-        images = {camera: data["final_" + camera] for camera in POLICY_CAMERAS}
-        state = {key: data["state_" + key] for key in STATE_KEYS}
+        has_final = ("final_" + POLICY_CAMERAS[0]) in data.files and ("state_" + STATE_KEYS[0]) in data.files
+        images = {camera: data["final_" + camera] for camera in POLICY_CAMERAS} if has_final else None
+        state = {key: data["state_" + key] for key in STATE_KEYS} if has_final else None
         sim_steps = [int(step) for step in data["sim_steps"]] if "sim_steps" in data.files else None
     return heads, images, state, sim_steps
 
@@ -653,8 +754,14 @@ def serve(session, client, lines, emit):
         elif operation == "infer":
             images = state = None
             for path in request["capture_paths"]:
-                heads, images, state, sim_steps = load_capture(path)
-                session.add_frames(heads, sim_steps)
+                heads, cap_images, cap_state, sim_steps = load_capture(path)
+                is_history = cap_images is None or cap_state is None
+                if isinstance(session, AtomSession):
+                    session.add_frames(heads, sim_steps, history=is_history)
+                else:
+                    session.add_frames(heads, sim_steps)
+                if not is_history:
+                    images, state = cap_images, cap_state
             if images is None:
                 raise ValueError("wallx_infer_requires_a_capture")
             emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"],
@@ -683,6 +790,11 @@ def main(argv=None):
                         help="atom adapter, model_choice only: 'omit' marks every infer request omit_global_task, so "
                              "the server leaves the Global Task (L3) out of the prompt; the native text is still sent "
                              "as the request's instruction")
+    parser.add_argument("--atom-recent-mode", choices=ATOM_RECENT_MODES, default="auto",
+                        help="atom adapter: 'explicit' requires explicit_recent_v1 capability, 'auto' uses explicit "
+                             "when advertised else strict, 'strict' forces legacy strict mode")
+    parser.add_argument("--allow-legacy-server", action="store_true", default=False,
+                        help="allow running against legacy servers missing v2 hello_ack capabilities")
     parser.add_argument("--stdio", action="store_true", required=True)
     args = parser.parse_args(argv)
     out = sys.stdout
@@ -698,8 +810,9 @@ def main(argv=None):
                                   timeout_s=args.timeout)
         if args.adapter == "atom":
             session = AtomSession(client, replan_steps=args.replan_steps, instruction_levels=args.instruction_levels,
-                                  global_task=args.atom_global_task)
-            extra = dict(instruction_levels=args.instruction_levels)
+                                  global_task=args.atom_global_task, recent_mode=args.atom_recent_mode,
+                                  allow_legacy_server=args.allow_legacy_server)
+            extra = dict(instruction_levels=args.instruction_levels, recent_mode=session.effective_recent_mode)
             if args.atom_global_task != "send":
                 extra["atom_global_task"] = args.atom_global_task
         else:
@@ -707,6 +820,8 @@ def main(argv=None):
             extra = {}
         emit(dict(status="ready", protocol="xpolicylab-ws", policy_adapter="Atom" if args.adapter == "atom" else "WallX",
                   server=client.hello.get("server"), server_instance_id=client.server_instance_id,
+                  capabilities=sorted(getattr(client, "capabilities", ())),
+                  policy_meta=dict(getattr(client, "policy_meta", {})),
                   replan_steps=args.replan_steps, **extra))
         serve(session, client, sys.stdin, emit)
     except Exception as error:

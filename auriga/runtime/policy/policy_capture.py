@@ -1,12 +1,15 @@
-"""Lifecycle of native policy-input captures written by the robot worker.
+"""Lifecycle of native policy-input captures written by the robot worker and lightweight IK head-frame ring buffer.
 
 A capture is an uncompressed npz in the worker's private run directory holding
-head-camera RGB of consecutive executed steps and the final three-camera RGB and
-end-effector state. It is an input of an external policy only: it never enters
-the Store, a receipt, or an actor/program projection, and it is deleted once the
-policy bridge has consumed it.
+head-camera RGB of consecutive executed steps and (for full captures) the final
+three-camera RGB and end-effector state. It is an input of an external policy
+only: it never enters the Store, a receipt, or an actor/program projection, and
+it is deleted once the policy bridge has consumed it.
 """
+from collections import deque
 from pathlib import Path
+import threading
+import uuid
 
 
 def capture_path(capture):
@@ -27,3 +30,80 @@ def discard_policy_capture(capture):
 def capture_summary(capture):
     """Observer-safe description without the private file path."""
     return {key: capture.get(key) for key in ("frames", "final_sim_step") if isinstance(capture, dict)}
+
+
+class HeadFrameRing:
+    """Lightweight thread-safe ring buffer of recent head-camera RGB frames across IK actions.
+
+    Retains up to ``maxlen`` (default 64, covering the 60-step Atom short-term window) strictly ordered
+    ``(sim_step, head_rgb)`` entries so mid-episode delegations have continuous ``Recent view`` frames
+    instead of starting blind with ``rec = 0``.
+    """
+
+    def __init__(self, maxlen=64):
+        if type(maxlen) is not int or maxlen < 1:
+            raise ValueError("head_frame_ring_maxlen_must_be_positive_int")
+        self.maxlen = maxlen
+        self._lock = threading.Lock()
+        self._frames = deque(maxlen=maxlen)
+
+    def clear(self):
+        with self._lock:
+            self._frames.clear()
+
+    def __len__(self):
+        with self._lock:
+            return len(self._frames)
+
+    def record(self, sim_step, image):
+        import numpy as np
+
+        if type(sim_step) is not int or sim_step < 0:
+            raise ValueError("sim_step_must_be_nonnegative_int")
+        arr = np.asarray(image)
+        if arr.dtype != np.uint8 or arr.ndim != 3 or arr.shape[2] not in (3, 4) or min(arr.shape[:2]) <= 0:
+            raise ValueError("head_frame_must_be_uint8_hwc3")
+        rgb = np.ascontiguousarray(arr[..., :3]).copy()
+        with self._lock:
+            if self._frames:
+                last_step = self._frames[-1][0]
+                if sim_step == last_step:
+                    self._frames[-1] = (sim_step, rgb)
+                    return
+                if sim_step < last_step:
+                    # Insert/update in sorted order if an older frame arrives.
+                    entries = [item for item in self._frames if item[0] != sim_step]
+                    entries.append((sim_step, rgb))
+                    entries.sort(key=lambda item: item[0])
+                    self._frames = deque(entries[-self.maxlen:], maxlen=self.maxlen)
+                    return
+            self._frames.append((sim_step, rgb))
+
+    def snapshot(self, *, before_sim_step=None, exclude_steps=()):
+        excluded = set(int(s) for s in exclude_steps)
+        with self._lock:
+            selected = [
+                (step, img)
+                for step, img in self._frames
+                if (before_sim_step is None or step < before_sim_step) and step not in excluded
+            ]
+        return [img for _, img in selected], [step for step, _ in selected]
+
+    def write_history_capture(self, directory, *, before_sim_step=None, exclude_steps=()):
+        """Persist buffered head frames as a private head-only capture npz; None when empty."""
+        heads, sim_steps = self.snapshot(before_sim_step=before_sim_step, exclude_steps=exclude_steps)
+        if not heads:
+            return None
+        import numpy as np
+
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"head-ring-{uuid.uuid4().hex}.npz"
+        np.savez(path, head=np.stack(heads), sim_steps=np.asarray(sim_steps, dtype=np.int64))
+        return dict(
+            path=str(path),
+            frames=len(heads),
+            sim_steps=list(sim_steps),
+            final_sim_step=sim_steps[-1],
+            head_only=True,
+        )

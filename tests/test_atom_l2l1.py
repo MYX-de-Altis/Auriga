@@ -181,7 +181,10 @@ class CommandLineCheck(unittest.TestCase):
 
     def test_argparse_reaches_the_session(self):
         class Client:
-            hello, server_instance_id = dict(server="stand-in"), "sid"
+            hello = dict(server="stand-in", capabilities=["omit_global_task", "explicit_recent_v1"], policy_meta={})
+            server_instance_id = "sid"
+            capabilities = frozenset(["omit_global_task", "explicit_recent_v1"])
+            policy_meta = {}
 
             def __init__(self, *args, **kwargs):
                 pass

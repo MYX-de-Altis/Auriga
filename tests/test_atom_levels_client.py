@@ -161,12 +161,13 @@ class AtomLevelsWireCheck(unittest.TestCase):
         self.assertNotIn("sub_tasks", obs[2])
         self.assertNotIn("atom_task", obs[2])
         self.assertEqual([o["atom_index"] for o in obs], [0, 0, 1])
-        # Third request: the two earlier atom starts (call start at step 10, hand-back at step 34) as long-term frames.
+        # Third request (explicit_recent_v1): real native frame IDs (10, 34, 90), zero fake 4R+3 renumbering!
         atoms = obs[2]["atom_memory_v1"]["atoms"]
-        self.assertEqual([a["sim_frame"] for a in atoms], [0, 1, 3])
+        self.assertEqual(obs[2]["atom_memory_v1"]["recent_mode"], "explicit")
+        self.assertEqual([a["sim_frame"] for a in atoms], [10, 34, 90])
         self.assertEqual([int(a["face_view"][0, 0, 0]) for a in atoms], [10, 34, 90])
-        self.assertEqual((obs[2]["sim_frame"], obs[2]["atom_memory_v1"]["recent"]), (3, []))
-        self.assertEqual((third["atom_index"], third["long_term_frames"], third["episode_continued"]), (1, [0, 24], True))
+        self.assertEqual((obs[2]["sim_frame"], obs[2]["atom_memory_v1"]["recent"]), (90, []))
+        self.assertEqual((third["atom_index"], third["long_term_frames"], third["episode_continued"]), (1, [10, 34], True))
         self.assertEqual(third["task_levels"], dict(l3=NATIVE, l2=[], l1=None))
 
     def test_stdio_bridge_forwards_memory_and_task_levels(self):
@@ -186,7 +187,7 @@ class AtomLevelsWireCheck(unittest.TestCase):
                              **{"state_" + k: v for k, v in STATE.items()})
                     result = policy.infer([path], "rendered", None, task_levels=LEVELS)
                 self.assertEqual((result["atom_index"], result["episode_continued"], result["long_term_frames"]),
-                                 (1, True, [0]))
+                                 (1, True, [5]))
                 self.assertEqual(server.errors, [])
                 self.assertEqual(server.observations[-1]["atom_task"]["left"], LEVELS["atom"]["left"])
             finally:

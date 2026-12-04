@@ -66,6 +66,16 @@ class PolicyCaptureWriter:
         self.directory = Path(directory)
         self.heads, self.sim_steps, self.final = [], [], None
 
+    def add_head(self, sim_step, head_rgb):
+        """Record a historical head-camera RGB frame (e.g. from the IK ring buffer) before the final step."""
+        import numpy as np
+
+        image = np.asarray(head_rgb)
+        if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] not in (3, 4):
+            raise ValueError("native_policy_camera_requires_uint8_hwc:cam_head")
+        self.heads.append(np.ascontiguousarray(image[..., :3]))
+        self.sim_steps.append(int(sim_step))
+
     def add(self, sim_step, raw):
         images, state, instruction = native_policy_frame(raw)
         self.heads.append(images["cam_head"])

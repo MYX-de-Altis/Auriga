@@ -105,18 +105,31 @@ def has_atom(levels):
 
 
 def wire(global_task, levels):
-    """What the policy client sends: L3 text, L2 text or None, L1 {left, right} (None = Keep still) or None."""
+    """What the policy client sends: L3 text, L2 text or None, L1 {left, right[, left_described, right_described]} or None."""
     if not isinstance(global_task, str) or not global_task.strip():
         raise ValueError("atom_requires_nonempty_global_task")
     atom = None
     if has_atom(levels):
         atom = {side: (None if _is_still(levels.get(f"{side}_arm_motion")) else levels.get(f"{side}_arm_motion"))
                 for side in ("left", "right")}
+        for flag in ("left_described", "right_described"):
+            if flag in levels and levels[flag] is not None:
+                if type(levels[flag]) is not bool:
+                    raise ValueError(f"invalid_{flag}: expected a boolean")
+                atom[flag] = levels[flag]
     return dict(global_task=global_task.strip(), sub_task=levels.get("sub_task"), atom=atom)
 
 
 def atom_line(atom):
-    return f"Left arm: {_clause(atom.get('left') or STILL)}; right arm: {_clause(atom.get('right') or STILL)}."
+    left_described = atom.get("left_described", True)
+    right_described = atom.get("right_described", True)
+    parts = []
+    if left_described:
+        parts.append(f"Left arm: {_clause(atom.get('left') or STILL)}")
+    if right_described:
+        prefix = "right arm" if parts else "Right arm"
+        parts.append(f"{prefix}: {_clause(atom.get('right') or STILL)}")
+    return "; ".join(parts) + "." if parts else ""
 
 
 def render(wired, omit_global_task=False):

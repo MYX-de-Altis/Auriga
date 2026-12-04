@@ -111,6 +111,9 @@ class RoboDojoAdapter:
         self.goals = {"left": 1.0, "right": 1.0}
         self.last_dispatched_goals = dict(self.goals)
         self.control_step, self.dispatch_log = 0, None
+        from collections import deque
+        # Lightweight 64-frame head-camera ring buffer across non-VLA IK tool actions for Atom Recent view continuity.
+        self._ik_head_ring = deque(maxlen=64)
         # Controller budget counters are also available on a real deployment.
         # Snapshot the configured public limit; never use task score/success.
         self.native_action_budget_limit = int(self.env.step_lim)
@@ -549,7 +552,24 @@ class RoboDojoAdapter:
         self.goals = {"left": float(self.np.clip(row[6], 0, 1)), "right": float(self.np.clip(row[13], 0, 1))}
         self.last_dispatched_goals = dict(self.goals)
         self.evaluator_actions = int(self.env.take_action_cnt[0])
+        self._record_ik_head_frame()
         return True
+
+    def _record_ik_head_frame(self):
+        """Capture lightweight cam_head RGB into the 64-step IK ring buffer (never fails an action)."""
+        try:
+            step = int(self.control_step)
+            if self._ik_head_ring and self._ik_head_ring[-1][0] == step:
+                return
+            raw = self.native_policy_observation()
+            color = ((raw.get("vision") or {}).get("cam_head") or {}).get("color")
+            if color is None:
+                return
+            arr = self.np.asarray(color)
+            if arr.dtype == self.np.uint8 and arr.ndim == 3 and arr.shape[2] in (3, 4):
+                self._ik_head_ring.append((step, self.np.ascontiguousarray(arr[..., :3]).copy()))
+        except Exception:
+            pass
 
     def _native_ee_action(self, row):
         """Dispatch one policy-authored EE row through RoboDojo's native EE interface.
@@ -593,10 +613,14 @@ class RoboDojoAdapter:
         return self.obs.get_obs([0])[0]
 
     def policy_observation(self):
-        """Read-only capture of an external policy's inputs at the current step."""
+        """Read-only capture of an external policy's inputs at the current step (plus recent IK head frames)."""
         from auriga.robot.motion.ee_chunk_motion import PolicyCaptureWriter
         writer = PolicyCaptureWriter(self.directory / "policy_captures")
-        writer.add(self.control_step, self.native_policy_observation())
+        current_step = int(self.control_step)
+        for buffered_step, head_rgb in getattr(self, "_ik_head_ring", ()):
+            if buffered_step < current_step:
+                writer.add_head(buffered_step, head_rgb)
+        writer.add(current_step, self.native_policy_observation())
         return dict(writer.write(), step_domain="adapter_control_step", physics_advanced=False)
 
     def _hold(self):

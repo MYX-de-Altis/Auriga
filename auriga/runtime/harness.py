@@ -18,7 +18,7 @@ from ..robot.backends.process import NativeEpisodeEnded
 from ..cortex.context.task_planning import TaskPlanning, decision_reminder_text
 from ..cortex.agents.base import read_agent_identity
 from ..core.action_validation import NATIVE_POLICY_ACTION_TYPES
-from .policy.policy_capture import discard_policy_capture
+from .policy.policy_capture import HeadFrameRing, discard_policy_capture
 from ..perception.scene.store import SceneStore
 from ..robot.model.geometry import GeometryTools
 from ..core.observation_policy import LEGACY_ACTOR_PROFILE, require_actor_observation, actor_robot_state, reject_privileged, has_calibration, allows_depth
@@ -209,6 +209,8 @@ class Harness:
         self.delegate_policy = None
         # Camera supervisor of a delegation (gate pickplace_v9); created lazily from wall_oss.monitor_* unless injected.
         self.delegate_monitor = None
+        # Lightweight 64-frame head-camera ring buffer across IK actions for Atom Recent view continuity.
+        self.ik_head_ring = HeadFrameRing(maxlen=64)
         self.visual_reviewer = None
         self.latest = None
         self.home_check = (HomePoseCheck(store)
@@ -405,6 +407,8 @@ class Harness:
         self.scene.import_observation(bundle)
         if make_current:
             self.latest = bundle
+            if (self.config.features.wall_oss or self.delegate_policy is not None) and type(raw.get("sim_step")) is int:
+                self._record_head_from_observation(raw)
             # During motion a progress frame can precede the final robot state.
             # Only an explicit terminal capture below makes it usable again.
             if self.home_check is not None and not self.active_action:
@@ -479,6 +483,8 @@ class Harness:
             previous=dict(self.identity)
             self.identity.update(episode_id=new_id("ep"),env_generation=self.identity["env_generation"]+1)
             self.latest=None
+            if getattr(self, "ik_head_ring", None) is not None:
+                self.ik_head_ring.clear()
             if self.home_check is not None:
                 self.home_check.invalidate_current("environment_reset")
             self.episode_done.clear()
@@ -1360,6 +1366,29 @@ class Harness:
                 actions=prediction["actions"][:prefix], timeout_s=request["timeout_s"], policy_input=request,
                 policy_provenance=dict(prediction_ref=provenance, prefix=prefix))
             return self.execute(action, correlation)
+
+    def record_ik_head_frame(self, sim_step, head_rgb):
+        """Record a head-camera RGB frame into the lightweight 64-step IK ring buffer."""
+        if getattr(self, "ik_head_ring", None) is None:
+            self.ik_head_ring = HeadFrameRing(maxlen=64)
+        self.ik_head_ring.record(int(sim_step), head_rgb)
+
+    def _record_head_from_observation(self, raw):
+        """Best-effort extraction of cam_head RGB from a raw observation into ``ik_head_ring``."""
+        try:
+            step = raw.get("sim_step")
+            if type(step) is not int or step < 0:
+                return
+            for camera in raw.get("cameras") or ():
+                if camera.get("camera_id") == "cam_head":
+                    from PIL import Image
+                    import numpy as np
+                    with Image.open(camera_path(camera)) as img:
+                        rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
+                    self.record_ik_head_frame(step, rgb)
+                    return
+        except Exception:
+            pass
 
     def policy_observation(self):
         """Native inputs of an external policy at the current, unmoved step.

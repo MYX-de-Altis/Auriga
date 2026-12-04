@@ -135,9 +135,18 @@ class FakeAtomServer(FakeWallXServer):
 
     XPolicyLab v1 envelope with ``infer`` -> ``infer_result`` (payload ``observation``), stateless server, and the
     request checks of ``AtomMemoryRoboDojoPolicy.memory_for``: ``atom_memory_v1.version`` 1, integer ``sim_frame`` /
-    ``atom_index``, every short-term frame ``now - 4k`` (k = 1..15, frame 0 on) present, a new atom starting at
-    ``now`` when ``atom_index`` changes. Returns the full 32-step chunk plus the frames to send back.
+    ``atom_index``, both ``strict`` (every ``now - 4k`` from 0) and ``explicit`` (``explicit_recent_v1``: strictly
+    increasing ``recent`` < ``now``, <= ``short_term``, exact ``stride`` diffs, ``now - recent[-1] == stride`` when
+    non-empty, monotonic ``atoms`` <= ``now``) modes, plus ``omit_global_task`` and ``left_described``/``right_described``.
     """
+
+    def __init__(self, *, chunk=32, replan=16, fault=None, delay_s=0.0,
+                 capabilities=("omit_global_task", "explicit_recent_v1"), policy_meta=None):
+        self.capabilities = tuple(capabilities)
+        self.policy_meta = dict(policy_meta) if policy_meta is not None else dict(
+            replan_steps=replan, action_horizon=chunk, short_term=ATOM_SHORT_TERM, stride=ATOM_STRIDE,
+            capacity=10, refiner_enabled=False, pose_fp64=True, pin_gripper_unit_range=True)
+        super().__init__(chunk=chunk, replan=replan, fault=fault, delay_s=delay_s)
 
     def _handle(self, websocket):
         for raw in websocket:
@@ -146,7 +155,9 @@ class FakeAtomServer(FakeWallXServer):
             kind = frame["message_type"]
             try:
                 if kind == "hello":
-                    reply = self._reply(frame, "hello_ack", dict(ok=True, server="wall_x", capabilities=[]))
+                    reply = self._reply(frame, "hello_ack", dict(
+                        ok=True, server="wall_x", capabilities=list(self.capabilities),
+                        policy_meta=dict(self.policy_meta)))
                 elif kind == "reset":
                     reply = self._reply(frame, "reset_result", dict(ok=True, result=dict(
                         version=1, atom_index=None, atoms=[], recent=[])))
@@ -170,6 +181,13 @@ class FakeAtomServer(FakeWallXServer):
             image = obs["vision"][camera]["color"]
             assert isinstance(image, np.ndarray) and image.dtype == np.uint8 and image.ndim == 3, camera
         assert isinstance(obs["instruction"], str) and obs["instruction"].strip()
+        if obs.get("omit_global_task"):
+            assert obs.get("sub_tasks") or obs.get("atom_task") is not None, "omit_global_task requires sub_task or atom_task"
+        if obs.get("atom_task") is not None:
+            atom_task = obs["atom_task"]
+            for flag in ("left_described", "right_described"):
+                if flag in atom_task:
+                    assert type(atom_task[flag]) is bool, f"{flag} must be bool"
         raw = obs["atom_memory_v1"]
         assert raw["version"] == 1, "atom_memory_v1.version must equal 1"
         now, atom_index = obs["sim_frame"], obs["atom_index"]
@@ -179,11 +197,28 @@ class FakeAtomServer(FakeWallXServer):
         atoms = [item["sim_frame"] for item in raw["atoms"]]
         if atom_index != raw.get("atom_index"):
             atoms.append(now)
-        wanted = [now - ATOM_STRIDE * k for k in range(ATOM_SHORT_TERM, 0, -1) if now - ATOM_STRIDE * k >= 0]
-        sent = {item["sim_frame"] for item in raw["recent"]}
-        missing = [i for i in wanted if i not in sent]
-        assert not missing, f"atom_memory_v1.recent lacks frames {missing}"
-        boundary = wanted[0] if wanted else now
+        recent_mode = raw.get("recent_mode", "strict")
+        assert recent_mode in ("strict", "explicit"), f"unsupported recent_mode: {recent_mode}"
+        if recent_mode == "explicit":
+            recent_ids = [item["sim_frame"] for item in raw["recent"]]
+            assert len(recent_ids) <= ATOM_SHORT_TERM, "explicit recent exceeds short_term"
+            for i in range(len(recent_ids)):
+                assert recent_ids[i] < now, f"explicit recent frame {recent_ids[i]} >= now {now}"
+                if i > 0:
+                    assert recent_ids[i] - recent_ids[i - 1] == ATOM_STRIDE, f"explicit recent non-stride diff: {recent_ids}"
+            if recent_ids:
+                assert now - recent_ids[-1] == ATOM_STRIDE, f"explicit recent tail {recent_ids[-1]} not stride from {now}"
+            for i in range(len(atoms)):
+                assert atoms[i] <= now, f"explicit atom frame {atoms[i]} > now {now}"
+                if i > 0:
+                    assert atoms[i] > atoms[i - 1], f"explicit atoms not strictly monotonic: {atoms}"
+            boundary = recent_ids[0] if recent_ids else now
+        else:
+            wanted = [now - ATOM_STRIDE * k for k in range(ATOM_SHORT_TERM, 0, -1) if now - ATOM_STRIDE * k >= 0]
+            sent = {item["sim_frame"] for item in raw["recent"]}
+            missing = [i for i in wanted if i not in sent]
+            assert not missing, f"atom_memory_v1.recent lacks frames {missing}"
+            boundary = wanted[0] if wanted else now
         keep = [f for f in atoms[:-1] if f < boundary][-10:]
         pose = np.asarray(obs["state"]["left_ee_pose"], dtype=np.float64)
         actions = []

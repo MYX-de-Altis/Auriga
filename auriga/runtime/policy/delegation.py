@@ -399,7 +399,18 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             stop = _stop_from_bridge(error)
         if stop is None:
             try:
-                pending = [harness.policy_observation()]
+                obs_capture = harness.policy_observation()
+                pending = []
+                if atom and getattr(harness, "ik_head_ring", None) is not None and len(harness.ik_head_ring) > 0:
+                    ring_dir = capture_path(obs_capture).parent
+                    ring_capture = harness.ik_head_ring.write_history_capture(
+                        ring_dir,
+                        before_sim_step=obs_capture.get("final_sim_step"),
+                        exclude_steps=obs_capture.get("sim_steps") or (),
+                    )
+                    if ring_capture is not None:
+                        pending.append(ring_capture)
+                pending.append(obs_capture)
             except Exception as error:
                 stop = ("policy_input_unavailable", str(error)[:500])
         while stop is None:
