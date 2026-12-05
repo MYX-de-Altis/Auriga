@@ -4,6 +4,37 @@ Atom 团队好，我们正在一起确定供 Atom 和 Auriga 使用的置信度�
 
 **当前先确定预测器框架。** 第 1–3 节列出当前只读 token 方案使用的接口，供双方讨论。框架定稿后，我们再与 Atom 团队约定首批数据的内容和格式。用约定的数据训练出 Judge 权重后，双方再联调在线评分。
 
+## 当前方案的数据流
+
+实线表示一次 Atom 决策的在线评分，虚线表示离线 Monte Carlo（MC）训练。两条路径使用同一个 Judge。图中的阈值 τ 在 Auriga 启用接管时生效。
+
+```mermaid
+flowchart TB
+    obs["三视角 RGB、本体状态<br/>完整 L3 指令、当前记忆"] --> atom["冻结的 Atom 生成候选动作块"]
+
+    subgraph judge["只读 Judge"]
+        token["共享的可学习 token j0"] --> layers["逐层读取原生 KV 与 token 自身的 KV<br/>冻结的动作专家投影 + token 专用 LoRA"]
+        layers -->|"最终 token 特征"| readout["拼接特征，送入读出 MLP"]
+        readout --> z["本次候选的标量 logit z"]
+    end
+
+    atom -->|"最终动作计算的 full-attention 层 KV<br/>及采样时间条件"| layers
+    atom -->|"按时间顺序展平的最终归一化动作块"| readout
+    budget["整局剩余原生控制步数 b"] -->|"log(1+b)"| readout
+
+    z --> q["在线概率 q_l3 = sigmoid(z)"]
+    q -->|"q_l3 ≥ τ"| run["Harness 执行约定前缀<br/>若继续委托，用新观测重规划"]
+    q -->|"q_l3 < τ"| handback["该候选执行 0 行<br/>结束当前委托，交回 Auriga"]
+
+    subgraph mc["离线 MC 训练"]
+        outcome["纯 Atom 整局的正式结果<br/>成功 y=1，失败 y=0"] -.-> loss["对每个已执行决策<br/>计算 BCEWithLogits(z, y)"]
+        loss -.-> update["更新 j0、各层 LoRA 和读出头"]
+    end
+    z -.-> loss
+```
+
+Atom 侧的 KV、采样时间条件和最终动作块来自**同一次推理**；启用 Refiner 时，取最终候选及其对应的最后一次计算。Runner 用 `(episode_id, index)` 将候选与实际执行回执关联。训练时，同一局中每个已执行决策各有自己的 `z`，共用该局的终局标签 `y`。
+
 ## 1. 当前方案的策略接口
 
 | 当前实现使用的资料 | 内容 |
