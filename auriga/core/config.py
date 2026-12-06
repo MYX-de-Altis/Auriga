@@ -781,7 +781,7 @@ class WallOssConfig(Section):
     atom_recent_mode: str = option('auto', choices=('auto', 'explicit', 'strict'))
     # adapter 'atom': explicitly opt in to legacy servers missing v2 hello_ack capabilities.
     atom_allow_legacy_server: bool = False
-    # Optional minimum probability of Atom completing the native L3 autonomously.
+    # Optional minimum probability of Atom completing the delegated L2 subtask autonomously.
     # None disables judging; 0 requests scores without rejecting any scored candidate.
     atom_mc_min_probability: float | None = option(minimum=0, maximum=1)
 

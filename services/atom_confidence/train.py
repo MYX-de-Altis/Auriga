@@ -1,4 +1,4 @@
-"""Train a read-only judgment token on terminal outcomes of autonomous Atom L3 rollouts."""
+"""Train a read-only judgment token on terminal outcomes of individual Atom L2 attempts."""
 from __future__ import annotations
 
 import argparse
@@ -6,6 +6,7 @@ import json
 import math
 import random
 from pathlib import Path
+from typing import NamedTuple
 
 import torch
 from torch.nn import functional as F
@@ -13,31 +14,55 @@ from torch.nn import functional as F
 from .judge import MCJudge, load_expert
 
 
+class Decision(NamedTuple):
+    path: Path
+    episode_id: str
+    subtask_id: str
+    subtask: str
+    index: int
+    success: bool
+
+
 def read_manifest(path, policy_id):
-    """JSONL, one complete formally scored episode per line, one split per underlying scene/seed."""
+    """One scored L2 attempt per line. Keep the parent episode and case in one split."""
     splits = {"train": [], "val": []}
-    seen, groups, paths = set(), {}, set()
+    attempts, groups, episodes, paths, decision_ids = set(), {}, {}, set(), set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         row = json.loads(line)
         ep, group, split = row["episode_id"], row["case_id"], row["split"]
-        if not all(isinstance(key, str) and key for key in (ep, group)) or ep in seen:
-            raise ValueError("duplicate or invalid episode/case identity")
-        if split not in splits or groups.setdefault(group, split) != split:
+        sid, prompt = row.get("subtask_id"), row.get("subtask")
+        if not all(isinstance(key, str) and key.strip() for key in (ep, group, sid, prompt)):
+            raise ValueError("L2 manifest requires episode_id, case_id, subtask_id and subtask text")
+        if (ep, sid) in attempts:
+            raise ValueError(f"{ep}/{sid}: duplicate L2 attempt")
+        if (split not in splits or groups.setdefault(group, split) != split
+                or episodes.setdefault(ep, group) != group):
             raise ValueError(f"invalid split or case leakage: {group}")
-        seen.add(ep)
+        attempts.add((ep, sid))
         if (row["policy_id"] != policy_id or row["controller"] != "atom_only"
-                or row["scored_episode"] is not True or type(row["task_success"]) is not bool):
-            raise ValueError(f"{ep}: need a scored, uninterrupted rollout of the specified frozen policy")
+                or row.get("scored_subtask") is not True or type(row.get("subtask_success")) is not bool):
+            raise ValueError(f"{ep}/{sid}: need a confirmed pure-Atom L2 outcome")
         if not isinstance(row["decisions"], list) or not row["decisions"]:
             raise ValueError(f"{ep}: no executed decisions")
-        for idx, filename in enumerate(row["decisions"]):
-            file = (path.parent / filename).resolve()
+        last = -1
+        for decision in row["decisions"]:
+            if not isinstance(decision, dict):
+                raise ValueError("L2 decisions require an episode-wide index and record path")
+            idx = decision.get("index")
+            if type(idx) is not int or idx <= last or (ep, idx) in decision_ids:
+                raise ValueError(f"{ep}/{sid}: invalid or reused decision index")
+            record = decision.get("record")
+            if not isinstance(record, str) or not record.strip():
+                raise ValueError(f"{ep}/{sid}: missing decision record path")
+            file = (path.parent / record).resolve()
             if file in paths or not file.is_file():
                 raise ValueError(f"{ep}: reused or missing capture: {file}")
+            last = idx
+            decision_ids.add((ep, idx))
             paths.add(file)
-            splits[split].append((file, ep, idx, row["task_success"]))
+            splits[split].append(Decision(file, ep, sid, prompt, idx, row["subtask_success"]))
     for split, decisions in splits.items():
         if not decisions:
             raise ValueError(f"empty {split} split")
@@ -45,26 +70,27 @@ def read_manifest(path, policy_id):
 
 
 def read_sample(entry):
-    file, ep, idx, _ = entry
-    sample = torch.load(file, map_location="cpu", weights_only=True)
-    if (sample.get("format"), sample["episode_id"], sample["index"]) != ("atom-decision-v1", ep, idx):
-        raise ValueError(f"capture identity/order mismatch: {file}")
+    sample = torch.load(entry.path, map_location="cpu", weights_only=True)
+    identity = tuple(sample.get(k) for k in ("format", "episode_id", "subtask_id", "subtask", "index"))
+    expected = ("atom-l2-decision-v1", entry.episode_id, entry.subtask_id, entry.subtask, entry.index)
+    if identity != expected:
+        raise ValueError(f"L2 capture identity/prompt/order mismatch: {entry.path}")
     return sample
 
 
 @torch.no_grad()
 def validate(model, expert, entries):
-    sums, episodes = [0.0, 0.0], {}
+    sums, attempts = [0.0, 0.0], {}
     for entry in entries:
         logit = model(expert, read_sample(entry))
-        target = float(entry[-1])
+        target = float(entry.success)
         prob = logit.sigmoid().item()
         sums[0] += F.binary_cross_entropy_with_logits(logit, logit.new_tensor(target)).item()
         sums[1] += (prob - target) ** 2
-        episodes.setdefault(entry[1], []).append((prob, target))
-    # Weight each episode equally in calibration, then bin decisions by predicted probability.
+        attempts.setdefault((entry.episode_id, entry.subtask_id), []).append((prob, target))
+    # Each L2 attempt has equal weight across calibration bins.
     bins = [[0., 0.] for _ in range(10)]
-    for decisions in episodes.values():
+    for decisions in attempts.values():
         for prob, target in decisions:
             if not math.isfinite(prob):
                 raise ValueError("non-finite validation prediction")
@@ -72,9 +98,9 @@ def validate(model, expert, entries):
             cell[0] += prob / len(decisions)
             cell[1] += target / len(decisions)
     return dict(val_bce=sums[0] / len(entries), val_brier=sums[1] / len(entries),
-                val_episode_weighted_ece=sum(abs(p-y) for p, y in bins) / len(episodes),
-                val_decisions=len(entries), val_episodes=len(episodes),
-                val_successful_episodes=sum(decisions[0][1] == 1 for decisions in episodes.values()))
+                val_subtask_weighted_ece=sum(abs(p-y) for p, y in bins) / len(attempts),
+                val_decisions=len(entries), val_subtasks=len(attempts),
+                val_successful_subtasks=sum(decisions[0][1] == 1 for decisions in attempts.values()))
 
 
 def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, alpha, seed):
@@ -99,7 +125,7 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
             # A capture can be large. Accumulate the same mean BCE without padding KV across episodes.
             for entry in batch:
                 logit = judge(expert, read_sample(entry))
-                loss = F.binary_cross_entropy_with_logits(logit, logit.new_tensor(float(entry[-1])))
+                loss = F.binary_cross_entropy_with_logits(logit, logit.new_tensor(float(entry.success)))
                 (loss / len(batch)).backward()
             torch.nn.utils.clip_grad_norm_(judge.parameters(), 1., error_if_nonfinite=True)
             optimizer.step()
@@ -107,7 +133,7 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
         print(json.dumps(dict(epoch=epoch, **metrics)), flush=True)
         if metrics["val_bce"] < best:
             best = metrics["val_bce"]
-            checkpoint = dict(format="atom-l3-mc-v1", policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
+            checkpoint = dict(format="atom-l2-mc-v1", policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
                               refiner=expert["refiner"], config=judge.config, state=judge.state_dict(),
                               epoch=epoch, metrics=metrics, seed=seed)
             tmp = out / "best.pt.tmp"

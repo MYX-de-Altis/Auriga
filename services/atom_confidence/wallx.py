@@ -52,13 +52,18 @@ _active = ContextVar("atom_mc_decision", default=None)
 
 
 @contextmanager
-def capture_decision(expert, remaining_steps):
-    """Wrap exactly one single-observation infer call in its own request context."""
+def capture_decision(expert, remaining_steps, observation):
+    """Wrap one inference on the supplied L2-only observation."""
     if _active.get() is not None:
         raise RuntimeError("nested Atom decision capture")
     if type(remaining_steps) is not int or remaining_steps < 1:
         raise ValueError("a positive native step budget is required")
-    state = dict(expert=expert, remaining_steps=remaining_steps)
+    subtask = observation.get("instruction")
+    if (not isinstance(subtask, str) or not subtask.strip()
+            or observation.get("sub_tasks") != [subtask] or observation.get("omit_global_task") is not True
+            or observation.get("atom_task") is not None):
+        raise ValueError("L2 capture requires the current subtask as the only task prompt")
+    state = dict(expert=expert, remaining_steps=remaining_steps, subtask=subtask)
     token = _active.set(state)
     try:
         yield state
@@ -117,7 +122,7 @@ def finish_candidate(candidate):
         kv.append((keys, values))
     state["sample"] = dict(policy_id=expert["policy_id"], layer_ids=expert["layer_ids"], refiner=expert["refiner"],
                            condition=state.pop("condition"), kv=kv, candidate=candidate.detach()[0],
-                           remaining_steps=state["remaining_steps"])
+                           remaining_steps=state["remaining_steps"], subtask=state["subtask"])
 
 
 @torch.inference_mode()
@@ -131,26 +136,29 @@ def score_response(response, judge, expert, capture):
     q = logit.sigmoid().item()
     if not 0 <= q <= 1:
         raise ValueError("non-finite Atom MC probability")
-    return {**response, "q_l3": q}
+    return {**response, "q_l2": q}
 
 
 def infer_with_judge(infer, observation, judge, expert):
     """Wrap the service's single-observation Atom callable after loading model and judge once."""
-    if "atom_mc_v1" not in observation:
+    if "atom_mc_v1" in observation:
+        raise ValueError("legacy L3 judge request; send an atom_l2_mc_v1 request with a current L2")
+    if "atom_l2_mc_v1" not in observation:
         return infer(observation)
     request = dict(observation)
-    context = request.pop("atom_mc_v1")
-    with capture_decision(expert, context["remaining_steps"]) as capture:
+    context = request.pop("atom_l2_mc_v1")
+    with capture_decision(expert, context["remaining_steps"], request) as capture:
         response = infer(request)
     return score_response(response, judge, expert, capture)
 
 
-def write_decision(path, capture, *, episode_id, index):
-    """Persist a complete pre-execution decision before its episode outcome is known."""
-    if not isinstance(episode_id, str) or not episode_id or type(index) is not int or index < 0:
-        raise ValueError("invalid episode/decision identity")
+def write_decision(path, capture, *, episode_id, subtask_id, index):
+    """Persist a decision for one L2 attempt, at an episode-wide decision index."""
+    if (not all(isinstance(k, str) and k.strip() for k in (episode_id, subtask_id))
+            or type(index) is not int or index < 0):
+        raise ValueError("invalid episode/subtask/decision identity")
     sample = capture["sample"]
-    record = dict(sample, format="atom-decision-v1", episode_id=episode_id, index=index,
+    record = dict(sample, format="atom-l2-decision-v1", episode_id=episode_id, subtask_id=subtask_id, index=index,
                   candidate=sample["candidate"].cpu(), condition=sample["condition"].cpu(),
                   kv=[(k.cpu(), v.cpu()) for k, v in sample["kv"]])
     path = Path(path)
