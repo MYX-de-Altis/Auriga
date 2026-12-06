@@ -456,9 +456,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 else:
                     prediction = policy.infer(paths, public["instruction"])
                 if threshold is not None:
-                    q = prediction.get("q_l3")
+                    q = prediction.get("q_l2")
                     if type(q) not in (int, float) or not 0 <= q <= 1:
-                        raise ValueError("missing_or_invalid_atom_q_l3")
+                        raise ValueError("missing_or_invalid_atom_q_l2")
             except Exception as error:
                 stop = _stop_from_bridge(error)
                 break
@@ -472,9 +472,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
             if threshold is not None and q < threshold:
                 inferences.append(dict(index=index, sim_frame=prediction.get("sim_frame"),
-                                       chunk_length=prediction.get("chunk_length"), q_l3=q, executed_rows=0))
+                                       chunk_length=prediction.get("chunk_length"), q_l2=q, executed_rows=0))
                 final_observation = harness.latest["observation_id"]
-                stop = ("atom_low_confidence", f"Atom L3 probability {q} below {threshold}")
+                stop = ("atom_low_confidence", f"Atom L2 probability {q} below {threshold}")
                 break
             limit = min(replan, remaining)
             rows = prediction["actions"][:limit]

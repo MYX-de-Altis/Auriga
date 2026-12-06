@@ -115,7 +115,7 @@ def load_expert(path, device, *, expected_policy_id=None):
 
 def load_judge(path, expert, device):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if (checkpoint.get("format") != "atom-l3-mc-v1" or checkpoint["policy_id"] != expert["policy_id"]
+    if (checkpoint.get("format") != "atom-l2-mc-v1" or checkpoint["policy_id"] != expert["policy_id"]
             or checkpoint["layer_ids"] != expert["layer_ids"] or checkpoint["refiner"] != expert["refiner"]):
         raise ValueError("judge checkpoint does not match the frozen expert")
     judge = MCJudge(expert, **checkpoint["config"])

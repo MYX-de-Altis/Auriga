@@ -665,11 +665,29 @@ class AtomSession:
 
         if self.task_id is None or self.clock < 0:
             raise RuntimeError("atom_infer_requires_recorded_frames")
-        global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
         per_call_omit = task_levels.get("omit_global_task") if isinstance(task_levels, dict) else None
         if per_call_omit is not None and type(per_call_omit) is not bool:
             raise ValueError("invalid_omit_global_task")
         omit = self.omit_global_task if per_call_omit is None else per_call_omit
+        if mc_remaining_steps is None:
+            global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
+        else:
+            if type(mc_remaining_steps) is not int or mc_remaining_steps <= 0:
+                raise ValueError("invalid_mc_native_budget")
+            # The judge reads the same KV as the candidate. Give that forward
+            # exactly the current Sub Task, including in the required wire text.
+            subtask = None
+            if self.instruction_levels == "model_choice" and isinstance(task_levels, dict):
+                if task_levels.get("atom") is not None:
+                    raise ValueError("atom_l2_mc_requires_l2_only_prompt")
+                subtask = task_levels.get("sub_task")
+            elif self.instruction_levels == "l3_l2":
+                _, subtasks = atom_task_levels(instruction, task_instruction, self.instruction_levels)
+                if subtasks:
+                    subtask = subtasks[0]
+            if not isinstance(subtask, str) or not subtask.strip():
+                raise ValueError("atom_l2_mc_requires_current_subtask")
+            global_task, sub_tasks, atom, omit = subtask.strip(), [subtask.strip()], None, True
         if omit and self._has_hello and not self.allow_legacy_server and "omit_global_task" not in self.server_capabilities:
             raise ValueError("policy_server_missing_capability:omit_global_task")
         if omit and not sub_tasks and atom is None:
@@ -700,11 +718,7 @@ class AtomSession:
         if omit:
             observation["omit_global_task"] = True
         if mc_remaining_steps is not None:
-            if type(mc_remaining_steps) is not int or mc_remaining_steps <= 0:
-                raise ValueError("invalid_mc_native_budget")
-            if omit or not task_instruction or global_task.strip() != task_instruction.strip():
-                raise ValueError("atom_mc_requires_visible_native_l3")
-            observation["atom_mc_v1"] = {"remaining_steps": mc_remaining_steps}
+            observation["atom_l2_mc_v1"] = {"remaining_steps": mc_remaining_steps}
         started = time.perf_counter()
         result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
         elapsed = time.perf_counter() - started
@@ -720,10 +734,10 @@ class AtomSession:
         rows = validate_actions(result.get("actions"), minimum=self.replan_steps)
         mc_score = {}
         if mc_remaining_steps is not None:
-            q = result.get("q_l3")
+            q = result.get("q_l2")
             if type(q) not in (int, float) or not 0 <= q <= 1:
-                raise ValueError("missing_or_invalid_atom_q_l3")
-            mc_score["q_l3"] = float(q)
+                raise ValueError("missing_or_invalid_atom_q_l2")
+            mc_score["q_l2"] = float(q)
         self.short_term, self.stride = count, stride
         self.inferences += 1
         # Keep what a later request (clock > now) can still show: the latest atom starts and the recent window.
@@ -733,7 +747,7 @@ class AtomSession:
         self.frames = {c: image for c, image in self.frames.items() if c in keep or c > oldest}
         levels = dict(l3=global_task, l2=list(sub_tasks), l1=atom)
         if omit:
-            # What the model read: no L3 (the native text travelled only as the request's instruction).
+            # The server omits the Global Task line from the model's prompt.
             levels.update(l3=None, global_task_omitted=True, instruction_sent=global_task)
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,

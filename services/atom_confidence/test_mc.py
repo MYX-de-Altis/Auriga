@@ -15,6 +15,9 @@ from .train import read_manifest, train
 from .wallx import (begin_pass, capture_decision, export_expert, finish_candidate, infer_with_judge,
                     observe_kv, write_decision)
 
+L2 = "Place the red apple in the basket."
+OBS = dict(instruction=L2, sub_tasks=[L2], omit_global_task=True)
+SCORE_REQUEST = {**OBS, "atom_l2_mc_v1": {"remaining_steps": 15}}
 
 def layer_fixture():
     def norm(size):
@@ -41,7 +44,7 @@ class MCJudgeTests(unittest.TestCase):
         self.judge = MCJudge(self.expert, [2, 3], rank=2)
 
     def infer(self, obs):
-        self.assertNotIn("atom_mc_v1", obs)
+        self.assertNotIn("atom_l2_mc_v1", obs)
         for scale in (2, 1):
             begin_pass(torch.ones(1, 3), torch.tensor([[1, 0, 1]]))
             observe_kv(self.attn, self.keys * scale, self.keys * scale)
@@ -49,8 +52,8 @@ class MCJudgeTests(unittest.TestCase):
         return {"actions": self.candidate}
 
     def test_trainable_token_and_read_only_last_pass(self):
-        with capture_decision(self.expert, 15) as cap:
-            self.infer({})
+        with capture_decision(self.expert, 15, OBS) as cap:
+            self.infer(OBS)
         sample = cap["sample"]
         torch.testing.assert_close(sample["kv"][0][0], self.keys[0, :, [0, 2]])
         self.judge(self.expert, sample).backward()
@@ -60,13 +63,13 @@ class MCJudgeTests(unittest.TestCase):
         self.assertIsNone(self.keys.grad)
         self.assertIsNone(self.attn.q_proj_action.weight.grad)
         bare = infer_with_judge(self.infer, {}, self.judge, self.expert)
-        scored = infer_with_judge(self.infer, {"atom_mc_v1": {"remaining_steps": 15}}, self.judge, self.expert)
+        scored = infer_with_judge(self.infer, SCORE_REQUEST, self.judge, self.expert)
         self.assertIs(scored["actions"], bare["actions"])
-        self.assertAlmostEqual(scored["q_l3"], self.judge(self.expert, sample).sigmoid().item(), places=7)
-        self.assertNotIn("q_l3", bare)
+        self.assertAlmostEqual(scored["q_l2"], self.judge(self.expert, sample).sigmoid().item(), places=7)
+        self.assertNotIn("q_l2", bare)
 
     def test_scoring_rejects_nonfinite_logits_before_sigmoid(self):
-        request = {"atom_mc_v1": {"remaining_steps": 15}}
+        request = SCORE_REQUEST
         for value in (float("inf"), float("-inf"), float("nan")):
             with self.subTest(logit=value):
                 judge = Mock(return_value=torch.tensor(value))
@@ -77,14 +80,22 @@ class MCJudgeTests(unittest.TestCase):
             with self.subTest(logit=value):
                 judge = Mock(return_value=torch.tensor(value))
                 result = infer_with_judge(self.infer, request, judge, self.expert)
-                self.assertEqual(result["q_l3"], probability)
+                self.assertEqual(result["q_l2"], probability)
 
     def test_rejects_missing_capture_and_mismatched_refiner(self):
         with self.assertRaisesRegex(ValueError, "no complete"):
-            infer_with_judge(lambda _: {}, {"atom_mc_v1": {"remaining_steps": 1}}, self.judge, self.expert)
-        with capture_decision(dict(self.expert, refiner=True), 15):
+            infer_with_judge(lambda _: {}, SCORE_REQUEST, self.judge, self.expert)
+        with capture_decision(dict(self.expert, refiner=True), 15, OBS):
             with self.assertRaisesRegex(ValueError, "refiner"):
-                self.infer({})
+                self.infer(OBS)
+
+    def test_reject_legacy_request_and_mixed_prompts_before_forward(self):
+        infer = Mock()
+        for change in (dict(atom_mc_v1={}), dict(instruction="Finish the whole task"),
+                       dict(sub_tasks=[]), dict(atom_task={"left": "hold"}), dict(omit_global_task=False)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                infer_with_judge(infer, {**SCORE_REQUEST, **change}, self.judge, self.expert)
+        infer.assert_not_called()
 
     def test_mc_fit_reload_split_and_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,15 +105,16 @@ class MCJudgeTests(unittest.TestCase):
             rows = []
             for i in range(4):
                 ep = f"ep-{i}"
-                with capture_decision(self.expert, i + 1) as cap:
-                    self.infer({})
+                with capture_decision(self.expert, i + 1, OBS) as cap:
+                    self.infer(OBS)
                 file = root / (ep + ".pt")
-                write_decision(file, cap, episode_id=ep, index=0)
+                write_decision(file, cap, episode_id=ep, subtask_id="s1", index=0)
                 with self.assertRaises(FileExistsError):
-                    write_decision(file, cap, episode_id=ep, index=0)
+                    write_decision(file, cap, episode_id=ep, subtask_id="s1", index=0)
                 rows.append(dict(episode_id=ep, case_id=ep, split="train" if i < 2 else "val",
-                                 policy_id=self.expert["policy_id"], controller="atom_only", scored_episode=True,
-                                 task_success=bool(i % 2), decisions=[file.name]))
+                                 policy_id=self.expert["policy_id"], controller="atom_only", subtask_id="s1",
+                                 subtask=L2, scored_subtask=True, subtask_success=bool(i % 2),
+                                 decisions=[dict(index=0, record=file.name)]))
             manifest = root / "episodes.jsonl"
             def save(records):
                 manifest.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
@@ -113,7 +125,12 @@ class MCJudgeTests(unittest.TestCase):
             loaded = load_judge(checkpoint, expert, "cpu")
             self.assertTrue(0 < loaded(expert, cap["sample"]).sigmoid().item() < 1)
             self.assertEqual(torch.load(checkpoint, weights_only=True)["metrics"]["val_decisions"], 2)
-            for change in (dict(case_id="ep-0"), dict(controller="auriga"), dict(scored_episode=False)):
+            blob = torch.load(checkpoint, weights_only=True)
+            blob["format"] = "atom-l3-mc-v1"
+            torch.save(blob, root / "old.pt")
+            with self.assertRaises(ValueError):
+                load_judge(root / "old.pt", expert, "cpu")
+            for change in (dict(case_id="ep-0"), dict(controller="auriga"), dict(scored_subtask=False)):
                 invalid = deepcopy(rows)
                 invalid[2].update(change)
                 save(invalid)

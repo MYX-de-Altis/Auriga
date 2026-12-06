@@ -1,6 +1,6 @@
-# Atom 的 L3 Monte Carlo Judge
+# Atom 的 L2 Monte Carlo Judge
 
-每个 Atom 决策点生成一个 `q_l3`。它估计在当前剩余步数内，执行这次候选动作块约定的前缀、随后持续使用同一 Atom 策略，最终完成原始 L3 任务的概率。该数值只对训练数据所用的 checkpoint、指令与记忆格式、Refiner、动作后处理、执行前缀和任务时限有解释力。
+每个 Atom 决策点生成一个 `q_l2`。它估计在当前剩余步数内，执行这次候选动作块约定的前缀、随后持续使用同一 Atom 策略，完成当前 L2 子任务的概率。该数值只对训练数据所用的 checkpoint、指令与记忆格式、Refiner、动作后处理、执行前缀和任务时限有解释力。
 
 ## Review 路径
 
@@ -8,14 +8,14 @@
 | --- | --- |
 | [judge.py](judge.py) | 一个可学习向量 `j0`，每个 full-attention 动作层的 token 专用 LoRA、成功读出头。优化器只持有 Judge 参数。 |
 | [wallx.py](wallx.py) 与 [采样器补丁](wallx-cached-sampler.patch) | 从已加载的动作专家导出冻结权重，从同一次推理取得最后一次动作计算的可见 KV、时间条件、最终归一化动作块。 |
-| [train.py](train.py) | 将纯 Atom 整局的正式成败用作每个已执行决策的 MC 标签，用 `BCEWithLogits` 优化一个 logit。 |
+| [train.py](train.py) | 将纯 Atom 本次 L2 执行的正式成败用作每个已执行决策的 MC 标签，用 `BCEWithLogits` 优化一个 logit。 |
 | [客户端](../../auriga/runtime/policy/policy_workers/xpolicylab_ws_client.py) 与 [委托循环](../../auriga/runtime/policy/delegation.py) | 传递正式剩余 native steps 和概率，低于阈值时结束当前委托并将控制权交回 Auriga。 |
 
 ### 模型输入和输出
 
-- 上下文来自 Atom 本身收到的可见 L3 指令、相机、本体与因果记忆。Judge 读取它们和当前候选动作在冻结动作专家中产生的 KV。每层输入形状为 `[KV heads, 有效 token 数, head_dim]`，键已经过原生 RoPE，padding 在记录时去除。
+- 上下文来自 Atom 本身收到的当前 L2 原文、相机、本体与因果记忆。Judge 读取它们和当前候选动作在冻结动作专家中产生的 KV。每层输入形状为 `[KV heads, 有效 token 数, head_dim]`，键已经过原生 RoPE，padding 在记录时去除。
 - `j0` 在各个 full-attention 层读取 KV 与自身的 KV。用原动作专家的 Q/K/V/O 和门控 MLP 权重，加上专属 LoRA 增量。冻结网络的动作 token 看不到 `j0`。读出头同时接收最终归一化动作 `[horizon, action_dim]` 和 `log1p(剩余 native steps)`。
-- 每个输入对应一个 logit。服务端做一次 sigmoid，返回浮点 `q_l3`。训练集和验证集按任务实例分组，验证输出 decision BCE、Brier 和按 episode 等权的 10-bin ECE。最优 checkpoint 按验证 BCE 选择。
+- 每个输入对应一个 logit。服务端做一次 sigmoid，返回浮点 `q_l2`。训练集和验证集按任务实例分组，验证输出 decision BCE、Brier 和按 L2 实例等权的 10-bin ECE。最优 checkpoint 按验证 BCE 选择。
 
 ### 当前支持的模型路径
 
@@ -34,16 +34,17 @@ from atom_confidence.wallx import capture_decision, export_expert, write_decisio
 expert = export_expert(vla.model.language_model.layers, policy_id=policy_id, refiner=use_refiner)
 torch.save(expert, frozen_expert_path)
 # 在纯 Atom runner 的单次决策中，remaining_steps 取整局剩余的原生控制步数。
-with capture_decision(expert, remaining_steps) as capture:
+observation = dict(observation, instruction=subtask, sub_tasks=[subtask], omit_global_task=True)
+with capture_decision(expert, remaining_steps, observation) as capture:
     response = atom_infer(observation)
-# 将本记录和实际执行的候选关联。episode 结束后只索引有效并执行的决策。
-write_decision(decision_path, capture, episode_id=episode_id, index=decision_index)
+# 将本记录和实际执行的候选关联。L2 结果确定后只索引本次 L2 中已执行的决策。
+write_decision(decision_path, capture, episode_id=episode_id, subtask_id=subtask_id, index=decision_index)
 ```
 
-只在 episode 有正式 L3 结果后发布清单。每行一个 episode，`decisions` 按执行顺序从索引 0 开始，路径相对于清单。`case_id` 对同一 task、variant、layout、seed 的重复尝试使用同一个值。验证日志列出成功 episode 数，可以核对两类结果的覆盖。截断后结局未知、发生人工或 Auriga 接管、候选未获执行的记录不能提供该 MC 标签。缓存包含每层 KV，磁盘配额应先按一条真实 episode 的实际大小估算。
+只在一次 L2 执行有正式结果后将其列入训练清单。每行一个 L2 实例；决策索引在父 episode 内唯一，按本次 L2 的执行顺序列出，路径相对于清单。`case_id` 对同一 task、variant、layout、seed 的重复尝试使用同一个值。验证日志列出成功 L2 实例数，可以核对两类结果的覆盖。截断后结局未知、发生人工或 Auriga 接管、候选未获执行的记录不能提供该 MC 标签。缓存包含每层 KV，磁盘配额应先按一条真实 episode 的实际大小估算。
 
 ```json
-{"episode_id":"example-01","case_id":"taskA/variant0/layout2/seed17","split":"train","policy_id":"your-frozen-policy-protocol-id","controller":"atom_only","scored_episode":true,"task_success":true,"decisions":["example-01/0.pt","example-01/1.pt"]}
+{"episode_id":"example-01","case_id":"taskA/variant0/layout2/seed17","split":"train","policy_id":"your-frozen-policy-protocol-id","controller":"atom_only","subtask_id":"s1","subtask":"Place the red apple in the basket.","scored_subtask":true,"subtask_success":true,"decisions":[{"index":0,"record":"example-01/0.pt"},{"index":1,"record":"example-01/1.pt"}]}
 ```
 
 ## 训练与推理
@@ -56,7 +57,7 @@ python -m atom_confidence.train --manifest /data/episodes.jsonl --expert-file /d
     --out /runs/atom-mc-001 --device cuda --rank 16 --alpha 32 --batch-size 8 --epochs 5
 ```
 
-训练只产出 Judge 权重 `best.pt` 及其配置与验证指标。服务启动时加载 Judge 和同一策略的冻结导出。在服务器已有的**单观测推理处理函数**中，将原 `atom_infer(observation)` 调用替换为下例最后一行，保留原有锁、动作转换和回包，并透传 `q_l3`。该调用须包住实际执行模型 forward 的线程。
+旧 L3 Judge 权重与旧决策缓存不兼容；需要在 L2 prompt 下采集候选，并用本次 L2 的成败训练。训练只产出 Judge 权重 `best.pt` 及其配置与验证指标。服务启动时加载 Judge 和同一策略的冻结导出。在服务器已有的**单观测推理处理函数**中，将原 `atom_infer(observation)` 调用替换为下例最后一行，保留原有锁、动作转换和回包，并透传 `q_l2`。该调用须包住实际执行模型 forward 的线程。
 
 ```python
 from atom_confidence.judge import load_expert, load_judge
@@ -67,7 +68,7 @@ judge = load_judge(best_checkpoint_path, expert, "cuda")
 response = infer_with_judge(atom_infer, observation, judge, expert)
 ```
 
-Auriga 的 `wall_oss.adapter` 设为 `atom`。`wall_oss.atom_mc_min_probability` 默认为 `null`。设为 `0` 可以记录评分；部署接管时填入用独立验证数据选出的阈值。请求必须包含实际 L3 和已知整局剩余步数。有效 `q_l3` 大于等于阈值时继续原执行流程，低于阈值时返回 `atom_low_confidence`，该候选执行 0 行。启用后遇到缺分、非法概率或预算未知会返回 `policy_error`。这里接入的是 Auriga 现有委托循环；跨委托的恢复策略由现有 actor 决定。
+Auriga 的 `wall_oss.adapter` 设为 `atom`。`wall_oss.atom_mc_min_probability` 默认为 `null`。设为 `0` 可以记录评分；部署接管时填入用独立验证数据选出的阈值。评分请求使用 `atom_l2_mc_v1` 和已知整局剩余步数。客户端从委托或明确的 Sub Task 取得当前 L2，把原文写入 `instruction` 和单元素 `sub_tasks`，设置 `omit_global_task=true`。只有 L3、或同时下发 L1 动作时，评分请求报错。采集和部署使用相同的 L2 提示协议及对应 policy_id。有效 `q_l2` 大于等于阈值时继续原执行流程，低于阈值时返回 `atom_low_confidence`，该候选执行 0 行。启用后遇到缺分、非法概率或预算未知会返回 `policy_error`。这里接入的是 Auriga 现有委托循环；跨委托的恢复策略由现有 actor 决定。
 
 ## 回归验证
 

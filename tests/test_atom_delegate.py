@@ -32,7 +32,7 @@ class AtomDelegationCheck(DelegationFixture):
 
             def infer(self, *args, mc_remaining_steps):
                 self.remaining = getattr(self, "remaining", []) + [mc_remaining_steps]
-                return dict(super().infer(*args), q_l3=next(self.scores))
+                return dict(super().infer(*args), q_l2=next(self.scores))
 
         policy = ScoredPolicy()
         harness, robot = self.harness(temporary(self), policy, wall_oss=dict(
