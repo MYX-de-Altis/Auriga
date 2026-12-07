@@ -11,8 +11,8 @@ import torch
 from torch import nn
 
 from .judge import MCJudge, load_expert, load_judge
-from .train import read_manifest, train
-from .wallx import (begin_pass, capture_decision, export_expert, finish_candidate, infer_with_judge,
+from .train import read_manifest, train, validate
+from .wallx import (begin_pass, capture_decision, export_expert, export_policy_expert, finish_candidate, infer_policy, infer_with_judge,
                     observe_kv, write_decision)
 
 L2 = "Place the red apple in the basket."
@@ -92,10 +92,32 @@ class MCJudgeTests(unittest.TestCase):
     def test_reject_legacy_request_and_mixed_prompts_before_forward(self):
         infer = Mock()
         for change in (dict(atom_mc_v1={}), dict(instruction="Finish the whole task"),
-                       dict(sub_tasks=[]), dict(atom_task={"left": "hold"}), dict(omit_global_task=False)):
+                       dict(sub_tasks=[]), dict(atom_task={"left": "hold"}),
+                       dict(atom_task_sequence=[{"left": "hold"}]), dict(omit_global_task=False)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 infer_with_judge(infer, {**SCORE_REQUEST, **change}, self.judge, self.expert)
         infer.assert_not_called()
+
+    def test_native_policy_entry_and_unsupported_rtc(self):
+        layers = [SimpleNamespace(layer_type="linear_attention"), self.layer]
+        model = SimpleNamespace(language_model=SimpleNamespace(layers=layers))
+        wrapper = SimpleNamespace(model_type="qwen3_5", model=SimpleNamespace(training=False, model=model))
+        policy = Mock(model=wrapper)
+        policy.server_capabilities.return_value = ("omit_global_task",)
+        policy.policy_meta.return_value = {"refiner_enabled": False}
+        frozen = export_policy_expert(policy, policy_id=self.expert["policy_id"])
+        torch.testing.assert_close(frozen["blocks"][0]["q.weight"], self.expert["blocks"][0]["q.weight"])
+        policy.get_action.side_effect = lambda: self.infer(OBS)
+        with capture_decision(frozen, 15, OBS) as capture:
+            result = infer_policy(policy, OBS)
+        self.assertIs(result["actions"], self.candidate)
+        self.assertEqual(capture["sample"]["subtask"], L2)
+        policy.update_obs.assert_called_once_with(OBS)
+        with capture_decision(frozen, 15, OBS), self.assertRaisesRegex(ValueError, "RTC"):
+            begin_pass(torch.ones(1, 3), None, rtc=True)
+        policy.server_capabilities.return_value = ()
+        with self.assertRaisesRegex(ValueError, "L2-only"):
+            export_policy_expert(policy, policy_id="policy")
 
     def test_mc_fit_reload_split_and_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +141,9 @@ class MCJudgeTests(unittest.TestCase):
             def save(records):
                 manifest.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
             save(rows)
+            with self.assertRaisesRegex(ValueError, "non-finite validation logit"):
+                validate(Mock(return_value=torch.tensor(float("inf"))), self.expert,
+                         read_manifest(manifest, self.expert["policy_id"])["val"])
             checkpoint = train(manifest=manifest, expert_file=base, out=root / "run", device="cpu",
                                epochs=1, batch_size=2, lr=.01, rank=2, alpha=4., seed=0)
             expert = load_expert(base, "cpu")

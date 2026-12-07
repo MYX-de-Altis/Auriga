@@ -42,7 +42,7 @@ Atom 侧的 KV、采样时间条件和最终动作块来自**同一次推理**�
 | 冻结专家 `frozen_expert.pt` | 从**已加载目标 checkpoint** 的模型导出。当前格式为 `atom-full-attention-v1`，顶层字段为 `format, policy_id, refiner, layer_ids, blocks`。按原顺序导出最终动作计算使用的各个 full-attention 层。每层包括动作 Q/K/V/O、MLP 的 gate-up/down、Q/K norm 及其 epsilon、动作层前后条件归一化的投影及 epsilon、`head_dim`。保留模块实际存在的 bias。启用 Refiner 时取最后一次计算使用的 Refiner 权重。整批轨迹共用这一份文件。 |
 | 策略说明 | `policy_id` 对应一组固定的 checkpoint、源码 commit、模型类和采样入口、Refiner 开关、采样配置、指令与历史记忆配置、动作归一化和后处理版本、重规划及执行前缀规则。指令配置记录当前 L2 原文的来源。评分请求只把这一条指令送入 Atom。策略或执行协议变化时，用新的 `policy_id` 标记。 |
 
-现有导出函数为 Auriga 的 `services/atom_confidence/wallx.py::export_expert(layers, policy_id=..., refiner=...)`，采集补丁为同目录的 `wallx-cached-sampler.patch`。参考路径是 Wall-X Qwen3.5 MoT 的单观测 cached sampler，commit 为 `70009767`。框架评审时，双方可对照实际服务的模型类、采样入口和 Refiner，确定适合读取候选动作特征的位置。采用下面的缓存格式时，完整 Atom checkpoint 可留在模型服务端。
+当前 Atom v2 的单观测 RoboDojo 服务已核对。加载目标 policy 后用 `export_policy_expert(policy, policy_id=...)` 导出。Auriga 提供 `python -m atom_confidence.install_atom_hooks /path/to/Atom` 检查采集点，加 `--apply` 安装。采集覆盖 cached 和普通 uncached flow，包含开启 Refiner 时的最后一次计算。团队可保留完整 checkpoint，仅交付冻结导出与样例。
 
 ## 2. 每次决策存一份模型记录，执行后补一条回执
 
@@ -79,6 +79,6 @@ Atom 侧的 KV、采样时间条件和最终动作块来自**同一次推理**�
 | **首包示例（若采用当前方案）**。一份冻结 Atom 专家导出和策略说明，一次带有明确结果的 L2 执行，其中有两个相邻的已执行决策及回执。 | **MC** 用该 L2 的 0/1 结果监督其已执行决策，检查 logits、BCE 和 Judge 梯度。若后续联调 **TD**，teacher 只读取同次 L2 的下一决策，在本 L2 结束处使用其结果。 |
 | **L2 的指令来源**。沿用已有实际请求或运行记录，将本次 L2 原文、下发方与首个决策对应。评分输入由该 L2 原文构成。 | Auriga 可以下发 L2；`controller="atom_only"` 指从收到这个 L2 到其结果确定，约定前缀和后续动作均由 Atom 独立执行。双方结合该段的指令记录与执行回执核对这一点。 |
 | **同一决策的一次动作对照**。任选首包中的一步，在同一观测、L2 指令、记忆、采样随机状态和配置下，各跑一次关闭和开启采集的推理。附两份客户端动作，或附形状、最大绝对差及所用数值容差。 | 核对只读采集保持原有动作。该对照可在模型服务端完成，两次结果仅用于比对，训练清单只索引实际执行的那次。 |
-| **跑完整训练入口时再补**。现有 MC 命令读取 `train` 和 `val`，各需至少一个不同的 `case_id`。首包若用作 train，再补一个独立 val 实例即可。若还要联调 cross-TD，再提供第二个独立的 train 实例，供两个训练折使用。 | MC 可走完训练、验证、保存和重载。我们负责把同一批缓存接入通用 TD 的 `AtomBackend`、转换清单并分折，用对折 teacher 检查 cross-TD。该适配尚待真实样例验证。首包验收关注字段、时序和梯度，概率校准留给后续独立评测集。 |
+| **跑完整训练入口时再补**。现有 MC 命令读取 `train` 和 `val`，各需至少一个不同的 `case_id`。首包若用作 train，再补一个独立 val 实例即可。若还要联调 cross-TD，再提供第二个独立的 train 实例，供两个训练折使用。 | MC 可走完训练、验证、保存和重载。本地 TD 入口可读取同一批缓存。请为每局给出正式 `step_limit`，训练实例附场景级 `fold`（1 或 2），供转换清单和验证对折 teacher。首包验收关注字段、时序和梯度，概率校准留给后续独立评测集。 |
 
 **Judge 训练完成后的在线联调。** 双方选同一次 L2 执行中的同一个候选，以 `(episode_id, index)` 关联其落盘记录、L2 实例、Atom `policy_id` 和 Judge 权重版本。在线端记录 Auriga 收到的 `q_l2`，我们用同一份权重和同一条决策记录离线重算 `q_l2`。双方按届时的推理精度约定容差，比对两个分数的绝对差。

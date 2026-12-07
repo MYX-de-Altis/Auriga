@@ -1,6 +1,7 @@
 """A single read-only judgment token on the full-attention layers of a Wall-X action expert."""
 from __future__ import annotations
 
+import hashlib
 import math
 
 import torch
@@ -101,7 +102,13 @@ class MCJudge(nn.Module):
 
 
 def load_expert(path, device, *, expected_policy_id=None):
-    expert = torch.load(path, map_location="cpu", weights_only=True)
+    with open(path, "rb") as source:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        source.seek(0)
+        expert = torch.load(source, map_location="cpu", weights_only=True)
+    expert["file_sha256"] = digest.hexdigest()
     if expert.get("format") != "atom-full-attention-v1":
         raise ValueError("unrecognized frozen expert export")
     if expected_policy_id is not None and expert["policy_id"] != expected_policy_id:
@@ -115,7 +122,11 @@ def load_expert(path, device, *, expected_policy_id=None):
 
 def load_judge(path, expert, device):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if (checkpoint.get("format") != "atom-l2-mc-v1" or checkpoint["policy_id"] != expert["policy_id"]
+    if (checkpoint.get("format") == "atom-l2-judge-ema-v1"
+            and (not expert.get("file_sha256") or checkpoint.get("expert_sha256") != expert["file_sha256"])):
+        raise ValueError("EMA serving checkpoint requires its matching frozen expert export")
+    if (checkpoint.get("format") not in {"atom-l2-mc-v1", "atom-l2-judge-ema-v1"}
+            or checkpoint["policy_id"] != expert["policy_id"]
             or checkpoint["layer_ids"] != expert["layer_ids"] or checkpoint["refiner"] != expert["refiner"]):
         raise ValueError("judge checkpoint does not match the frozen expert")
     judge = MCJudge(expert, **checkpoint["config"])

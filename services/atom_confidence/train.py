@@ -70,11 +70,16 @@ def read_manifest(path, policy_id):
 
 
 def read_sample(entry):
-    sample = torch.load(entry.path, map_location="cpu", weights_only=True)
+    return read_capture(entry.path, entry.episode_id, entry.subtask_id, entry.subtask, entry.index)
+
+
+def read_capture(path, episode_id, subtask_id, subtask, index):
+    """Read one decision and verify its identity without passing labels to the backend."""
+    sample = torch.load(path, map_location="cpu", weights_only=True)
     identity = tuple(sample.get(k) for k in ("format", "episode_id", "subtask_id", "subtask", "index"))
-    expected = ("atom-l2-decision-v1", entry.episode_id, entry.subtask_id, entry.subtask, entry.index)
+    expected = ("atom-l2-decision-v1", episode_id, subtask_id, subtask, index)
     if identity != expected:
-        raise ValueError(f"L2 capture identity/prompt/order mismatch: {entry.path}")
+        raise ValueError(f"L2 capture identity/prompt/order mismatch: {path}")
     return sample
 
 
@@ -83,6 +88,8 @@ def validate(model, expert, entries):
     sums, attempts = [0.0, 0.0], {}
     for entry in entries:
         logit = model(expert, read_sample(entry))
+        if not torch.isfinite(logit).item():
+            raise ValueError(f"non-finite validation logit: {entry.path}")
         target = float(entry.success)
         prob = logit.sigmoid().item()
         sums[0] += F.binary_cross_entropy_with_logits(logit, logit.new_tensor(target)).item()
@@ -92,8 +99,6 @@ def validate(model, expert, entries):
     bins = [[0., 0.] for _ in range(10)]
     for decisions in attempts.values():
         for prob, target in decisions:
-            if not math.isfinite(prob):
-                raise ValueError("non-finite validation prediction")
             cell = bins[min(int(prob * 10), 9)]
             cell[0] += prob / len(decisions)
             cell[1] += target / len(decisions)

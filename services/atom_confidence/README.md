@@ -7,7 +7,7 @@
 | 入口 | 核对内容 |
 | --- | --- |
 | [judge.py](judge.py) | 一个可学习向量 `j0`，每个 full-attention 动作层的 token 专用 LoRA、成功读出头。优化器只持有 Judge 参数。 |
-| [wallx.py](wallx.py) 与 [采样器补丁](wallx-cached-sampler.patch) | 从已加载的动作专家导出冻结权重，从同一次推理取得最后一次动作计算的可见 KV、时间条件、最终归一化动作块。 |
+| [wallx.py](wallx.py) 与 [Atom v2 采集安装器](install_atom_hooks.py) | 从已加载的动作专家导出冻结权重，从同一次推理取得最后一次动作计算的可见 KV、时间条件、最终归一化动作块。 |
 | [train.py](train.py) | 将纯 Atom 本次 L2 执行的正式成败用作每个已执行决策的 MC 标签，用 `BCEWithLogits` 优化一个 logit。 |
 | [客户端](../../auriga/runtime/policy/policy_workers/xpolicylab_ws_client.py) 与 [委托循环](../../auriga/runtime/policy/delegation.py) | 传递正式剩余 native steps 和概率，低于阈值时结束当前委托并将控制权交回 Auriga。 |
 
@@ -19,25 +19,28 @@
 
 ### 当前支持的模型路径
 
-本适配按公开 Wall-X Qwen3.5 MoT 的单样本 cached sampler 编写，对应 `starrick/memory-refiner@70009767`。只读分支经过 full-attention 层。原模型的线性注意力层仍参与生成候选。开启 Refiner 时，导出 twin 权重，采集最后一次 Refiner 计算。代码会检查采样层次顺序、base/refiner 是否匹配和动作维度。与 JiL 的 Kairos 实现相比，这一版增加了最终动作与预算读出。团队 StellarVLA-Atom 服务端仍需核对模型类、cached sampler、最终候选和回包入口。[参考采样器](https://github.com/StarrickLiu/wall-x/blob/70009767adb752006c317ba882ac085167a06c19/wall_x/model/qact/qwen3_5/qwen3_5_inference_mixin.py)
+当前适配对应 Atom v2 的单观测 Qwen3.5 flow 策略，已对照团队的 `feat/atom-v2-unified` 分支。采集覆盖 cached prefill、postfix 和普通 uncached flow。最终归一化候选在可选夹爪解码及 Refiner 完成后取得。带 RTC 前缀固定的决策会报错。旧的公开 Wall-X cached sampler 继续使用单独的 `wallx-cached-sampler.patch`。
 
 ## 在 Atom 环境导出与记录
 
-使用模型环境的 PyTorch 2.5 或更高版本。将本仓的 `services` 放在该进程的 `PYTHONPATH` 上。在匹配的模型仓运行 `git apply --check /path/to/Auriga/services/atom_confidence/wallx-cached-sampler.patch`，核对后再应用。补丁在 prefill、每个 postfix 和最终候选三个位置关联请求，在 full-attention 原生内核执行前读取 KV。其他模型版本需确认这些位置和张量语义。
+将 Auriga 的 `services` 加入 Atom 进程的 `PYTHONPATH`。在加载模型前执行以下命令。第一条校验本地源码，第二条将采集调用安装到这份 checkout。两条命令都核对采样器和 attention 文件的版本。
 
-以下示例中的 `vla` 指已加载 checkpoint 的原模型。导出在原模型完成加载且位于常规权重状态时执行一次。`policy_id` 应由实际 checkpoint 标识、代码版本和执行协议共同生成，记录在每条轨迹和服务配置里。
+```sh
+python -m atom_confidence.install_atom_hooks /path/to/Atom
+python -m atom_confidence.install_atom_hooks /path/to/Atom --apply
+```
+
+`policy` 是已加载 checkpoint 的单观测 Atom RoboDojo policy。每个固定策略及执行协议只导出一次权重。数据采集和评分在服务原有的锁与推理线程内运行。`infer_policy` 依次调用原生的 `update_obs` 和 `get_action`，保留服务的动作与记忆回包。
 
 ```python
 import torch
-from atom_confidence.wallx import capture_decision, export_expert, write_decision
+from atom_confidence.wallx import capture_decision, export_policy_expert, infer_policy, write_decision
 
-expert = export_expert(vla.model.language_model.layers, policy_id=policy_id, refiner=use_refiner)
+expert = export_policy_expert(policy, policy_id=policy_id)
 torch.save(expert, frozen_expert_path)
-# 在纯 Atom runner 的单次决策中，remaining_steps 取整局剩余的原生控制步数。
 observation = dict(observation, instruction=subtask, sub_tasks=[subtask], omit_global_task=True)
 with capture_decision(expert, remaining_steps, observation) as capture:
-    response = atom_infer(observation)
-# 将本记录和实际执行的候选关联。L2 结果确定后只索引本次 L2 中已执行的决策。
+    response = infer_policy(policy, observation)
 write_decision(decision_path, capture, episode_id=episode_id, subtask_id=subtask_id, index=decision_index)
 ```
 
@@ -61,11 +64,12 @@ python -m atom_confidence.train --manifest /data/episodes.jsonl --expert-file /d
 
 ```python
 from atom_confidence.judge import load_expert, load_judge
-from atom_confidence.wallx import infer_with_judge
+from functools import partial
+from atom_confidence.wallx import infer_policy, infer_with_judge
 
 expert = load_expert(frozen_expert_path, "cuda", expected_policy_id=active_policy_id)
 judge = load_judge(best_checkpoint_path, expert, "cuda")
-response = infer_with_judge(atom_infer, observation, judge, expert)
+response = infer_with_judge(partial(infer_policy, policy), observation, judge, expert)
 ```
 
 Auriga 的 `wall_oss.adapter` 设为 `atom`。`wall_oss.atom_mc_min_probability` 默认为 `null`。设为 `0` 可以记录评分；部署接管时填入用独立验证数据选出的阈值。评分请求使用 `atom_l2_mc_v1` 和已知整局剩余步数。客户端从委托或明确的 Sub Task 取得当前 L2，把原文写入 `instruction` 和单元素 `sub_tasks`，设置 `omit_global_task=true`。只有 L3、或同时下发 L1 动作时，评分请求报错。采集和部署使用相同的 L2 提示协议及对应 policy_id。有效 `q_l2` 大于等于阈值时继续原执行流程，低于阈值时返回 `atom_low_confidence`，该候选执行 0 行。启用后遇到缺分、非法概率或预算未知会返回 `policy_error`。这里接入的是 Auriga 现有委托循环；跨委托的恢复策略由现有 actor 决定。

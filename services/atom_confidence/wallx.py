@@ -48,6 +48,26 @@ def export_expert(layers, *, policy_id, refiner):
                 layer_ids=ids, blocks=blocks)
 
 
+def export_policy_expert(policy, *, policy_id):
+    """Export once from a loaded Atom v2 RoboDojo serving policy, before inference."""
+    if "omit_global_task" not in policy.server_capabilities():
+        raise ValueError("Atom policy must support L2-only prompts")
+    wrapper = policy.model
+    if wrapper.model_type != "qwen3_5" or wrapper.model.training:
+        raise ValueError("expected a loaded Qwen3.5 Atom policy in eval mode")
+    model = wrapper.model.model
+    if getattr(model, "_refiner_swapped", False):
+        raise ValueError("export the policy before the refiner pass")
+    return export_expert(model.language_model.layers, policy_id=policy_id,
+                         refiner=policy.policy_meta()["refiner_enabled"])
+
+
+def infer_policy(policy, observation):
+    """One synchronous native decision. The caller holds the policy's existing lock."""
+    policy.update_obs(observation)
+    return policy.get_action()
+
+
 _active = ContextVar("atom_mc_decision", default=None)
 
 
@@ -61,7 +81,7 @@ def capture_decision(expert, remaining_steps, observation):
     subtask = observation.get("instruction")
     if (not isinstance(subtask, str) or not subtask.strip()
             or observation.get("sub_tasks") != [subtask] or observation.get("omit_global_task") is not True
-            or observation.get("atom_task") is not None):
+            or observation.get("atom_task") is not None or "atom_task_sequence" in observation):
         raise ValueError("L2 capture requires the current subtask as the only task prompt")
     state = dict(expert=expert, remaining_steps=remaining_steps, subtask=subtask)
     token = _active.set(state)
@@ -71,13 +91,16 @@ def capture_decision(expert, remaining_steps, observation):
         _active.reset(token)
 
 
-def begin_pass(condition, attention_mask):
+def begin_pass(condition, attention_mask, *, rtc=False):
     state = _active.get()
     if state is None:
         return
     if "sample" in state:
         raise RuntimeError("multiple candidates in one decision capture")
-    if condition.ndim not in (2, 3) or condition.numel() != condition.shape[-1]:
+    if rtc:
+        raise ValueError("RTC prefix pinning is unsupported for L2 decision capture")
+    if (not isinstance(condition, torch.Tensor) or condition.ndim not in (2, 3)
+            or condition.numel() != condition.shape[-1]):
         raise ValueError("MC capture requires a single timestep conditioning vector")
     if attention_mask is not None and (attention_mask.ndim != 2 or attention_mask.shape[0] != 1):
         raise ValueError("expected original single-observation padding mask [1, sequence]")
