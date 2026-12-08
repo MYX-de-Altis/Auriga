@@ -785,6 +785,10 @@ class WallOssConfig(Section):
     # adapter 'atom': recent-frame wire mode ('auto' uses explicit_recent_v1 when advertised by hello_ack, 'explicit'
     # requires explicit_recent_v1 and fails fast if absent, 'strict' forces legacy strict mode).
     atom_recent_mode: str = option('auto', choices=('auto', 'explicit', 'strict'))
+    # adapter 'atom', explicit recent mode: at most this many long-term memory frames (earlier atom starts and hand-back
+    # frames; the most recent ones) per request; the current atom start and the Recent view are not counted. None = up to
+    # the server capacity (10). No effect in strict mode (runtime/policy/policy_workers/xpolicylab_ws_client.py).
+    atom_long_term_max: int | None = option(None, minimum=0, maximum=10)
     # adapter 'atom': explicitly opt in to legacy servers missing v2 hello_ack capabilities.
     atom_allow_legacy_server: bool = False
 
@@ -1608,6 +1612,8 @@ class Config(Section):
         if not self.wall_oss.atom_l1_physical_close_check and (self.wall_oss.gate != 'atom_l1_v1'
                                                                or self.wall_oss.atom_level_updates != 'gripper'):
             raise ConfigError('wall_oss_atom_l1_physical_close_check_requires_gate_atom_l1_v1_and_atom_level_updates_gripper')
+        if self.wall_oss.atom_long_term_max is not None and self.wall_oss.adapter != 'atom':
+            raise ConfigError('wall_oss_atom_long_term_max_requires_adapter_atom')
         if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate in ('atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1')
                                                 or self.wall_oss.atom_memory != 'delegation'):
             raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')

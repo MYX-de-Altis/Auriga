@@ -433,6 +433,7 @@ class Workbench(WorkbenchRoutes):
                     adapter=settings.adapter, instruction_levels=settings.instruction_levels,
                     atom_global_task=settings.atom_global_task,
                     atom_recent_mode=settings.atom_recent_mode,
+                    atom_long_term_max=settings.atom_long_term_max,
                     allow_legacy_server=settings.atom_allow_legacy_server)
             rules_text = None                  # the public task rules the task prompt lists (benchmark runs only)
             if benchmark:

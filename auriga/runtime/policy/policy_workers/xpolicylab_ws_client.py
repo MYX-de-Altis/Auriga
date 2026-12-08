@@ -477,9 +477,13 @@ class AtomSession:
     """
 
     def __init__(self, client, *, replan_steps=16, instruction_levels="l3_l2", global_task="send",
-                 recent_mode="auto", allow_legacy_server=False):
+                 recent_mode="auto", allow_legacy_server=False, long_term_max=None):
         if type(replan_steps) is not int or not 1 <= replan_steps <= MAX_ADVANCE:
             raise ValueError("replan_steps_must_be_1_to_48")
+        if long_term_max is not None and (type(long_term_max) is not int or not 0 <= long_term_max <= ATOM_LONG_TERM):
+            raise ValueError("atom_long_term_max_must_be_0_to_10:" + str(long_term_max))
+        # wall_oss.atom_long_term_max (explicit recent mode only; None = up to the server capacity, see ``plan``).
+        self.long_term_max = long_term_max
         if instruction_levels not in INSTRUCTION_LEVELS:
             raise ValueError("unsupported_instruction_levels:" + str(instruction_levels))
         if global_task not in GLOBAL_TASK or (global_task == "omit" and instruction_levels != "model_choice"):
@@ -693,7 +697,21 @@ class AtomSession:
             recent.reverse()
             boundary = recent[0] if recent else now
             earlier = [c for c in self.atom_starts[:-1] if c < boundary]
-            shown = earlier[-self.capacity:]
+            if self.long_term_max is None:
+                shown = earlier[-self.capacity:]
+            else:
+                # wall_oss.atom_long_term_max: at most this many long-term frames (earlier atom starts and hand-back
+                # frames), the most recent ones; the current atom start (``current``) and the Recent view are not
+                # counted and always sent. Evidence (2026-12-05, 180-case benchmark in which only the Atom policy moves
+                # the arms, harness 0c08a93 vs the previous harness): 70/180 solved vs 79 and 80, with equal grasp
+                # rates; the loss came after the grasp, in later calls of an episode. In 13.4% of later calls (40/298)
+                # the arm told to move travelled < 3 cm in the first 32 policy steps (4.8% and 2.1% in the two
+                # previous-harness runs), and within the 0c08a93 run that rate rose with the long-term frames sent at
+                # the call start: 1 frame 2.9%, 2-3 frames 11%, 4 or more 27.6%. This client sends every earlier atom
+                # start plus hand-back frames up to the server capacity (10); the previous client effectively sent
+                # about 3. The cap bounds that number without changing which frames are eligible.
+                limit = min(self.capacity, self.long_term_max)
+                shown = earlier[max(0, len(earlier) - limit):] if limit > 0 else []
             return (now, [(c, c) for c in recent], [(c, c) for c in shown], (current, current))
         count = min(self.short_term, (now - start) // self.stride)
         recent = [now - self.stride * k for k in range(count, 0, -1)]
@@ -796,10 +814,19 @@ class AtomSession:
         # simulator ticks; multiply by it to get the simulator step. Reported since commit 0aad5c5 so that recorded
         # inferences can be audited (before it, recorded ids were ticks while the server stride was control steps).
         ticks = dict(step_ticks=self.step_ticks or 1) if self.effective_recent_mode == "explicit" else {}
+        # wall_oss.atom_long_term_max set: the cap applied to this request (None in strict mode, where it is unused).
+        cap = dict(long_term_max=self.effective_long_term_max()) if self.long_term_max is not None else {}
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
                     long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
-                    recent_mode=self.effective_recent_mode, task_levels=levels, **ticks)
+                    recent_mode=self.effective_recent_mode, task_levels=levels, **ticks, **cap)
+
+    def effective_long_term_max(self):
+        """The long-term frame cap in force: min(wall_oss.atom_long_term_max, server capacity) in explicit mode; None
+        when no cap is set or in strict mode (the cap applies to the explicit mode only)."""
+        if self.long_term_max is None or self.effective_recent_mode != "explicit":
+            return None
+        return min(self.capacity, self.long_term_max)
 
 
 # --------------------------------------------------------------------------- stdio bridge
@@ -891,6 +918,9 @@ def main(argv=None):
     parser.add_argument("--atom-recent-mode", choices=ATOM_RECENT_MODES, default="auto",
                         help="atom adapter: 'explicit' requires explicit_recent_v1 capability, 'auto' uses explicit "
                              "when advertised else strict, 'strict' forces legacy strict mode")
+    parser.add_argument("--atom-long-term-max", type=int, default=None,
+                        help="atom adapter, explicit recent mode: send at most this many long-term memory frames (0..10, "
+                             "the most recent ones; the current atom start is always sent); default: the server capacity")
     parser.add_argument("--allow-legacy-server", action="store_true", default=False,
                         help="allow running against legacy servers missing v2 hello_ack capabilities")
     parser.add_argument("--stdio", action="store_true", required=True)
@@ -909,10 +939,14 @@ def main(argv=None):
         if args.adapter == "atom":
             session = AtomSession(client, replan_steps=args.replan_steps, instruction_levels=args.instruction_levels,
                                   global_task=args.atom_global_task, recent_mode=args.atom_recent_mode,
-                                  allow_legacy_server=args.allow_legacy_server)
+                                  allow_legacy_server=args.allow_legacy_server, long_term_max=args.atom_long_term_max)
             extra = dict(instruction_levels=args.instruction_levels, recent_mode=session.effective_recent_mode)
             if args.atom_global_task != "send":
                 extra["atom_global_task"] = args.atom_global_task
+            if args.atom_long_term_max is not None:
+                # Only when set, so the default ready line stays unchanged: the requested cap and the one in force.
+                extra.update(atom_long_term_max=args.atom_long_term_max,
+                             long_term_max=session.effective_long_term_max())
         else:
             session = WallXSession(client, replan_steps=args.replan_steps, memory_capacity=args.memory_capacity)
             extra = {}

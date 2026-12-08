@@ -1321,5 +1321,209 @@ class PhysicalCloseCheckOffTests(DelegationFixture):
             with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
                 Config.from_dict(dict(wall_oss=bad))
 
+
+# ----------------------------------------------------------------- 5. long-term memory cap (atom_long_term_max)
+# sha256[:16] of _request_summaries() over the _long_term_run() sequence at 8d62cc1 (no cap), per recent mode.
+BASE_REQUEST_SHA = {"explicit": "d5fd6a5052d84cfc", "strict": "e6f606c2af75a186"}
+
+
+def _request_summaries(observations):
+    """Plain-data view of the infer requests: frame ids and the first pixel of every memory image, plus the texts."""
+    def frames(items):
+        return [(item["sim_frame"], int(item["face_view"][0, 0, 0]), tuple(item["face_view"].shape)) for item in items]
+    out = []
+    for obs in observations:
+        memory = obs["atom_memory_v1"]
+        out.append(dict(sim_frame=obs["sim_frame"], atom_index=obs["atom_index"], memory_index=memory["atom_index"],
+                        recent_mode=memory.get("recent_mode"), atoms=frames(memory["atoms"]),
+                        recent=frames(memory["recent"]), instruction=obs["instruction"],
+                        sub_tasks=obs.get("sub_tasks"), atom_task=obs.get("atom_task"),
+                        omit=obs.get("omit_global_task"), head=int(obs["vision"]["cam_head"]["color"][0, 0, 0])))
+    return out
+
+
+def _request_digest(observations):
+    import hashlib
+    return hashlib.sha256(repr(_request_summaries(observations)).encode()).hexdigest()[:16]
+
+
+def _long_term_run(test, recent_mode="explicit", **options):
+    """One Atom episode over two calls: call 1 executes 12 atoms 16 steps apart (atom_key changes at every inference),
+    the actor then moves the robot and call 2 starts at frame 500 and infers three times (0, 16 and 32 steps later).
+    Returns (server, results)."""
+    server = FakeAtomServer()
+    test.addCleanup(server.close)
+    client = XPolicyLabClient(server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+    test.addCleanup(client.close)
+    session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode=recent_mode,
+                          **options)
+    levels = dict(global_task="Put fruits into basket.", sub_task=SUB, atom=dict(left=GRASP, right=None))
+    results = []
+    session.reset(task_id="task", context_key="c0", memory="episode", episode_key="run/ep/1")
+    session.add_frames([_head(0)], [0])
+    for atom_idx in range(12):
+        if atom_idx:
+            steps = list(range(16 * atom_idx - 15, 16 * atom_idx + 1))
+            session.add_frames([_head(s) for s in steps], steps)
+        results.append(session.infer(images(atom_idx), STATE, "rendered", None, dict(levels, atom_key=atom_idx)))
+    session.reset(task_id="task", context_key="c1", memory="episode", episode_key="run/ep/1")
+    session.add_frames([_head(500)], [500])
+    for chunk in range(3):
+        if chunk:
+            steps = list(range(500 + 16 * chunk - 15, 500 + 16 * chunk + 1))
+            session.add_frames([_head(s) for s in steps], steps)
+        results.append(session.infer(images(20 + chunk), STATE, "rendered", None, dict(levels, atom_key=100)))
+    test.assertEqual(server.errors, [])
+    test.assertEqual(len(server.observations), 15)
+    return server, results
+
+
+@unittest.skipUnless(HAVE_WIRE, "msgpack, msgpack_numpy and websockets required")
+class AtomLongTermMaxTests(unittest.TestCase):
+    """wall_oss.atom_long_term_max: explicit mode sends at most N long-term frames (the most recent), never drops the
+    current atom start, 0 sends none; unset reproduces the base requests; strict mode is unaffected."""
+
+    def test_unset_reproduces_the_base_requests_in_both_modes(self):
+        for mode in ("explicit", "strict"):
+            with self.subTest(mode=mode):
+                server, results = _long_term_run(self, mode)
+                self.assertEqual(_request_digest(server.observations), BASE_REQUEST_SHA[mode])
+                self.assertFalse(any("long_term_max" in res for res in results))
+        # The sequence reaches the server capacity, so a cap below it changes something.
+        _, results = _long_term_run(self)
+        self.assertEqual(max(len(res["long_term_frames"]) for res in results), 10)
+
+    def test_cap_keeps_the_most_recent_long_term_frames_and_the_current_atom_start(self):
+        base_server, base = _long_term_run(self)
+        for cap in (3, 1):
+            with self.subTest(cap=cap):
+                server, capped = _long_term_run(self, long_term_max=cap)
+                for before, after, sent_before, sent_after in zip(base, capped, base_server.observations,
+                                                                  server.observations):
+                    self.assertEqual(after["long_term_frames"], before["long_term_frames"][-cap:])
+                    self.assertEqual(after["long_term_max"], cap)
+                    # The current atom start (last atoms entry) and the Recent view are untouched.
+                    self.assertEqual(_request_summaries([sent_after])[0]["atoms"][-1],
+                                     _request_summaries([sent_before])[0]["atoms"][-1])
+                    self.assertEqual(after["recent_frame_ids"], before["recent_frame_ids"])
+                    self.assertEqual([a["sim_frame"] for a in sent_after["atom_memory_v1"]["atoms"][:-1]],
+                                     after["long_term_frames"])
+                    self.assertEqual(after["memory_frame_ids"][-1], sent_after["atom_memory_v1"]["atoms"][-1]["sim_frame"])
+                self.assertEqual(max(len(res["long_term_frames"]) for res in capped), cap)
+                # Call 2's first request: the cap keeps the latest earlier atom starts (call 1 ended at 176).
+                self.assertEqual(capped[12]["long_term_frames"], [176 - 16 * k for k in range(cap - 1, -1, -1)])
+                self.assertEqual(capped[12]["sim_frame"], 500)
+
+    def test_cap_zero_sends_only_the_current_atom_start(self):
+        base_server, base = _long_term_run(self)
+        server, capped = _long_term_run(self, long_term_max=0)
+        for before, after, obs in zip(base, capped, server.observations):
+            self.assertEqual(after["long_term_frames"], [])
+            self.assertEqual(after["long_term_max"], 0)
+            self.assertEqual(len(obs["atom_memory_v1"]["atoms"]), 1)
+            self.assertEqual(obs["atom_memory_v1"]["atoms"][0]["sim_frame"], before["memory_frame_ids"][-1])
+            self.assertEqual(after["recent_frame_ids"], before["recent_frame_ids"])
+
+    def test_cap_at_or_above_the_capacity_sends_the_base_requests(self):
+        server, results = _long_term_run(self, long_term_max=10)
+        self.assertEqual(_request_digest(server.observations), BASE_REQUEST_SHA["explicit"])
+        self.assertTrue(all(res["long_term_max"] == 10 for res in results))
+        # A server advertising a smaller capacity bounds the effective cap.
+        small = FakeAtomServer(policy_meta=dict(replan_steps=16, action_horizon=32, short_term=15, stride=4, capacity=2))
+        self.addCleanup(small.close)
+        client = XPolicyLabClient(small.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        session = AtomSession(client, instruction_levels="model_choice", recent_mode="explicit", long_term_max=5)
+        self.assertEqual(session.effective_long_term_max(), 2)
+
+    def test_strict_mode_is_unaffected(self):
+        server, results = _long_term_run(self, "strict", long_term_max=2)
+        self.assertEqual(_request_digest(server.observations), BASE_REQUEST_SHA["strict"])
+        self.assertTrue(all(res["long_term_max"] is None for res in results))
+
+    def test_invalid_values_are_rejected(self):
+        server = FakeAtomServer()
+        self.addCleanup(server.close)
+        client = XPolicyLabClient(server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        for bad in (11, -1, True, 2.0, "3"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "atom_long_term_max"):
+                AtomSession(client, instruction_levels="model_choice", long_term_max=bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            for adapter, bad in (("wallx", 3), ("atom", 11), ("atom", True)):
+                with self.subTest(adapter=adapter, bad=bad), self.assertRaisesRegex(ValueError, "atom_long_term_max"):
+                    XPolicyLabProcessPolicy(server.url, log_path=Path(tmp) / "b.log", adapter=adapter,
+                                            instruction_levels="model_choice", atom_long_term_max=bad, start=False)
+
+    def test_bridge_passes_the_cap_and_records_it_in_the_ready_line_and_each_inference(self):
+        server = FakeAtomServer()
+        self.addCleanup(server.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            capture = Path(tmp) / "obs.npz"
+            np.savez(capture, head=np.stack([_head(100)]), sim_steps=np.asarray([100], dtype=np.int64),
+                     **{"final_" + c: v for c, v in images(1).items()}, **{"state_" + k: v for k, v in STATE.items()})
+            levels = dict(global_task="Task.", sub_task=SUB, atom=dict(left=GRASP, right=None))
+            for cap, mode in ((2, "explicit"), (2, "strict"), (None, "explicit")):
+                policy = XPolicyLabProcessPolicy(server.url, python=sys.executable, timeout_s=5.0, replan_steps=16,
+                                                 log_path=Path(tmp) / "bridge.log", adapter="atom",
+                                                 instruction_levels="model_choice", atom_recent_mode=mode,
+                                                 atom_long_term_max=cap)
+                try:
+                    with self.subTest(cap=cap, mode=mode):
+                        policy.reset(task_id="task", context_key="ctx", memory="episode", episode_key="run/ep/1")
+                        res = policy.infer([str(capture)], "rendered", None, task_levels=levels)
+                        self.assertEqual(server.errors, [])
+                        if cap is None:
+                            self.assertNotIn("atom_long_term_max", policy.metadata)
+                            self.assertNotIn("long_term_max", policy.metadata)
+                            self.assertNotIn("long_term_max", res)
+                        else:
+                            effective = cap if mode == "explicit" else None
+                            self.assertEqual(policy.metadata["atom_long_term_max"], cap)
+                            self.assertEqual(policy.metadata["long_term_max"], effective)
+                            self.assertEqual(res["long_term_max"], effective)
+                finally:
+                    policy.close()
+
+    def test_config_validation(self):
+        self.assertIsNone(Config.from_dict({}).wall_oss.atom_long_term_max)
+        for good in (0, 3, 10):
+            self.assertEqual(Config.from_dict(dict(wall_oss=dict(GRIP, atom_long_term_max=good))
+                                              ).wall_oss.atom_long_term_max, good)
+        Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_long_term_max=3, atom_recent_mode="explicit")))
+        for bad in (dict(GRIP, atom_long_term_max=11), dict(GRIP, atom_long_term_max=-1),
+                    dict(GRIP, atom_long_term_max=True), dict(GRIP, atom_long_term_max=2.0),
+                    dict(GRIP, atom_long_term_max="3"), dict(atom_long_term_max=3)):
+            with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
+                Config.from_dict(dict(wall_oss=bad))
+        with self.assertRaisesRegex(ConfigError, "atom_long_term_max_requires_adapter_atom"):
+            Config.from_dict(dict(wall_oss=dict(atom_long_term_max=3)))
+
+
+class LongTermMaxDelegationRecordTests(DelegationFixture):
+    def test_inference_record_carries_the_cap_reported_by_the_client(self):
+        class CappedPolicy(LevelPolicy):
+            def infer(self, capture_paths, instruction, task_instruction=None, task_levels=None):
+                result = super().infer(capture_paths, instruction, task_instruction, task_levels)
+                return dict(result, long_term_frames=[0, 16], long_term_max=2)
+
+        for policy, expected in ((CappedPolicy(), 2), (LevelPolicy(), None)):
+            harness, _ = self.harness(temporary(self), policy, wall_oss=dict(GRIP, replan_steps=16),
+                                      robot_class=CameraRobot)
+            from auriga.runtime.tools.builtins import create_registry
+            harness.tool_registry = create_registry((), runtime=harness)
+            harness.delegate_monitor = FakeMonitor(["done"])
+            response = self.delegate(harness, call="cap", sub_task=SUB, left_arm_motion=GRASP, **ends("none"))
+            self.assertTrue(response.success, response.data)
+            finished = [e["payload"] for e in harness.store.events(limit=2000)
+                        if e["type"] == "policy_delegation.finished"][-1]
+            first = finished["inferences"][0]
+            with self.subTest(expected=expected):
+                if expected is None:
+                    self.assertNotIn("long_term_max", first)
+                else:
+                    self.assertEqual((first["long_term_max"], first["long_term_frames"]), (expected, [0, 16]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -514,7 +514,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 chunk_length=prediction.get("chunk_length"), executed_rows=len(rows),
                 inference_seconds=prediction.get("inference_seconds"),
                 memory_frame_ids=prediction.get("memory_frame_ids"),
-                **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames", "step_ticks")
+                **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames", "step_ticks",
+                                                    "long_term_max")
                    if key in prediction}, **({"gripper_event": event} if event is not None else {}),
                 **({"post_close": True} if post_close is not None else {})))
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
