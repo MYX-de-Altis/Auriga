@@ -101,10 +101,14 @@ CUDA_VISIBLE_DEVICES=3,4 PYTHONPATH=services python -m atom_confidence.train \
 ```sh
 export PYTHONPATH="$PWD/services${PYTHONPATH:+:$PYTHONPATH}"
 python -m atom_confidence.train --manifest /data/episodes.jsonl --expert-file /data/frozen.pt \
-    --out /runs/atom-mc-001 --device cuda --rank 16 --alpha 32 --batch-size 8 --epochs 5
+    --out /runs/atom-mc-001 --device cuda --rank 16 --alpha 32 --batch-size 32 --epochs 5
 ```
 
-旧 L3 Judge 权重与旧决策缓存不兼容；需要在 L2 prompt 下采集候选，并用本次 L2 的成败训练。训练只产出 Judge 权重 `best.pt` 及其配置与验证指标。服务启动时加载 Judge 和同一策略的冻结导出。在服务器已有的**单观测推理处理函数**中，将原 `atom_infer(observation)` 调用替换为下例最后一行，保留原有锁、动作转换和回包，并透传 `q_l2`。该调用须包住实际执行模型 forward 的线程。
+默认训练 5 个 epoch，每批 32 个决策，最后一个不足 32 的批次也更新一次。步数按全程 optimizer 更新次数计算。前 50 步线性预热，第 50 步达到峰值（默认 `--lr 1e-3`），之后按余弦衰减至峰值的 5%。整个训练不足 50 步时只执行相应的预热步数。
+
+每 1000 步在清单的完整 `val` 划分上验证，末步若不在整千也验证一次。验证结果用于选模，训练跑满指定的 epoch。每次验证覆盖 `latest.pt`；验证 BCE 严格降低时更新 `best.pt`。每 5000 步另外保留 `step_5000.pt`、`step_10000.pt` 等独立快照。三种模型文件均可通过 `load_judge` 加载，包含 Judge 权重、配置、epoch、全局步数、当步学习率及验证指标。
+
+请用当前 L2 prompt 对应的决策记录和 L2 成败训练。服务启动时加载选定的 Judge 和同一策略的冻结导出。在服务器已有的**单观测推理处理函数**中，将原 `atom_infer(observation)` 调用替换为下例最后一行，保留原有锁、动作转换和回包，并透传 `q_l2`。该调用须包住实际执行模型 forward 的线程。
 
 ```python
 from atom_confidence.judge import load_expert, load_judge
