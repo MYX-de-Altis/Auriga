@@ -78,6 +78,7 @@ class PolicyCaptureWriter:
 
     def __init__(self, directory, step_ticks=None):
         self.directory = Path(directory)
+        # 10 in RoboDojo; without it the client compared tick ids with a control-step stride (2026-12-05 smoke, 0aad5c5).
         self.step_ticks = capture_step_ticks(step_ticks)
         self.heads, self.sim_steps, self.final = [], [], None
 

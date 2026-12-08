@@ -586,11 +586,23 @@ class AtomSession:
             if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
                 raise ValueError("frame_image_must_be_uint8_hwc3")
             step = None if sim_steps is None else int(sim_steps[index])
+            # Tick-unit fix (A), commit 0aad5c5. RoboDojo's sim_step counts physics ticks, 10 per control step, while
+            # the continuity test below and plan()'s `now - stride*k` lookup count control steps. In the smoke run of
+            # 2026-12-05 (Auriga abbb13b, Atom server 9a7cbcb, hang_mugs l0 / organize_table l1) every frame was
+            # therefore a gap: the Recent view was empty on 33 of 33 inferences and the long-term list held the 10
+            # frames right before the current one (at sim_step 160 the memory ids were 50..150). The unit test of the
+            # time spaced frames 1 tick apart, so it could not see this. With ids in control steps, replaying the same
+            # sequences gives 15 recent frames at the first inference of a call after actor motion and 4/8/12/15
+            # recent frames inside a call.
             if explicit and step is not None and ticks is not None:
                 step //= ticks  # simulator ticks -> policy/control steps (the frame id unit)
             first_of_continued_call = self.continued and self.call_frames == 0
             if history and step is not None and self.last_sim is not None and step <= self.last_sim:
                 continue
+            # Tick-unit fix (B), commit 0aad5c5: with step_ticks known, a frame whose id is not newer than the latest
+            # held one is a stale ring frame (the worker and harness rings keep frames the session already holds, e.g.
+            # control steps 57..119 at a call starting after 152 in the unit test); it is skipped. Without step_ticks
+            # (relative sim_steps 0..N-1 of other backends) the synthetic renumbering below is kept unchanged.
             if explicit and ticks is not None and step is not None and self.clock >= 0 and step <= self.clock:
                 continue  # stale frame (already held or older than the latest): never given a made-up id
             self.call_frames += 1
@@ -605,6 +617,10 @@ class AtomSession:
                         # Real discontinuity (no frame on the stride grid in between): begin a new contiguous segment
                         # at the real step id. The frame the previous call handed back on becomes one earlier atom
                         # start, once per continued call (later gaps, e.g. between sparse history frames, add none).
+                        # Tick-unit fix (C), commit 0aad5c5. Evidence: with the unit conversion alone, each sparse
+                        # history frame (the harness ring holds one per ~5 control steps) opened a gap and became an
+                        # atom start; in the 2026-12-05 smoke, hang_mugs second call, starts were recorded at ticks
+                        # 930, 980, 1080 ... 1380, filling long-term memory with frames of the actor's own motion.
                         handback, self.handback = self.handback, None
                         if handback is not None and self.atom_starts and self.atom_starts[-1] < handback:
                             self.atom_starts.append(handback)
@@ -747,7 +763,8 @@ class AtomSession:
             # What the model read: no L3 (the native text travelled only as the request's instruction).
             levels.update(l3=None, global_task_omitted=True, instruction_sent=global_task)
         # Explicit mode: frame ids (sim_frame, recent_frame_ids, long_term_frames) are in units of step_ticks
-        # simulator ticks; multiply by it to get the simulator step.
+        # simulator ticks; multiply by it to get the simulator step. Reported since commit 0aad5c5 so that recorded
+        # inferences can be audited (before it, recorded ids were ticks while the server stride was control steps).
         ticks = dict(step_ticks=self.step_ticks or 1) if self.effective_recent_mode == "explicit" else {}
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
@@ -787,6 +804,8 @@ def serve(session, client, lines, emit):
         elif operation == "infer":
             images = state = None
             for path in request["capture_paths"]:
+                # step_ticks travels with every capture (commit 0aad5c5): without it the session compared tick ids
+                # with a control-step stride (2026-12-05 smoke: Recent view empty on 33 of 33 inferences).
                 heads, cap_images, cap_state, sim_steps, step_ticks = load_capture(path, with_step_ticks=True)
                 is_history = cap_images is None or cap_state is None
                 if isinstance(session, AtomSession):
