@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import torch
 from torch import nn
@@ -120,7 +120,7 @@ class MCJudgeTests(unittest.TestCase):
             export_policy_expert(policy, policy_id="policy")
 
     def test_mc_fit_reload_split_and_labels(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch(f"{train.__module__}.oss_checkpoint_root", return_value=Path(tmp)):
             root = Path(tmp)
             base = root / "frozen.pt"
             torch.save(self.expert, base)

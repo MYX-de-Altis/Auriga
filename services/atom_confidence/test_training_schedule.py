@@ -25,10 +25,26 @@ class ScalarJudge(torch.nn.Module):
 
 
 class TrainingScheduleTest(unittest.TestCase):
+    def test_checkpoint_paths_stay_under_mounted_oss(self):
+        with patch.object(Path, "is_mount", return_value=False), self.assertRaisesRegex(RuntimeError, "mounted"):
+            training.checkpoint_run_dir(None)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "MODELS" / "confidence"
+            with patch.object(training, "oss_checkpoint_root", return_value=root):
+                default = training.checkpoint_run_dir(None)
+                self.assertEqual(default.parent, root)
+                self.assertTrue(default.name.startswith("mc-"))
+                for out in (Path("custom"), root / "custom"):
+                    self.assertEqual(training.checkpoint_run_dir(out), root / "custom")
+                for out in (root, root.parent / "other", Path("../other")):
+                    with self.subTest(out=out), self.assertRaisesRegex(ValueError, "--out"):
+                        training.checkpoint_run_dir(out)
+
     def test_cli_defaults_and_short_warmup(self):
         with patch.object(training, "train") as run:
-            training.main(["--manifest", "data", "--expert-file", "expert", "--out", "new"])
+            training.main(["--manifest", "data", "--expert-file", "expert"])
         options = run.call_args.kwargs
+        self.assertIsNone(options["out"])
         self.assertEqual((options["batch_size"], options["epochs"], options["lr"]), (32, 5, 1e-3))
         self.assertAlmostEqual(training.learning_rate_at(1, 1, 1e-3), 2e-5)
         self.assertAlmostEqual(training.learning_rate_at(50, 50, 1e-3), 1e-3)
@@ -58,14 +74,15 @@ class TrainingScheduleTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
             log = io.StringIO()
-            with (patch.object(training, "load_expert", return_value=expert),
+            with (patch.object(training, "oss_checkpoint_root", return_value=Path(tmp)),
+                  patch.object(training, "load_expert", return_value=expert),
                   patch.object(training, "read_manifest", return_value=splits),
                   patch.object(training, "read_sample", new=lambda *args: sample),
                   patch.object(training, "MCJudge", return_value=ScalarJudge()),
                   patch.object(training, "validate", new=validate),
                   patch.object(torch.optim.AdamW, "step", new=track_step),
                   redirect_stdout(log)):
-                best_path = training.train(manifest=Path("manifest"), expert_file=Path("expert"), out=out,
+                best_path = training.train(manifest=Path("manifest"), expert_file=Path("expert"), out=Path("run"),
                                            device="cpu", epochs=5, batch_size=2, lr=1e-3, rank=2, alpha=4, seed=0)
 
             history = [json.loads(line) for line in log.getvalue().splitlines()]
