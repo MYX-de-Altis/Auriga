@@ -72,10 +72,13 @@ _active = ContextVar("atom_mc_decision", default=None)
 
 
 @contextmanager
-def capture_decision(expert, remaining_steps, observation):
+def capture_decision(expert, remaining_steps, observation, *, record_flow=False, replay_flow=None,
+                     capture_entering=False):
     """Wrap one inference on the supplied L2-only observation."""
     if _active.get() is not None:
         raise RuntimeError("nested Atom decision capture")
+    if replay_flow is not None and (record_flow or capture_entering):
+        raise ValueError("capture an entering latent during a full solve, or replay a saved one")
     if type(remaining_steps) is not int or remaining_steps < 1:
         raise ValueError("a positive native step budget is required")
     subtask = observation.get("instruction")
@@ -83,7 +86,8 @@ def capture_decision(expert, remaining_steps, observation):
             or observation.get("sub_tasks") != [subtask] or observation.get("omit_global_task") is not True
             or observation.get("atom_task") is not None or "atom_task_sequence" in observation):
         raise ValueError("L2 capture requires the current subtask as the only task prompt")
-    state = dict(expert=expert, remaining_steps=remaining_steps, subtask=subtask)
+    state = dict(expert=expert, remaining_steps=remaining_steps, subtask=subtask,
+                 record_flow=record_flow, replay_flow=replay_flow, keep_entering=record_flow or capture_entering)
     token = _active.set(state)
     try:
         yield state
@@ -91,14 +95,60 @@ def capture_decision(expert, remaining_steps, observation):
         _active.reset(token)
 
 
+def _entering_action(state, action, times, route):
+    """Save or restore the normalized model-space input of the final Euler interval."""
+    if state.get("flow_used"):
+        raise ValueError("multiple flow solves in one L2 decision")
+    replay = state["replay_flow"]
+    if replay is None:
+        latent = action.detach()
+    else:
+        if replay.get("flow_route") != route or not torch.equal(replay["flow_times"], times.detach().cpu()):
+            raise ValueError("recorded Atom flow route or time grid differs from the sampler")
+        latent = replay["entering_action"]
+    if (not torch.is_tensor(latent) or latent.shape != action.shape or latent.dtype != action.dtype
+            or latent.ndim != 3 or latent.shape[0] != 1 or not torch.isfinite(latent).all().item()):
+        raise ValueError("invalid final-step entering_action shape, dtype or values")
+    if state["keep_entering"]:
+        # Clone the slice: serializing a view could write the entire ODE trajectory.
+        state["flow"] = dict(entering_action=latent.to("cpu", copy=True),
+                             flow_times=times.detach().to("cpu", copy=True), flow_route=route)
+    state["flow_used"] = True
+    return latent.to(action.device)
+
+
+def cached_single_step_input(action, times):
+    """A one-interval cached sampler performs its only Euler evaluation during prefill."""
+    state = _active.get()
+    if state is not None and (state["keep_entering"] or state["replay_flow"] is not None):
+        return _entering_action(state, action, times, "cached")
+    return action
+
+
+def integrate_flow(solver, velocity, action, times, *, cached):
+    """Call native Euler on its usual grid, or just its final interval for v2 replay."""
+    grid = times[1:] if cached else times
+    route = "cached" if cached else "uncached"
+    state = _active.get()
+    if state is not None and state["replay_flow"] is not None:
+        action = _entering_action(state, action, times, route)
+        grid = grid[-2:]
+    trajectory = solver(velocity, action, grid, method="euler")
+    if state is not None and state["keep_entering"]:
+        _entering_action(state, trajectory[-2], times, route)
+    return trajectory
+
+
 def begin_pass(condition, attention_mask, *, rtc=False):
     state = _active.get()
     if state is None:
         return
-    if "sample" in state:
+    if "sample" in state or state.get("finished"):
         raise RuntimeError("multiple candidates in one decision capture")
     if rtc:
         raise ValueError("RTC prefix pinning is unsupported for L2 decision capture")
+    if state["record_flow"]:
+        return
     if (not isinstance(condition, torch.Tensor) or condition.ndim not in (2, 3)
             or condition.numel() != condition.shape[-1]):
         raise ValueError("MC capture requires a single timestep conditioning vector")
@@ -110,7 +160,7 @@ def begin_pass(condition, attention_mask, *, rtc=False):
 def observe_kv(attn, keys, values):
     """Tap native [1, KV heads, prefix+action tokens, head dim] after RoPE/cache concatenation."""
     state = _active.get()
-    if state is None:
+    if state is None or state["record_flow"]:
         return
     if "kv" not in state or keys.ndim != 4 or keys.shape[0] != 1 or keys.shape != values.shape:
         raise ValueError("missing pass context or unsupported native KV layout")
@@ -124,6 +174,11 @@ def finish_candidate(candidate):
     """Pair the actual final normalized action chunk with the last pass of this same request."""
     state = _active.get()
     if state is None:
+        return
+    if state["record_flow"]:
+        if state.get("finished") or not torch.isfinite(candidate).all().item():
+            raise ValueError("invalid or duplicate final Atom candidate")
+        state["finished"] = True
         return
     expert = state["expert"]
     if list(state.get("kv", {})) != expert["layer_ids"] or "sample" in state:

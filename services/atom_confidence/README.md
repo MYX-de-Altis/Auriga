@@ -52,6 +52,50 @@ write_decision(decision_path, capture, episode_id=episode_id, subtask_id=subtask
 
 ## 训练与推理
 
+### 选择数据读取方式
+
+省略参数或传 `--no-direct-kv false` 时，训练和验证直接读取 `decisions[].record` 中的 KV。
+单写 `--no-direct-kv` 或传 `--no-direct-kv true` 时，
+训练器改读 `decisions[].raw_record`。每次打包一个决策样本，用当前 L2 原文、该步观测、
+历史和采样状态调用冻结 Atom 的 `update_obs/get_action`。对新版记录，动作求解器直接从已存的 latent
+完成最后一个 Euler 区间。同一 L2 下的多个决策各自生成 KV。
+两种模式均返回 `atom-l2-decision-v1`，
+包含同一次采样最终的 KV、时间条件、归一化动作块和决策前原生剩余步数。
+
+用 [utils.py](utils.py) 的 `record_raw_decision` 包住采集端原来的推理调用。
+它接收已加载的 policy、expert、完整 L2 请求、原生剩余步数，以及关键字参数
+`device, path, episode_id, subtask_id, index`，返回原有动作回包。文件内保留三视角、
+本体状态、因果记忆和推理前 CPU/CUDA RNG。采集端写入 `atom-l2-request-v2`：
+
+| 每次决策新增字段 | 含义 |
+| --- | --- |
+| `entering_action` | 最后一个 Euler 区间起点的动作 latent，原生浮点精度，含单样本维度 `[1, horizon, action_dim]`。只复制这一帧张量到 CPU。 |
+| `flow_times` | 本次原生去噪时间网格（一维，无物理时间单位）。末两个值确定重放的起止时刻。 |
+| `flow_route` | 本次使用的动作采样器路径，取 `cached` 或 `uncached`。 |
+
+完整候选动作只在内存中返回给执行端。重放时保留原采样状态，供原生初始噪声和无效动作维的速度使用。
+cached 路径先重建观测前缀缓存；若本来只有一个区间，就在这次 prefill 中完成唯一的更新。
+夹爪解码及 Refiner 仍按原配置执行，Judge 读取最后一次动作计算的 KV、时间条件和最终归一化候选。
+采集端和训练端的 Atom 都须安装上文新版钩子；安装器支持升级已装的旧版。
+确认执行并取得该 L2 的正式结果后，才把请求列入清单。例如
+`{"index":0,"raw_record":"requests/ep1/0.pt","remaining_steps":400}`。
+已有 `atom-l2-request-v1` 继续从初始噪声完整重放并核对原候选。缓存 KV 的 `record` 继续走原读取方式。
+只有最终动作或 KV 的历史包缺少最后一步的输入，不能直接改名转为新版记录。
+
+模型环境中先安装上文列出的采集钩子。`--atom-config` 是 JSON，包含与清单一致的
+`policy_id` 及 `policy` 对象，其字段对应原服务的 `RoboDojoPolicyConfig`
+（含 `checkpoint_path, train_config_path, norm_key` 及实际服务的采样和预处理选项）。
+相对路径从该 JSON 所在目录解析。可用顶层 `checkpoint_sha256` 固定完整单文件权重，加载前按字节校验。
+部署使用显式记忆覆盖项时，在 `memory` 中给出相同的
+`short_term, capacity` 等配置。训练器加载完整 Atom 一次，并逐层比对冻结专家。
+例如在仅暴露物理 GPU 3、4 的进程中，以下命令分别将 Atom 和 Judge 放在第一、第二张可见卡上。
+
+```sh
+CUDA_VISIBLE_DEVICES=3,4 PYTHONPATH=services python -m atom_confidence.train \
+    --no-direct-kv --atom-config /data/atom-policy.json --atom-device cuda:0 --device cuda:1 \
+    --manifest /data/manifest.jsonl --expert-file /data/frozen_expert.pt --out /runs/raw-001 --epochs 1
+```
+
 模型环境中从 Auriga 仓库根目录运行，`--out` 指向新的运行目录。
 
 ```sh
@@ -74,10 +118,34 @@ response = infer_with_judge(partial(infer_policy, policy), observation, judge, e
 
 Auriga 的 `wall_oss.adapter` 设为 `atom`。`wall_oss.atom_mc_min_probability` 默认为 `null`。设为 `0` 可以记录评分；部署接管时填入用独立验证数据选出的阈值。评分请求使用 `atom_l2_mc_v1` 和已知整局剩余步数。客户端从委托或明确的 Sub Task 取得当前 L2，把原文写入 `instruction` 和单元素 `sub_tasks`，设置 `omit_global_task=true`。只有 L3、或同时下发 L1 动作时，评分请求报错。采集和部署使用相同的 L2 提示协议及对应 policy_id。有效 `q_l2` 大于等于阈值时继续原执行流程，低于阈值时返回 `atom_low_confidence`，该候选执行 0 行。启用后遇到缺分、非法概率或预算未知会返回 `policy_error`。这里接入的是 Auriga 现有委托循环；跨委托的恢复策略由现有 actor 决定。
 
+## 收到数据后手动检查逐条重放误差
+
+在 Atom 模型环境中，从 Auriga 仓库根目录运行。允许清单仅含一个 episode 或一个 split；验收只需要决策索引、策略、L2 指令和记录路径。每次指定一个新的报告文件。
+
+```sh
+PYTHONPATH=services python -m atom_confidence.debug_replay \
+  --manifest /data/manifest.jsonl --atom-config /data/atom-policy.json \
+  --expert-file /data/frozen_expert.pt --device cuda:0 --report replay-errors.jsonl
+```
+
+| 报告里的参考来源 | 比较内容 |
+| --- | --- |
+| `full_solve`（v2） | 同一决策做两次独立前向，每次恢复原观测及 RNG。第一次从头去噪，记录实际到达的末步 latent 和输出；第二次从文件中的 latent 接着算。报告比较两份 latent、最终归一化动作、时间条件以及每层 K/V。这能检验末步重放相对完整重算的误差。 |
+| `recorded_candidate`（v1） | 完整重算的归一化动作与采集时落盘的原候选相比。 |
+| `recorded_capture`（清单同时有 `record`） | 将同一决策的重放输出与采集时缓存的动作、时间条件和逐层 K/V 直接比较。只有 KV 而缺少 `raw_record` 的决策会报告无法重放。 |
+
+每条 JSON 包含 `episode_id`、`subtask_id`、`index`、参考来源和各张量的最大绝对误差、平均绝对误差、RMSE、越界元素数。`max_at` 是最大绝对误差的张量坐标，从 0 开始；对最终动作，它给出 chunk 内的时间步和动作维度。逐元素标准为 `abs(重放值 − 参考值) <= atol + rtol * abs(参考值)`，默认 `--atol 1e-4 --rtol 1e-3`。比较发现形状不符、非有限值或超差时记为 `fail`，文件缺失和推理异常记为 `error`，继续检查下一条。最后一行汇总结果。全部通过时退出码为 0，空清单或有问题时为非零。此命令由操作者单独运行，训练启动时不会触发。
+
+## 已归档的 Atom 自由重采样方案
+
+取指定帧的三视角、本体状态、当前 L2 指令和决策前可用的记忆，用新的随机状态生成候选及其 KV。
+这种样本可用于前向和测速。要提供 MC 标签，需实际执行新候选的约定前缀，由同一 Atom 继续完成本次
+L2 并取得正式结果。当前训练入口的 `--no-direct-kv` 选择上面的原决策重放。
+
 ## 回归验证
 
 ```sh
-PYTHONPATH=services python -m unittest -v atom_confidence.test_mc atom_confidence.test_diagram
+PYTHONPATH=services python -m unittest -v atom_confidence.test_mc atom_confidence.test_diagram atom_confidence.test_raw_replay
 mamba run -n Auriga python -m unittest discover -s tests -p 'test_atom_delegate.py'
 # 下面使用安装了 msgpack、msgpack-numpy 和 websockets 的 policy-client 解释器。
 python -m unittest discover -s tests -p 'test_atom_client.py'

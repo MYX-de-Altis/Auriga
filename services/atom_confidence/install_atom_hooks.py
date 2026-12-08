@@ -33,24 +33,63 @@ HOOKS = {
     ),
 }
 
+# Upgrade the previous, digest-pinned instrumentation as well as clean checkouts.
+# Keep gripper decoding, refiner, cache prefill and the native Euler integrator.
+FLOW_EDITS = [
+    ("from atom_confidence.wallx import begin_pass, finish_candidate",
+     "from atom_confidence.wallx import begin_pass, cached_single_step_input, finish_candidate, integrate_flow"),
+    ("        time_0 = times[0].unsqueeze(0).repeat(batch_size)",
+     "        if num_inference_timesteps == 1:\n"
+     "            noisy_action = cached_single_step_input(noisy_action, times)\n"
+     "        time_0 = times[0].unsqueeze(0).repeat(batch_size)"),
+    ('odeint(\n                step_with_kvcache,\n                noisy_action,\n'
+     '                times[1:],\n                method="euler",\n            )',
+     "integrate_flow(odeint, step_with_kvcache, noisy_action, times, cached=True)"),
+    ('odeint(step, noisy_action, times, method="euler")',
+     "integrate_flow(odeint, step, noisy_action, times, cached=False)"),
+]
+
+
+def _edit_flow(source, *, reverse=False):
+    for before, after in FLOW_EDITS:
+        if reverse:
+            before, after = after, before
+        if source.count(before) != 1:
+            raise ValueError("Atom flow sampler has an unexpected integration site")
+        source = source.replace(before, after)
+    return source
+
 
 def install(root, *, apply=False):
     root = Path(root).resolve()
     patch = []
     for filename, (original_digest, installed_digest, additions) in HOOKS.items():
         relative = (MODEL_DIR / filename).as_posix()
-        source = (root / relative).read_text(encoding="utf-8")
+        original = (root / relative).read_bytes()
+        source = original.decode("utf-8").replace("\r\n", "\n")
         digest = hashlib.sha256(source.encode()).hexdigest()
-        if digest == installed_digest:
-            continue
-        if digest != original_digest:
-            raise ValueError(f"unsupported or locally modified Atom source: {relative}")
         lines = source.splitlines(keepends=True)
-        updated = lines.copy()
-        for line, content in reversed(list(additions.items())):
-            updated.insert(line - 1, content + "\n")
-        compile("".join(updated), relative, "exec")
-        patch.extend(difflib.unified_diff(lines, updated, "a/" + relative, "b/" + relative))
+        if digest == original_digest:
+            updated = lines.copy()
+            for line, content in reversed(list(additions.items())):
+                updated.insert(line - 1, content + "\n")
+            previous = "".join(updated)
+        elif digest == installed_digest:
+            previous = source
+        elif filename == "qwen3_5_inference_mixin.py":
+            previous = _edit_flow(source, reverse=True)
+        else:
+            raise ValueError(f"unsupported or locally modified Atom source: {relative}")
+        if hashlib.sha256(previous.encode()).hexdigest() != installed_digest:
+            raise ValueError(f"unsupported or locally modified Atom source: {relative}")
+        target = _edit_flow(previous) if filename == "qwen3_5_inference_mixin.py" else previous
+        if target == source:
+            continue
+        compile(target, relative, "exec")
+        if b"\r\n" in original:
+            target = target.replace("\n", "\r\n")
+        patch.extend(difflib.unified_diff(original.decode("utf-8").splitlines(keepends=True),
+                                          target.splitlines(keepends=True), "a/" + relative, "b/" + relative))
     if not patch:
         return "Atom v2 capture hooks already installed"
     command = ["git", "apply"]

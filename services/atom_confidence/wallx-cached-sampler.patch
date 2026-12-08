@@ -4,11 +4,20 @@
  from typing import Optional
  from torchdiffeq import odeint
  
-+from atom_confidence.wallx import begin_pass, finish_candidate
++from atom_confidence.wallx import begin_pass, cached_single_step_input, finish_candidate, integrate_flow
  from wall_x.model.core.refiner import RefinerConfig, refine
  
  logger = logging.getLogger(__name__)
-@@ -364,6 +365,7 @@
+@@ -357,6 +358,8 @@
+         # The first full-sequence evaluation provides both v0 and a cache.  As
+         # prefix queries cannot see the future action block, slicing this cache
+         # is equivalent to a separate prefix-only prefill.
++        if num_inference_timesteps == 1:
++            noisy_action = cached_single_step_input(noisy_action, times)
+         time_0 = times[0].unsqueeze(0).repeat(batch_size)
+         action_embeds_0, adarms_cond_0 = self.action_preprocessor.step(
+             timestep=time_0, noisy_action=noisy_action, dof_mask=dof_mask
+@@ -364,6 +367,7 @@
          action_embeds_0 = action_embeds_0[
              :, :, : self.config.vla_config.dim_inputs[1]
          ].to(inputs_embeds.dtype)
@@ -16,7 +25,7 @@
          prefill_output = self.model.language_model(
              input_ids=None,
              position_ids=position_ids,
-@@ -392,6 +394,7 @@
+@@ -392,6 +396,7 @@
          )
  
          def run_postfix(action_embeds, adarms_cond):
@@ -24,7 +33,21 @@
              # Linear-attention states are deliberately excluded from this
              # optimization.  Clearing them keeps every ODE evaluation
              # independent while the full-attention prefix K/V stays shared.
-@@ -441,6 +444,7 @@
+@@ -427,12 +432,7 @@
+         if num_inference_timesteps == 1:
+             predict_action_norm = noisy_action
+         else:
+-            action_trajectory = odeint(
+-                step_with_kvcache,
+-                noisy_action,
+-                times[1:],
+-                method="euler",
+-            )
++            action_trajectory = integrate_flow(odeint, step_with_kvcache, noisy_action, times, cached=True)
+             predict_action_norm = action_trajectory[-1]
+         predict_action_norm = self._refine(
+             predict_action_norm,
+@@ -441,6 +441,7 @@
              num_inference_timesteps=num_inference_timesteps,
              run_lm=run_postfix,
          )
