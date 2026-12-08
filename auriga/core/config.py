@@ -778,6 +778,10 @@ class WallOssConfig(Section):
     # the Sub Task (L2) and the Atom Task (L1): every request still carries the native text as its instruction (the
     # server requires one) plus omit_global_task, and the server leaves the Global Task line out of the prompt.
     atom_global_task: str = option('send', choices=('send', 'omit'))
+    # gate atom_l1_v1, actor-facing: true = robot_policy_delegate offers the optional per-call omit_global_task field;
+    # false = the field is absent from the schema and field help, and a call that passes it is refused at admission
+    # (runtime/policy/delegation.py). atom_global_task above is unaffected.
+    atom_per_call_omit: bool = option(True)
     # gate atom_l1_v1, actor text only: 'every' = the actor plans and hands every simple arm motion to the policy;
     # 'suited' = the actor works with its own tools and hands over the motions the policy is suited to (loose end
     # tolerance), keeping motions that need a fit or an alignment. The call format (all task levels) is the same.
@@ -1603,6 +1607,8 @@ class Config(Section):
                                                          or self.wall_oss.gate != 'atom_l1_v1'):
             # Only atom_l1_v1 requires a Sub Task in every call, so the policy always keeps at least one text level.
             raise ConfigError('wall_oss_atom_global_task_omit_requires_adapter_atom_and_gate_atom_l1_v1')
+        if not self.wall_oss.atom_per_call_omit and (self.wall_oss.adapter != 'atom' or self.wall_oss.gate != 'atom_l1_v1'):
+            raise ConfigError('wall_oss_atom_per_call_omit_false_requires_adapter_atom_and_gate_atom_l1_v1')
         if self.wall_oss.atom_l1_use != 'every' and (self.wall_oss.adapter != 'atom'
                                                      or self.wall_oss.gate != 'atom_l1_v1'):
             raise ConfigError('wall_oss_atom_l1_use_suited_requires_adapter_atom_and_gate_atom_l1_v1')

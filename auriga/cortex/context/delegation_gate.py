@@ -109,7 +109,8 @@ def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1,
                      atom=(32, "episode", "fixed", "send", "every")):
     """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory,
     wall_oss.atom_level_updates[, wall_oss.atom_global_task[, wall_oss.atom_l1_use[,
-    wall_oss.atom_l1_post_close_steps]]]); used by the Atom gates only."""
+    wall_oss.atom_l1_post_close_steps[, wall_oss.atom_per_call_omit]]]]); used by the Atom gates only (the last one
+    changes the input schema and field help only, see ``field_help``)."""
     if gate == "pickplace_v9":
         return pickplace_v9(call_budget, monitor_every, monitor_streak, call_fraction)
     if gate == atom_delegation_gate.GATE:
@@ -166,16 +167,20 @@ def motions_only(gate):
     return gate == atom_delegation_gate.GATE_L1
 
 
-def field_help(gate, updates="fixed"):
+def field_help(gate, updates="fixed", per_call_omit=True):
     """Gate-specific overrides of robot_policy_delegate field help (empty for none). ``updates``:
-    wall_oss.atom_level_updates (gate atom_l1_v1 with 'gripper' describes the motion list)."""
+    wall_oss.atom_level_updates (gate atom_l1_v1 with 'gripper' describes the motion list); ``per_call_omit``:
+    wall_oss.atom_per_call_omit (false drops the omit_global_task help at gate atom_l1_v1)."""
     if gate == atom_delegation_gate.GATE:
         return dict(atom_delegation_gate.FIELD_HELP)
     if gate == atom_delegation_gate.GATE_L3L2:
         return dict(atom_delegation_gate.FIELD_HELP_L3L2)
     if gate == atom_delegation_gate.GATE_L1:
-        return dict(atom_delegation_gate.FIELD_HELP_L1_GRIPPER if updates == "gripper"
-                    else atom_delegation_gate.FIELD_HELP_L1)
+        help_l1 = dict(atom_delegation_gate.FIELD_HELP_L1_GRIPPER if updates == "gripper"
+                       else atom_delegation_gate.FIELD_HELP_L1)
+        if not per_call_omit:
+            help_l1.pop("omit_global_task", None)
+        return help_l1
     return dict(PICKPLACE_V9_FIELD_HELP) if gate == "pickplace_v9" else {}
 
 
@@ -197,11 +202,11 @@ def monitor_steps(settings):
 
 def atom_settings(settings):
     """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates,
-    atom global task, atom l1 use, atom l1 post-close steps) for the Atom gates."""
+    atom global task, atom l1 use, atom l1 post-close steps, atom per-call omit) for the Atom gates."""
     return (getattr(settings, "atom_l1_monitor_every_chunks", 2) * settings.replan_steps,
             getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"),
             getattr(settings, "atom_global_task", "send"), getattr(settings, "atom_l1_use", "every"),
-            getattr(settings, "atom_l1_post_close_steps", 0))
+            getattr(settings, "atom_l1_post_close_steps", 0), getattr(settings, "atom_per_call_omit", True))
 
 
 def developer_instructions(config):
@@ -220,7 +225,7 @@ def developer_instructions(config):
                                                         settings.monitor_takeover_consecutive,
                                                         settings.call_budget_fraction, atom_settings(settings)[1])
     if settings.gate == atom_delegation_gate.GATE_L1:
-        every, memory, updates, global_task, use, post_close = atom_settings(settings)
+        every, memory, updates, global_task, use, post_close = atom_settings(settings)[:6]
         return atom_delegation_gate.developer_text_l1(published_budget(settings), every,
                                                       settings.monitor_takeover_consecutive,
                                                       settings.call_budget_fraction, memory, global_task, use, updates,

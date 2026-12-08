@@ -1525,5 +1525,129 @@ class LongTermMaxDelegationRecordTests(DelegationFixture):
                     self.assertEqual((first["long_term_max"], first["long_term_frames"]), (expected, [0, 16]))
 
 
+# ----------------------------------------------------------------- 6. per-call omit switch (atom_per_call_omit)
+# sha256[:16] of the published robot_policy_delegate definition (input schema, field help, field guide, examples) at
+# 8d62cc1 for the settings of BASE_TEXT_SHA, computed with _delegate_definition / _definition_digest.
+BASE_SCHEMA_SHA = {
+    "fixed/send/every": "201c0bc3e7181caf",
+    "fixed/send/suited": "6654ac5ebccba31e",
+    "fixed/omit/every": "fff92678b8c1d39c",
+    "fixed/omit/suited": "dc07b7aaee846fa9",
+    "gripper/send/every": "6b657408359883fa",
+    "gripper/send/suited": "5febc4192775700c",
+    "gripper/omit/every": "74a439e36dcf509a",
+    "gripper/omit/suited": "699361ad85d60478",
+}
+
+
+def _l1_settings(name, **options):
+    updates, global_task, use = name.split("/")
+    return Config.from_dict(dict(wall_oss=dict(GRIP, replan_steps=16, atom_level_updates=updates,
+                                               atom_global_task=global_task, atom_l1_use=use, **options))).wall_oss
+
+
+def _delegate_definition(settings):
+    """The robot_policy_delegate definition the run publishes for ``settings`` (as runtime/tools/builtins.py builds it)."""
+    from auriga.runtime.tools.definitions import public_definitions
+    monitor = (delegation_gate.monitor_steps(settings), settings.monitor_takeover_consecutive,
+               settings.call_budget_fraction)
+    items = public_definitions(wall_oss_gate=settings.gate, wall_oss_call_budget=delegation_gate.published_budget(settings),
+                               wall_oss_monitor=monitor, wall_oss_atom=delegation_gate.atom_settings(settings))
+    return next(item for item in items if item["name"] == "robot_policy_delegate")
+
+
+def _definition_digest(item):
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(item, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+class PerCallOmitSwitchTests(DelegationFixture):
+    """wall_oss.atom_per_call_omit: true (default) publishes the base schema, help and texts byte for byte; false removes
+    omit_global_task from them and refuses it at admission."""
+
+    def test_true_publishes_the_base_schema_help_and_texts(self):
+        import hashlib
+        self.assertIs(Config.from_dict({}).wall_oss.atom_per_call_omit, True)
+        for name in BASE_SCHEMA_SHA:
+            for options in ({}, dict(atom_per_call_omit=True)):
+                settings = _l1_settings(name, **options)
+                with self.subTest(name=name, options=options):
+                    item = _delegate_definition(settings)
+                    self.assertEqual(_definition_digest(item), BASE_SCHEMA_SHA[name])
+                    self.assertIn("omit_global_task", item["inputSchema"]["properties"])
+                    self.assertEqual(tuple(hashlib.sha256(text.encode()).hexdigest()[:16]
+                                           for text in _l1_texts(settings)), BASE_TEXT_SHA[name])
+
+    def test_false_removes_the_field_from_schema_help_and_field_guide_only(self):
+        for name in BASE_SCHEMA_SHA:
+            updates = name.split("/")[0]
+            on, off = _l1_settings(name), _l1_settings(name, atom_per_call_omit=False)
+            with self.subTest(name=name):
+                published, removed = _delegate_definition(on), _delegate_definition(off)
+                self.assertNotIn("omit_global_task", repr(removed))
+                self.assertNotIn("omit_global_task", delegation_gate.field_help("atom_l1_v1", updates, False))
+                self.assertIn("omit_global_task", delegation_gate.field_help("atom_l1_v1", updates))
+                # Everything else is the published definition with the field and its guide line taken out.
+                expected = published
+                expected["inputSchema"]["properties"].pop("omit_global_task")
+                guide = expected["description"].split("\n")
+                self.assertEqual(sum(line.startswith("omit_global_task") for line in guide), 1)
+                expected["description"] = "\n".join(line for line in guide if not line.startswith("omit_global_task"))
+                self.assertEqual(removed, expected)
+                # The tool description and startup guidance never name the field: identical either way.
+                self.assertEqual(_l1_texts(off), _l1_texts(on))
+                self.assertFalse(any("omit_global_task" in text for text in _l1_texts(off)))
+
+    def test_false_refuses_the_field_at_admission(self):
+        settings = Config.from_dict(dict(wall_oss=dict(GRIP, atom_per_call_omit=False))).wall_oss
+        args = dict(observation_id="obs_1", sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+        for value in (True, False):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "omit_global_task_unavailable_at_this_setting"):
+                delegation._request(dict(args, omit_global_task=value), settings)
+        self.assertNotIn("omit_global_task", delegation._request(dict(args, omit_global_task=None), settings))
+        # Through the tool the published schema (no such property, additionalProperties false) already refuses it, naming
+        # the field; a direct delegation (no schema in front) is refused at admission. Nothing is recorded or executed,
+        # and the same call without the field runs.
+        from auriga.core.tool_errors import ToolInputError
+        policy = LevelPolicy()
+        harness, _ = self.harness(temporary(self), policy, wall_oss=dict(GRIP, replan_steps=16, atom_per_call_omit=False),
+                                  robot_class=CameraRobot)
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor(["done"])
+        with self.assertRaises(ToolInputError) as caught:
+            self.delegate(harness, call="omit", sub_task=SUB, left_arm_motion=GRASP, omit_global_task=True,
+                          **ends("none"))
+        self.assertIn("/omit_global_task", repr((caught.exception.args, vars(caught.exception))))
+        with self.assertRaisesRegex(ValueError, "omit_global_task_unavailable_at_this_setting"):
+            delegation.run_delegation(harness, dict(observation_id=harness.latest["observation_id"], sub_task=SUB,
+                                                    left_arm_motion=GRASP, omit_global_task=False, **ends("none")),
+                                      dict(tool_call_id="direct"))
+        self.assertIsNone(getattr(policy, "levels", None))
+        self.assertFalse([e for e in harness.store.events(limit=2000) if e["type"] == "policy_delegation.started"])
+        accepted = self.delegate(harness, call="plain", sub_task=SUB, left_arm_motion=GRASP, **ends("none"))
+        self.assertTrue(accepted.success, accepted.data)
+        self.assertNotIn("omit_global_task", policy.levels[0])
+
+    def test_true_still_accepts_the_field(self):
+        settings = Config.from_dict(dict(wall_oss=dict(GRIP))).wall_oss
+        request = delegation._request(dict(observation_id="obs_1", sub_task=SUB, left_arm_motion=GRASP,
+                                           omit_global_task=True, **ends("close")), settings)
+        self.assertIs(request["omit_global_task"], True)
+
+    def test_config_validation(self):
+        for good in (dict(GRIP, atom_per_call_omit=False), dict(L1_FIXED, atom_per_call_omit=False),
+                     dict(GRIP, atom_per_call_omit=True), dict(atom_per_call_omit=True)):
+            Config.from_dict(dict(wall_oss=good))
+        for bad in (dict(atom_per_call_omit=False), dict(GRIP, atom_per_call_omit=0),
+                    dict(GRIP, atom_per_call_omit="false"),
+                    dict(GRIP, gate="atom_levels_v1", atom_level_updates="fixed", atom_per_call_omit=False)):
+            with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
+                Config.from_dict(dict(wall_oss=bad))
+        with self.assertRaisesRegex(ConfigError, "atom_per_call_omit_false_requires_adapter_atom_and_gate_atom_l1_v1"):
+            Config.from_dict(dict(wall_oss=dict(L1_FIXED, gate="atom_levels_v1", atom_per_call_omit=False)))
+
+
 if __name__ == "__main__":
     unittest.main()

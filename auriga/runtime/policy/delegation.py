@@ -66,6 +66,17 @@ def policy_identity(settings):
 
 
 def _request(args, settings, native_remaining=None):
+    if args.get("omit_global_task") is not None and not getattr(settings, "atom_per_call_omit", True):
+        # wall_oss.atom_per_call_omit = false: the field is not offered (schema, field help) and a call that still
+        # passes it is refused here, before anything is recorded; wall_oss.atom_global_task is unaffected. Evidence
+        # (2026-12-05, 180-case benchmark in which only the Atom policy moves the arms and the actor writes the texts,
+        # harness 0c08a93 vs the previous harness, which had no such field): the actor set omit_global_task in 110 of
+        # 604 calls. In later calls of an episode the arm told to move travelled < 3 cm in the first 32 policy steps in
+        # 22.8% of the calls with the field vs 10.0% without, and two of the three lost bottle-into-dustbin episodes
+        # had it in their first call. The switch removes the per-call choice so that every call reads the run's
+        # Global Task setting.
+        raise ValueError("omit_global_task_unavailable_at_this_setting: the run sets whether the task instruction is "
+                         "sent; leave omit_global_task out")
     listed = _motion_list(settings)
     if args.get("next_motions") is not None and not listed:
         raise ValueError("next_motions_unavailable_at_this_setting: give one motion per call")

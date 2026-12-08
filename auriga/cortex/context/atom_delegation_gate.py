@@ -503,15 +503,18 @@ def adjust_schema(schema):
     return schema
 
 
-def adjust_schema_l1(schema, updates="fixed"):
+def adjust_schema_l1(schema, updates="fixed", per_call_omit=True):
     """The robot_policy_delegate input schema at atom_l1_v1: sub_task (required) and the two arm motion fields (at least
     one is required, checked at admission); no instruction. With wall_oss.atom_level_updates = gripper also the required
     left_arm_ends_on / right_arm_ends_on (close, open or none) and next_motions: up to three further {left_arm_motion,
-    right_arm_motion, left_arm_ends_on, right_arm_ends_on} items (at least one arm each, both end events required)."""
+    right_arm_motion, left_arm_ends_on, right_arm_ends_on} items (at least one arm each, both end events required).
+    ``per_call_omit`` (wall_oss.atom_per_call_omit): false leaves out the optional omit_global_task field (a call that
+    passes it is refused at admission, runtime/policy/delegation.py)."""
     schema["properties"].pop("instruction", None)
     for name in L1_FIELDS:
         schema["properties"][name] = dict(type="string", minLength=1, maxLength=MAX_LEVEL_CHARS)
-    schema["properties"]["omit_global_task"] = dict(type="boolean")
+    if per_call_omit:
+        schema["properties"]["omit_global_task"] = dict(type="boolean")
     schema["required"] = ["observation_id", "sub_task"]
     if _l1_gripper(updates):
         ends = ("left_arm_ends_on", "right_arm_ends_on")
