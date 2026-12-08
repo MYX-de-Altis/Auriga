@@ -771,6 +771,9 @@ class WallOssConfig(Section):
     # atom_level_updates = gripper: executed policy steps the policy keeps running under the same texts after the LAST
     # motion of a call ended on a gripper close, before the call returns (0 = return at once; runtime/policy/delegation.py).
     atom_l1_post_close_steps: int = option(0, minimum=0, maximum=96)
+    # atom_level_updates = gripper, diagnostic: false = a settled close advances / returns without the measured-jaw
+    # confirmation (gripper_events.verify_physical_close is skipped, nothing is deferred).
+    atom_l1_physical_close_check: bool = option(True)
     # gate atom_l1_v1: 'send' = the native task instruction is Atom's Global Task (L3); 'omit' = the policy reads only
     # the Sub Task (L2) and the Atom Task (L1): every request still carries the native text as its instruction (the
     # server requires one) plus omit_global_task, and the server leaves the Global Task line out of the prompt.
@@ -1602,6 +1605,9 @@ class Config(Section):
         if self.wall_oss.atom_l1_post_close_steps != 0 and (self.wall_oss.gate != 'atom_l1_v1'
                                                             or self.wall_oss.atom_level_updates != 'gripper'):
             raise ConfigError('wall_oss_atom_l1_post_close_steps_requires_gate_atom_l1_v1_and_atom_level_updates_gripper')
+        if not self.wall_oss.atom_l1_physical_close_check and (self.wall_oss.gate != 'atom_l1_v1'
+                                                               or self.wall_oss.atom_level_updates != 'gripper'):
+            raise ConfigError('wall_oss_atom_l1_physical_close_check_requires_gate_atom_l1_v1_and_atom_level_updates_gripper')
         if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate in ('atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1')
                                                 or self.wall_oss.atom_memory != 'delegation'):
             raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')

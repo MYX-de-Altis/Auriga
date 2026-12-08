@@ -253,6 +253,8 @@ def run_delegation(harness, args, correlation):
         call["monitor_summary"] = receipt.get("monitor")
         if levels is not None and call_omit_global_task:
             call["atom_global_task"] = "omit"
+        if motions is not None and not getattr(settings, "atom_l1_physical_close_check", True):
+            call["physical_close_check"] = False
         if motions is not None and getattr(settings, "atom_l1_post_close_steps", 0):
             # wall_oss.atom_l1_post_close_steps > 0: None when the call had no continuation (counted per episode).
             call.setdefault("post_close", None)
@@ -323,6 +325,8 @@ def _update_episode_summary(store, gate, call):
         advances = summary.setdefault("motion_advances", dict(gripper_event=0, supervisor_done=0))
         for key in advances:
             advances[key] += call["motions"].get(key, 0)
+    if "physical_close_check" in call:
+        entry["physical_close_check"] = call["physical_close_check"]
     if "post_close" in call:
         # wall_oss.atom_l1_post_close_steps > 0 only: calls whose last motion ended on a close and continued.
         summary.setdefault("post_close_calls", 0)
@@ -400,6 +404,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     # verdict is only counted, and the call and native budgets still apply (the call then returns motions_done early).
     post_close_steps = getattr(settings, "atom_l1_post_close_steps", 0) if motions is not None else 0
     post_close, post_close_stop = None, None
+    physical_close_check = getattr(settings, "atom_l1_physical_close_check", True)
     chunk_ids, inferences, observer_chunks = [], [], []
     steps, steps_known, last_row = 0, True, None
 
@@ -563,7 +568,17 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 post_close["ended_by"] = "elapsed"
                 stop = post_close_stop
                 break
-            if event is not None:
+            if event is not None and not physical_close_check:
+                # wall_oss.atom_l1_physical_close_check = false (diagnostic): a settled close advances or returns
+                # without consulting the measured jaw; nothing is deferred, and the settle rows still follow
+                # max_close_settle_rows. Evidence (0c08a93, two RoboDojo 10x5 runs on 2026-12-05): the call handed back
+                # a median 11 policy steps after the close event, and part of that delay is this confirmation: a jaw not
+                # yet confirmed costs 4-row re-plans up to max_close_settle_rows (0c08a93 smoke, 9 close checks: 5
+                # confirmed nearly shut, 3 deferrals, 1 timeout; the organize_table alarm-clock grasp waited 12 rows).
+                # Effect: runs with the check on and off separate the settle cut from the confirmation wait.
+                if any(item.get("gripper") == "closed" for item in event["events"]):
+                    inferences[-1]["physical_close_check"] = False
+            elif event is not None:
                 if any(item.get("gripper") == "closed" for item in event["events"]):
                     # Stopped jaws confirm a close: nearly shut, or stalled on a wide object (post-chunk snapshots);
                     # waiting is bounded by max_close_settle_rows extra rows across deferrals (gripper_events.py).

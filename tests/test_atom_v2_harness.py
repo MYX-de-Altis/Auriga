@@ -1263,5 +1263,63 @@ class PostCloseContinuationTests(DelegationFixture):
             Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_post_close_steps=24)))
 
 
+class PhysicalCloseCheckOffTests(DelegationFixture):
+    """wall_oss.atom_l1_physical_close_check = false: a settled close advances without the measured-jaw check."""
+
+    CLOSE, HOLD, OPEN = PostCloseContinuationTests.CLOSE, PostCloseContinuationTests.HOLD, PostCloseContinuationTests.OPEN
+    NARROW = PostCloseContinuationTests.NARROW
+    STILL = 0.97 * gripper_events.ARX_MAX_OPENING_M   # never confirmed with the check on (deferred at 10, 14, 18)
+    WIDE = gripper_events.ARX_MAX_OPENING_M
+    _run = PostCloseContinuationTests._run
+
+    def _grasp_place(self, script, openings, **options):
+        return self._run(script, openings=openings, next_motions=[dict(left_arm_motion=PLACE, **ends("open"))],
+                         **options)
+
+    def test_check_off_skips_the_measured_jaw_and_is_recorded(self):
+        policy, receipt, finished, summary = self._grasp_place(
+            [self.CLOSE, self.OPEN, [1.0] * 32], [self.STILL] + [self.WIDE] * 3, post_close=0,
+            atom_l1_physical_close_check=False)
+        self.assertEqual([levels["atom"]["left"] for levels in policy.levels[:2]], [GRASP, PLACE])
+        update = receipt["atom_updates"][0]
+        self.assertEqual((update["policy_steps"], update["trigger"]), (10, "gripper_event"))
+        self.assertNotIn("close_confirmation", update)
+        self.assertEqual(receipt["stop_reason"], "motions_done")
+        first = finished["inferences"][0]
+        self.assertIs(first["physical_close_check"], False)
+        self.assertNotIn("physical_close", first)
+        self.assertNotIn("physical_close_unconfirmed", first)
+        self.assertEqual(first["gripper_event"]["settled_policy_step"], 9)   # settle rows unchanged
+        self.assertNotIn("physical_close_check", finished["inferences"][1])   # the open event is not a close
+        self.assertIs(finished["gate_log"]["physical_close_check"], False)
+        self.assertIs(summary["calls"][-1]["physical_close_check"], False)
+
+    def test_check_on_is_the_default_and_unchanged(self):
+        policy, receipt, finished, summary = self._grasp_place(
+            [self.CLOSE, self.HOLD, self.HOLD, self.HOLD, self.OPEN, [1.0] * 32], [self.STILL] * 4 + [self.WIDE] * 3,
+            post_close=0)
+        update = receipt["atom_updates"][0]
+        self.assertEqual(update["policy_steps"], 22)   # deferred at 10, 14, 18; timeout at 22
+        self.assertEqual(update["close_confirmation"]["left"]["confirmed_by"], "timeout")
+        self.assertNotIn("physical_close_check", finished["gate_log"])
+        self.assertNotIn("physical_close_check", summary["calls"][-1])
+        self.assertFalse(any("physical_close_check" in item for item in finished["inferences"]))
+
+    def test_check_off_with_a_final_close_starts_the_continuation_at_the_settle_cut(self):
+        policy, receipt, finished, _ = self._run([self.CLOSE, self.HOLD, self.HOLD], post_close=24,
+                                                 openings=[self.STILL] * 4, atom_l1_physical_close_check=False)
+        self.assertEqual(receipt["post_close"]["start_policy_step"], 10)
+        self.assertEqual(receipt["policy_steps_used"], 34)
+
+    def test_physical_close_check_config_validation(self):
+        self.assertIs(Config.from_dict({}).wall_oss.atom_l1_physical_close_check, True)
+        self.assertIs(Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_physical_close_check=False))
+                                       ).wall_oss.atom_l1_physical_close_check, False)
+        Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_physical_close_check=True)))
+        for bad in (dict(L1_FIXED, atom_l1_physical_close_check=False), dict(atom_l1_physical_close_check=False),
+                    dict(GRIP, atom_l1_physical_close_check=0), dict(GRIP, atom_l1_physical_close_check="false")):
+            with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
+                Config.from_dict(dict(wall_oss=bad))
+
 if __name__ == "__main__":
     unittest.main()
