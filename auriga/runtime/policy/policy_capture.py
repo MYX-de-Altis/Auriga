@@ -89,8 +89,15 @@ class HeadFrameRing:
             ]
         return [img for _, img in selected], [step for step, _ in selected]
 
-    def write_history_capture(self, directory, *, before_sim_step=None, exclude_steps=()):
-        """Persist buffered head frames as a private head-only capture npz; None when empty."""
+    def write_history_capture(self, directory, *, before_sim_step=None, exclude_steps=(), step_ticks=None):
+        """Persist buffered head frames as a private head-only capture npz; None when empty.
+
+        ``step_ticks`` (optional, int >= 1): simulator ticks per policy/control step of the recorded ``sim_step``
+        values, stored with the capture (take it from the regular capture of the same call).
+        """
+        if step_ticks is not None and (isinstance(step_ticks, bool) or int(step_ticks) != step_ticks
+                                       or int(step_ticks) < 1):
+            raise ValueError("capture_step_ticks_must_be_positive_int")
         heads, sim_steps = self.snapshot(before_sim_step=before_sim_step, exclude_steps=exclude_steps)
         if not heads:
             return None
@@ -99,11 +106,14 @@ class HeadFrameRing:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"head-ring-{uuid.uuid4().hex}.npz"
-        np.savez(path, head=np.stack(heads), sim_steps=np.asarray(sim_steps, dtype=np.int64))
+        ticks = {} if step_ticks is None else {"step_ticks": int(step_ticks)}
+        np.savez(path, head=np.stack(heads), sim_steps=np.asarray(sim_steps, dtype=np.int64),
+                 **{key: np.asarray(value, dtype=np.int64) for key, value in ticks.items()})
         return dict(
             path=str(path),
             frames=len(heads),
             sim_steps=list(sim_steps),
             final_sim_step=sim_steps[-1],
             head_only=True,
+            **ticks,
         )

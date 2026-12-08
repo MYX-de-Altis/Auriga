@@ -417,6 +417,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                         ring_dir,
                         before_sim_step=obs_capture.get("final_sim_step"),
                         exclude_steps=obs_capture.get("sim_steps") or (),
+                        step_ticks=obs_capture.get("step_ticks"),
                     )
                     if ring_capture is not None:
                         pending.append(ring_capture)
@@ -470,7 +471,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 chunk_length=prediction.get("chunk_length"), executed_rows=len(rows),
                 inference_seconds=prediction.get("inference_seconds"),
                 memory_frame_ids=prediction.get("memory_frame_ids"),
-                **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames")
+                **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames", "step_ticks")
                    if key in prediction}, **({"gripper_event": event} if event is not None else {})))
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
                 inference_index=index, policy=policy_identity(settings), instruction=public["instruction"],

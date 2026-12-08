@@ -463,6 +463,174 @@ class AtomV2WireAndMemoryTests(unittest.TestCase):
             chosen_task_levels(dict(global_task="Task.", atom=dict(left=GRASP, right=None, left_described="yes")))
 
 
+# ----------------------------------------------------------------- 4. explicit_recent_v1 with RoboDojo tick units
+TICKS = 10  # RoboDojo: sim_step counts physics ticks, native_step_ticks (obs.collect_interval) = 10 per control step
+
+
+@unittest.skipUnless(HAVE_WIRE, "msgpack, msgpack_numpy and websockets required")
+class AtomTickUnitsTests(unittest.TestCase):
+    """Captures carry ``step_ticks``; explicit-mode frame ids are control steps (``sim_step // step_ticks``).
+
+    Timeline used throughout: call 1 starts at control step 0 and infers at 0, 16 and 32 (its last chunk, 33..48, is
+    executed but its capture is never consumed); the actor's own IK moves 49..120 fill the worker ring (64 deep:
+    57..120); call 2 starts at 120.
+    """
+
+    LEVELS = dict(global_task="Task.", sub_task=SUB, atom=dict(left=GRASP, right=None))
+
+    def setUp(self):
+        self.server = FakeAtomServer()
+        self.addCleanup(self.server.close)
+
+    def _session(self):
+        client = XPolicyLabClient(self.server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        self.session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode="explicit")
+
+    def _reset(self, call):
+        self.session.reset(task_id="task", context_key="c%d" % call, memory="episode", episode_key="run/ep/1")
+
+    def _add(self, steps, history=False):
+        steps = list(steps)
+        self.session.add_frames([_head(s) for s in steps], [s * TICKS for s in steps], history=history,
+                                step_ticks=TICKS)
+
+    def _infer(self):
+        res = self.session.infer(images(0), STATE, "rendered", None, dict(self.LEVELS))
+        self.assertEqual(self.server.errors, [])
+        self.assertEqual(res["step_ticks"], TICKS)
+        return res
+
+    def _first_call(self):
+        self._reset(1)
+        self._add([0])
+        self._infer()
+        for start in (1, 17):
+            self._add(range(start, start + 16))
+            self._infer()
+
+    def _assert_sent(self, res):
+        memory = self.server.observations[-1]["atom_memory_v1"]
+        self.assertEqual(self.server.observations[-1]["sim_frame"], res["sim_frame"])
+        self.assertEqual([f["sim_frame"] for f in memory["recent"]], res["recent_frame_ids"])
+        self.assertEqual([int(f["face_view"][0, 0, 0]) for f in memory["recent"]],
+                         [s % 251 for s in res["recent_frame_ids"]])
+        self.assertEqual([f["sim_frame"] for f in memory["atoms"][:-1]], res["long_term_frames"])
+
+    def test_tick_units_recent_view_grows_4_8_12_15_inside_a_call(self):
+        self._session()
+        self._reset(1)
+        self._add([0])
+        res = self._infer()
+        self.assertEqual((res["sim_frame"], res["recent_frame_ids"]), (0, []))
+        counts = []
+        for chunk in range(1, 6):
+            now = 16 * chunk
+            self._add(range(now - 15, now + 1))  # the 16 rows executed since the previous inference
+            res = self._infer()
+            self.assertEqual(res["sim_frame"], now)
+            counts.append(len(res["recent_frame_ids"]))
+            self.assertEqual(res["recent_frame_ids"], [now - 4 * k for k in range(counts[-1], 0, -1)])
+            self.assertEqual(res["long_term_frames"], [])
+            self._assert_sent(res)
+        self.assertEqual(counts, [4, 8, 12, 15, 15])
+
+    def test_tick_units_mid_episode_call_after_actor_motion_gets_full_recent_view(self):
+        self._session()
+        self._first_call()
+        self._reset(2)
+        self._add(range(57, 121))  # regular capture: worker-ring frames 57..119, then the current frame 120
+        res = self._infer()
+        self.assertEqual(res["sim_frame"], 120)
+        self.assertEqual(res["recent_frame_ids"], [120 - 4 * k for k in range(15, 0, -1)])
+        self.assertEqual(res["long_term_frames"], [0, 32])  # call 1's atom start and its hand-back frame
+        self._assert_sent(res)
+        self._add(range(121, 137))
+        res = self._infer()
+        self.assertEqual(res["recent_frame_ids"], [136 - 4 * k for k in range(15, 0, -1)])
+        self.assertEqual(res["long_term_frames"], [0, 32])
+        self._assert_sent(res)
+
+    def test_tick_units_long_term_memory_holds_only_atom_starts_and_hand_back_frames(self):
+        self._session()
+        self._first_call()
+        self._reset(2)
+        self._add(range(57, 121))
+        self._infer()
+        for start in (121, 137):
+            self._add(range(start, start + 16))
+            res = self._infer()
+        self.assertEqual(res["sim_frame"], 152)
+        self.assertEqual(res["long_term_frames"], [0, 32])
+        # Call 3 at 300: the robot moved without new worker-ring frames; the ring still holds 57..119, all older than
+        # the latest recorded frame (152), so they are skipped instead of being renumbered after it.
+        self._reset(3)
+        self._add(list(range(57, 120)) + [300])
+        res = self._infer()
+        self.assertEqual(res["sim_frame"], 300)
+        self.assertEqual(res["recent_frame_ids"], [])
+        # Only real atom starts (0, 120) and hand-back frames (32, 152); never the frames just before the current one.
+        self.assertEqual(res["long_term_frames"], [0, 32, 120, 152])
+        self._assert_sent(res)
+        self.assertEqual([f["sim_frame"] for f in self.server.observations[-1]["atom_memory_v1"]["atoms"]],
+                         [0, 32, 120, 152, 300])
+
+    def test_tick_units_sparse_history_frames_add_no_atom_starts_through_the_bridge(self):
+        # End to end through the stdio bridge: npz captures carry step_ticks, the harness ring records a head frame at
+        # every observation publish (every 5 control steps) and is passed first as a head-only history capture.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shape = images(0)["cam_head"].shape
+            raw = dict(vision={c: dict(color=v) for c, v in images(0).items()}, state=STATE, instruction="Task.")
+
+            def head(step):
+                return np.full(shape, step % 251, dtype=np.uint8)
+
+            def capture(ring_steps, current):
+                writer = PolicyCaptureWriter(tmp, step_ticks=TICKS)
+                for s in ring_steps:
+                    writer.add_head(s * TICKS, head(s))
+                writer.add(current * TICKS, raw)
+                return writer.write()
+
+            ring = HeadFrameRing(maxlen=64)
+            for s in range(0, 121, 5):
+                ring.record(s * TICKS, head(s))
+            policy = XPolicyLabProcessPolicy(self.server.url, python=sys.executable, timeout_s=5.0, replan_steps=16,
+                                             log_path=tmp / "bridge.log", adapter="atom",
+                                             instruction_levels="model_choice", atom_recent_mode="explicit")
+            try:
+                policy.reset(task_id="task", context_key="c1", memory="episode", episode_key="run/ep/1")
+                for ring_steps, current in (((), 0), (range(1, 16), 16), (range(17, 32), 32)):
+                    res = policy.infer([capture(ring_steps, current)["path"]], "rendered", None,
+                                       task_levels=dict(self.LEVELS))
+                    self.assertEqual(res["sim_frame"], current)
+                policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+                obs_capture = capture(range(57, 120), 120)
+                self.assertEqual(obs_capture["step_ticks"], TICKS)
+                ring_capture = ring.write_history_capture(tmp, before_sim_step=obs_capture["final_sim_step"],
+                                                          exclude_steps=obs_capture["sim_steps"],
+                                                          step_ticks=obs_capture["step_ticks"])
+                self.assertEqual(ring_capture["step_ticks"], TICKS)
+                self.assertEqual(ring_capture["sim_steps"], [s * TICKS for s in range(0, 56, 5)])
+                self.assertEqual(load_capture(ring_capture["path"], with_step_ticks=True)[-1], TICKS)
+                res = policy.infer([ring_capture["path"], obs_capture["path"]], "rendered", None,
+                                   task_levels=dict(self.LEVELS))
+                self.assertEqual(self.server.errors, [])
+                self.assertEqual((res["sim_frame"], res["step_ticks"]), (120, TICKS))
+                self.assertEqual(res["recent_frame_ids"], [120 - 4 * k for k in range(15, 0, -1)])
+                # History frames 35..55 lie in the gap after the hand-back frame 32: no atom starts of their own.
+                self.assertEqual(res["long_term_frames"], [0, 32])
+                self._assert_sent(res)
+                res = policy.infer([capture(range(121, 136), 136)["path"]], "rendered", None,
+                                   task_levels=dict(self.LEVELS))
+                self.assertEqual(res["recent_frame_ids"], [136 - 4 * k for k in range(15, 0, -1)])
+                self.assertEqual(res["long_term_frames"], [0, 32])
+                self.assertEqual(self.server.errors, [])
+            finally:
+                policy.close()
+
+
 class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
     def test_per_call_omit_global_task_and_ik_ring_wired_in_harness(self):
         captured_paths_count = []

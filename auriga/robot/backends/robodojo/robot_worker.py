@@ -615,7 +615,8 @@ class RoboDojoAdapter:
     def policy_observation(self):
         """Read-only capture of an external policy's inputs at the current step (plus recent IK head frames)."""
         from auriga.robot.motion.ee_chunk_motion import PolicyCaptureWriter
-        writer = PolicyCaptureWriter(self.directory / "policy_captures")
+        # control_step counts physics ticks (native_step_ticks per action); the capture carries that tick size.
+        writer = PolicyCaptureWriter(self.directory / "policy_captures", step_ticks=self.native_step_ticks)
         current_step = int(self.control_step)
         for buffered_step, head_rgb in getattr(self, "_ik_head_ring", ()):
             if buffered_step < current_step:

@@ -530,6 +530,8 @@ class AtomSession:
         self.new_call = False
         self.continued = False
         self.call_frames = 0
+        self.handback = None        # explicit mode: clock where a continued call handed the robot back (one start)
+        self.step_ticks = None      # explicit mode: simulator ticks per frame id of the latest capture (None: 1)
 
     def reset(self, *, task_id, context_key=None, memory="delegation", episode_key=None):
         if not isinstance(task_id, str) or not task_id:
@@ -550,12 +552,20 @@ class AtomSession:
             self.capacity = int(self.policy_meta.get("capacity", ATOM_LONG_TERM))
         self.task_id, self.episode_key, self.memory_mode, self.inferences = task_id, episode_key, memory, 0
         self.new_call, self.atom_key, self.continued, self.call_frames = True, None, bool(keep), 0
+        # Explicit mode: the frame the previous call ended on is the start of the actor's own motion; it becomes one
+        # atom start at the first timeline gap of this call (never one per sparse history frame).
+        self.handback = self.clock if keep else None
 
-    def add_frames(self, heads, sim_steps=None, *, history=False):
+    def add_frames(self, heads, sim_steps=None, *, history=False, step_ticks=None):
         """Head frames of executed steps; ``sim_steps`` (native step of each frame) when known.
 
         ``history=True`` marks head-only ring-buffer prefix captures (already-recorded steps <= ``self.last_sim`` are
         skipped rather than treated as new executed frames).
+
+        ``step_ticks`` (explicit mode): simulator ticks per policy/control step of ``sim_steps`` (RoboDojo counts
+        physics ticks, 10 per control step). Frame ids are ``sim_step // step_ticks``, the unit of the server's recent
+        stride; None behaves as 1. With ``step_ticks`` given, a frame whose id is not newer than the latest recorded
+        one is skipped (stale ring frames); without it such frames keep the synthetic renumbering below.
         """
         import numpy as np
 
@@ -564,14 +574,25 @@ class AtomSession:
         if sim_steps is not None and len(sim_steps) != len(heads):
             raise ValueError("capture_sim_steps_length_mismatch")
         explicit = self.effective_recent_mode == "explicit"
+        ticks = None
+        if step_ticks is not None:
+            if isinstance(step_ticks, bool) or int(step_ticks) != step_ticks or int(step_ticks) < 1:
+                raise ValueError("capture_step_ticks_must_be_positive_int")
+            ticks = int(step_ticks)
+            if explicit:
+                self.step_ticks = ticks
         for index, image in enumerate(heads):
             image = np.asarray(image)
             if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
                 raise ValueError("frame_image_must_be_uint8_hwc3")
             step = None if sim_steps is None else int(sim_steps[index])
+            if explicit and step is not None and ticks is not None:
+                step //= ticks  # simulator ticks -> policy/control steps (the frame id unit)
             first_of_continued_call = self.continued and self.call_frames == 0
             if history and step is not None and self.last_sim is not None and step <= self.last_sim:
                 continue
+            if explicit and ticks is not None and step is not None and self.clock >= 0 and step <= self.clock:
+                continue  # stale frame (already held or older than the latest): never given a made-up id
             self.call_frames += 1
             if explicit and step is not None:
                 if first_of_continued_call and self.last_sim is not None and step == self.last_sim:
@@ -581,10 +602,12 @@ class AtomSession:
                     self.clock = step
                 elif step > self.clock:
                     if step > self.clock + self.stride:
-                        # Real discontinuity (IK gap without intermediate ring frames): record hand-back frame
-                        # as an earlier atom start and begin a new contiguous segment at real step id.
-                        if self.atom_starts and self.atom_starts[-1] != self.clock:
-                            self.atom_starts.append(self.clock)
+                        # Real discontinuity (no frame on the stride grid in between): begin a new contiguous segment
+                        # at the real step id. The frame the previous call handed back on becomes one earlier atom
+                        # start, once per continued call (later gaps, e.g. between sparse history frames, add none).
+                        handback, self.handback = self.handback, None
+                        if handback is not None and self.atom_starts and self.atom_starts[-1] < handback:
+                            self.atom_starts.append(handback)
                         self.segment_start = step
                     self.clock = step
                 else:
@@ -723,15 +746,22 @@ class AtomSession:
         if omit:
             # What the model read: no L3 (the native text travelled only as the request's instruction).
             levels.update(l3=None, global_task_omitted=True, instruction_sent=global_task)
+        # Explicit mode: frame ids (sim_frame, recent_frame_ids, long_term_frames) are in units of step_ticks
+        # simulator ticks; multiply by it to get the simulator step.
+        ticks = dict(step_ticks=self.step_ticks or 1) if self.effective_recent_mode == "explicit" else {}
         return dict(actions=rows, chunk_length=len(rows), sim_frame=now, inference_seconds=elapsed,
                     memory_frame_ids=list(ids), recent_frame_ids=[i for i, _ in recent], atom_index=self.atom_index,
                     long_term_frames=[c for _, c in long_term], episode_continued=self.continued,
-                    recent_mode=self.effective_recent_mode, task_levels=levels)
+                    recent_mode=self.effective_recent_mode, task_levels=levels, **ticks)
 
 
 # --------------------------------------------------------------------------- stdio bridge
-def load_capture(path):
-    """Read one worker capture npz: head frames and (for full captures) the final three-camera RGB + EE state."""
+def load_capture(path, *, with_step_ticks=False):
+    """Read one worker capture npz: head frames and (for full captures) the final three-camera RGB + EE state.
+
+    ``with_step_ticks=True`` appends the capture's ``step_ticks`` (simulator ticks per control step; None when the
+    capture does not carry it) to the returned tuple.
+    """
     import numpy as np
 
     with np.load(path, allow_pickle=False) as data:
@@ -740,6 +770,9 @@ def load_capture(path):
         images = {camera: data["final_" + camera] for camera in POLICY_CAMERAS} if has_final else None
         state = {key: data["state_" + key] for key in STATE_KEYS} if has_final else None
         sim_steps = [int(step) for step in data["sim_steps"]] if "sim_steps" in data.files else None
+        step_ticks = int(data["step_ticks"]) if "step_ticks" in data.files else None
+    if with_step_ticks:
+        return heads, images, state, sim_steps, step_ticks
     return heads, images, state, sim_steps
 
 
@@ -754,10 +787,10 @@ def serve(session, client, lines, emit):
         elif operation == "infer":
             images = state = None
             for path in request["capture_paths"]:
-                heads, cap_images, cap_state, sim_steps = load_capture(path)
+                heads, cap_images, cap_state, sim_steps, step_ticks = load_capture(path, with_step_ticks=True)
                 is_history = cap_images is None or cap_state is None
                 if isinstance(session, AtomSession):
-                    session.add_frames(heads, sim_steps, history=is_history)
+                    session.add_frames(heads, sim_steps, history=is_history, step_ticks=step_ticks)
                 else:
                     session.add_frames(heads, sim_steps)
                 if not is_history:
