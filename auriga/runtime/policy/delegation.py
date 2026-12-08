@@ -388,6 +388,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             max_open_settle_rows=getattr(settings, "atom_l1_max_open_settle_rows", 6),
         )
         start_motion()
+        tracker.record_aperture(0, _latest_robot_state(harness))
     ik = dict(left=0, right=0)
     pending, stop, status = [], None, None
     final_observation = None
@@ -517,9 +518,22 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                               receipt.get("reason")))
                 break
             chunks_since_check += 1
+            robot_state = None
+            if tracker is not None:
+                robot_state = _latest_robot_state(harness)
+                tracker.record_aperture(steps, robot_state)
             if event is not None:
                 if any(item.get("gripper") == "closed" for item in event["events"]):
-                    confirmed, physical_details = verify_physical_close(_latest_robot_state(harness), event["events"])
+                    # Stopped jaws confirm a close: nearly shut, or stalled on a wide object (post-chunk snapshots);
+                    # waiting is bounded by max_close_settle_rows extra rows across deferrals (gripper_events.py).
+                    confirmed, physical_details = verify_physical_close(
+                        robot_state, event["events"], history=tracker.apertures, policy_step=steps,
+                        waited_rows=tracker.close_wait_rows(steps), max_wait_rows=tracker.max_close_settle_rows)
+                    if confirmed and any(info.get("aperture_normalized") is not None
+                                         for info in physical_details.values()):
+                        # Audit record (measured backends only; unmeasured ones keep their records unchanged).
+                        inferences[-1]["physical_close"] = physical_details
+                        event = dict(event, close_confirmation=physical_details)
                     if not confirmed:
                         inferences[-1]["physical_close_unconfirmed"] = physical_details
                         harness.store.event(
@@ -529,7 +543,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                             correlation,
                             source="policy_delegation",
                         )
-                        tracker.defer_close_confirmation(event)
+                        tracker.defer_close_confirmation(event, policy_step=steps)
                         event = None
             if event is not None:
                 if motion_index + 1 >= len(motions):
@@ -547,7 +561,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                                                     settled_by=event.get("settled_by"),
                                                     settled_policy_step=event.get("settled_policy_step"),
                                                     arm_events=[{key: item[key] for key in ("arm", "gripper", "policy_step")}
-                                                                for item in event["events"]]))
+                                                                for item in event["events"]],
+                                                    **({"close_confirmation": event["close_confirmation"]}
+                                                       if "close_confirmation" in event else {})))
                 # The supervisor checks the new motion after its own cadence of chunks.
                 chunks_since_check = 0
             if supervisor is not None and chunks_since_check >= every and steps < budget:

@@ -214,6 +214,137 @@ class PhysicalCloseDelegationLoopTests(DelegationFixture):
         self.assertEqual(response.data["receipt"]["stop_reason"], "motions_done")
 
 
+class StalledCloseConfirmationTests(unittest.TestCase):
+    """verify_physical_close accepts jaws that stopped on a wide object, not jaws that travel or never moved."""
+
+    EVENTS = [dict(arm="left", gripper="closed", policy_step=85)]
+
+    @staticmethod
+    def _state(aperture):
+        return dict(arms=dict(left=dict(gripper=dict(measured_normalized=aperture))))
+
+    def _verify(self, aperture, history, step, waited=0):
+        return verify_physical_close(self._state(aperture), self.EVENTS, history=dict(left=history), policy_step=step,
+                                     waited_rows=waited, max_wait_rows=10)
+
+    def test_wide_object_stall_is_confirmed(self):
+        # 2026-12-05 smoke, organize_table l1, alarm clock: 0.991 before the trigger (step 80), then 0.8768 / 0.8767.
+        ok, info = self._verify(0.8768, [(0, 0.990), (80, 0.991)], 90)
+        self.assertFalse(ok)  # the only earlier snapshot is before the trigger: the jaw was still travelling
+        self.assertEqual(info["left"]["reason"], "jaw_still_open")
+        self.assertFalse(info["left"]["stall"]["stalled"])
+        ok, info = self._verify(0.8767, [(0, 0.990), (80, 0.991), (90, 0.8768)], 94, waited=4)
+        self.assertTrue(ok)
+        self.assertEqual(info["left"]["confirmed_by"], "stalled")
+        stall = info["left"]["stall"]
+        self.assertEqual((stall["since_policy_step"], stall["over_steps"], stall["reference_policy_step"]), (90, 4, 80))
+        self.assertLessEqual(stall["change"], gripper_events.STALL_EPS)
+        self.assertAlmostEqual(stall["closed_by"], 0.1143, places=3)
+        self.assertEqual(info["left"]["waited_rows"], 4)
+
+    def test_jaws_still_travelling_are_not_confirmed(self):
+        for previous, now in ((0.95, 0.90), (0.905, 0.88)):  # 0.05 and 0.025 over 4 steps: still moving
+            ok, info = self._verify(now, [(80, 0.99), (90, previous)], 94)
+            self.assertFalse(ok)
+            self.assertEqual(info["left"]["reason"], "jaw_still_open")
+        # A snapshot fewer than STALL_MIN_STEPS steps back is no evidence of a stop: the window reaches back to 80.
+        ok, info = self._verify(0.877, [(80, 0.99), (92, 0.877)], 94)
+        self.assertFalse(ok)
+        self.assertEqual(info["left"]["stall"]["since_policy_step"], 80)
+        ok, info = self._verify(0.877, [(92, 0.877)], 94)
+        self.assertFalse(ok)
+        self.assertNotIn("stall", info["left"])
+
+    def test_gripper_that_never_moved_is_not_confirmed(self):
+        ok, info = self._verify(0.99, [(80, 0.99), (90, 0.99)], 94)
+        self.assertFalse(ok)
+        self.assertEqual(info["left"]["reason"], "jaw_still_open")
+        self.assertLess(info["left"]["stall"]["closed_by"], gripper_events.STALL_MIN_CLOSURE)
+
+    def test_narrow_full_close_is_confirmed_at_once(self):
+        for history in ([], [(0, 1.0)], [(0, 1.0), (40, 0.99)]):
+            ok, info = self._verify(0.30, history, 44)
+            self.assertTrue(ok)
+            self.assertEqual(info["left"]["confirmed_by"], "closed_at_most")
+        ok, info = verify_physical_close(dict(arms=dict(left=dict(gripper=dict(position_m=[0.015, 0.015])))),
+                                         self.EVENTS)
+        self.assertTrue(ok)
+
+    def test_unmeasured_backend_is_unchanged(self):
+        for state in (None, {}, dict(arms=dict(left=dict(gripper=dict(command_normalized=0.3))))):
+            ok, info = verify_physical_close(state, self.EVENTS, history=dict(left=[(0, 1.0)]), policy_step=12,
+                                             waited_rows=0, max_wait_rows=10)
+            self.assertTrue(ok)
+            self.assertEqual(info["left"]["confirmed_by"], "unmeasured")
+            self.assertIsNone(info["left"]["aperture_normalized"])
+
+    def test_timeout_bound_advances_and_is_recorded(self):
+        ok, info = self._verify(0.99, [(80, 0.99), (90, 0.99)], 98, waited=8)
+        self.assertFalse(ok)
+        ok, info = self._verify(0.99, [(80, 0.99), (90, 0.99), (98, 0.99)], 102, waited=12)
+        self.assertTrue(ok)
+        self.assertEqual((info["left"]["confirmed_by"], info["left"]["reason"], info["left"]["waited_rows"]),
+                         ("timeout", "jaw_still_open", 12))
+
+
+class StalledCloseDelegationLoopTests(DelegationFixture):
+    """The loop keeps post-chunk aperture snapshots, confirms a stalled wide grasp after one short re-plan and bounds the
+    waiting by max_close_settle_rows."""
+
+    CLOSE = [1.0] * 3 + [0.89, 0.78, 0.72, 0.70, 0.70, 0.70, 0.70, 0.70] + [0.70] * 21
+    HOLD = [0.70] * 32
+    OPEN = [0.70] * 2 + [0.85, 0.95, 1.0, 1.0, 1.0, 1.0, 1.0] + [1.0] * 23
+
+    def _run(self, openings, script):
+        policy = ScriptedGripperPolicy([(cmd, [1.0] * 32) for cmd in script])
+
+        class Robot(PhysicalGripperRobot):
+            def __init__(self, root, **kwargs):
+                super().__init__(root, physical_sequence=[dict(opening_m=value, goal_normalized=0.7,
+                                                               goal_source_kind="command") for value in openings],
+                                 **kwargs)
+
+        harness, _ = self.harness(temporary(self), policy, wall_oss=dict(GRIP, replan_steps=16,
+                                                                         atom_l1_monitor_every_chunks=8),
+                                  robot_class=Robot)
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor([])
+        response = self.delegate(harness, call="stall", sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                 next_motions=[dict(left_arm_motion=PLACE, **ends("open"))])
+        self.assertTrue(response.success, response.data)
+        unconfirmed = [e["payload"] for e in harness.store.events(limit=2000)
+                       if e["type"] == "policy_delegation.physical_close_unconfirmed"]
+        return policy, response.data["receipt"], unconfirmed
+
+    def test_wide_grasp_stall_confirmed_after_one_short_replan(self):
+        wide = 0.88 * gripper_events.ARX_MAX_OPENING_M  # jaws stop on an object ~78 mm wide
+        policy, receipt, unconfirmed = self._run([wide, wide, gripper_events.ARX_MAX_OPENING_M],
+                                                 [self.CLOSE, self.HOLD, self.OPEN])
+        self.assertEqual([item["atom"]["left"] for item in policy.levels[:3]], [GRASP, GRASP, PLACE])
+        self.assertEqual(len(unconfirmed), 1)
+        self.assertEqual(unconfirmed[0]["details"]["left"]["reason"], "jaw_still_open")
+        self.assertIn("stall", unconfirmed[0]["details"]["left"])
+        close = receipt["atom_updates"][0]["close_confirmation"]["left"]
+        self.assertEqual(close["confirmed_by"], "stalled")
+        self.assertAlmostEqual(close["aperture_normalized"], 0.88)
+        self.assertEqual(close["stall"]["over_steps"], 4)
+        self.assertEqual(receipt["stop_reason"], "motions_done")
+
+    def test_unconfirmed_close_times_out_after_max_close_settle_rows(self):
+        still = 0.97 * gripper_events.ARX_MAX_OPENING_M  # the jaw never closes by a clear margin
+        policy, receipt, unconfirmed = self._run([still] * 4 + [gripper_events.ARX_MAX_OPENING_M],
+                                                 [self.CLOSE, self.HOLD, self.HOLD, self.HOLD, self.OPEN])
+        self.assertEqual([item["atom"]["left"] for item in policy.levels[:5]], [GRASP] * 4 + [PLACE])
+        # Settled at row 9 (10 rows), then 4-row re-plans: checks at 10, 14, 18 defer; at 22 it has waited 12 >= 10 rows.
+        self.assertEqual([item["policy_steps"] for item in unconfirmed], [10, 14, 18])
+        update = receipt["atom_updates"][0]
+        self.assertEqual(update["policy_steps"], 22)
+        self.assertEqual((update["close_confirmation"]["left"]["confirmed_by"],
+                          update["close_confirmation"]["left"]["waited_rows"]), ("timeout", 12))
+        self.assertEqual(receipt["stop_reason"], "motions_done")
+
+
 # ----------------------------------------------------------------- 2. Dummy hold removal & v2 defaults
 class NoDummyHoldAndDefaultsTests(unittest.TestCase):
     def test_v2_defaults_replan_16_and_monitor_every_2_chunks(self):

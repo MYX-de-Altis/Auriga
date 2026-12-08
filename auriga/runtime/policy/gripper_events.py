@@ -24,7 +24,9 @@ Two-phase transition + velocity-plateau settlement:
   / ``max_open_settle_rows`` (6) rows have elapsed post-trigger. If a required arm triggers near the end of the chunk
   and is still moving at ``limit - 1``, the full chunk is executed and settlement continues on the next replan chunk.
 * On ``close``, the delegation loop also verifies post-chunk physical ``robot_state`` jaw aperture (when exposed by the
-  backend) before auto-advancing to the next motion (e.g. ``Place``).
+  backend) before auto-advancing to the next motion (e.g. ``Place``): the jaws must have stopped, either nearly shut
+  (aperture <= ``CLOSED_AT_MOST``) or stalled on an object (``verify_physical_close``); after
+  ``max_close_settle_rows`` extra rows without confirmation the motion advances anyway and the timeout is recorded.
 """
 
 SIDES = ("left", "right")
@@ -41,6 +43,20 @@ MAX_OPEN_SETTLE_ROWS = 6
 # ARX X5 total jaw opening in metres (sum of both finger joints).
 ARX_MAX_OPENING_M = 0.088807166
 PHYSICAL_VELOCITY_MAX_M_S = 0.02
+
+# Stalled-jaw confirmation of a close (normalised aperture = total opening / ARX_MAX_OPENING_M; see
+# verify_physical_close). Chosen from the actuator, not fitted to one grasp: an unobstructed ARX jaw closes about
+# 5 mm per finger per control step (RoboDojo smoke 2026-12-05, hang_mugs l0 left arm: 0.0423 -> 0.0372 -> 0.0160 m per
+# finger over 1 and 4 steps), i.e. ~0.11 normalised per step and ~0.34 over PLATEAU_ROWS steps, while a jaw resting on
+# an object drifts by at most ~0.01 per 4 steps (finger mismatch and contact creep of 0.2-0.5 mm).
+# * STALL_EPS 0.02 (~1.8 mm of total opening): about 6 % of the free travel over the window, so a jaw moving at even a
+#   tenth of its free speed exceeds it, and about twice the resting drift.
+# * STALL_MIN_STEPS = PLATEAU_ROWS: the window is at least as long as the command-plateau test of the settle phase.
+# * STALL_MIN_CLOSURE 0.05 (~4.4 mm, under half a step of free travel, ~5x the drift): the jaw must have closed by this
+#   much since the close was triggered, so a gripper that has not started moving is never taken for a stalled one.
+STALL_EPS = 0.02
+STALL_MIN_STEPS = PLATEAU_ROWS
+STALL_MIN_CLOSURE = 0.05
 
 
 def _command(row, side):
@@ -95,12 +111,50 @@ def measured_gripper_state(robot_state, side):
     return aperture, speed
 
 
-def verify_physical_close(robot_state, arm_events):
+def stall_measurement(samples, policy_step, aperture, trigger_step):
+    """How far the jaw moved over the last ``STALL_MIN_STEPS``+ executed steps and how far it closed since the trigger.
+
+    ``samples``: ``(policy_step, aperture)`` snapshots of one arm, oldest first (post-chunk ``robot_state``, plus the
+    call start); ``aperture`` is the current one at ``policy_step``. The window starts at the latest snapshot at least
+    ``STALL_MIN_STEPS`` steps earlier; the reference is the latest snapshot at or before the trigger (else the oldest).
+    Returns None when no snapshot is old enough.
+    """
+    samples = [(step, value) for step, value in samples or () if step < policy_step]
+    earlier = [(step, value) for step, value in samples if step <= policy_step - STALL_MIN_STEPS]
+    if aperture is None or not earlier:
+        return None
+    since_step, since = earlier[-1]
+    before = [(step, value) for step, value in samples if trigger_step is not None and step <= trigger_step]
+    reference_step, reference = before[-1] if before else samples[0]
+    change, closed_by = abs(aperture - since), reference - aperture
+    return dict(change=round(change, 5), over_steps=policy_step - since_step, since_policy_step=since_step,
+                closed_by=round(closed_by, 5), reference_aperture=round(reference, 5),
+                reference_policy_step=reference_step,
+                stalled=change <= STALL_EPS and closed_by >= STALL_MIN_CLOSURE)
+
+
+def verify_physical_close(robot_state, arm_events, *, history=None, policy_step=None, waited_rows=0,
+                          max_wait_rows=None):
     """Verify post-chunk physical ``robot_state`` confirms every closed arm has physically closed & stopped.
 
-    Returns ``(confirmed: bool, details: dict)``. When the backend exposes neither ``measured_normalized`` nor
-    ``position_m`` for an arm, that arm is treated as unmeasured (confirmed=True) so minimal test fixtures pass.
+    Returns ``(confirmed: bool, details: dict)``; ``details[arm]`` holds the aperture, the stall measurement and
+    ``confirmed_by`` (``closed_at_most`` | ``stalled`` | ``unmeasured`` | ``timeout``) or the ``reason`` it is not
+    confirmed. When the backend exposes neither ``measured_normalized`` nor ``position_m`` for an arm, that arm is
+    treated as unmeasured (confirmed=True) so minimal test fixtures pass.
+
+    ``history`` ({arm: [(policy_step, aperture), ...]}) and ``policy_step`` enable the stall clause; ``waited_rows``
+    (rows executed since the first unconfirmed check of this close) and ``max_wait_rows`` bound the waiting.
     """
+    # Fix (2026-12-05 smoke, Auriga abbb13b, organize_table layout 1, left arm grasping the alarm clock): the check
+    # demanded aperture <= CLOSED_AT_MOST (0.80) only. With the command at 0.68-0.70 the measured aperture was 0.877 /
+    # 0.877 / 0.866 / 0.862 at policy steps 90 / 94 / 98 / 102: four jaw_still_open deferrals in 4-row re-plans (16 extra
+    # steps) while the fingers stood still at ~0.0385 m (the actuator closes freely ~0.02 m in 4 steps); it was confirmed
+    # only when the aperture touched ~0.80, and the clock then slipped during transport. Any object wider than ~7 cm
+    # (0.8 x 88.8 mm) could never be confirmed. The check is meant to hold the next motion while the jaws still travel
+    # after the command plateaued, so it now also accepts stalled jaws (no motion over >= STALL_MIN_STEPS steps after a
+    # clear closure, constants above): the clock is confirmed at step 94; the three narrow closes of the same run
+    # (commands 0.095 / 0.185 / 0.52) stay confirmed at once by the first clause. Waiting is bounded by the caller.
+    history = history or {}
     details = {}
     confirmed = True
     for item in arm_events:
@@ -109,13 +163,28 @@ def verify_physical_close(robot_state, arm_events):
         side = item["arm"]
         aperture, speed = measured_gripper_state(robot_state, side)
         arm_info = dict(aperture_normalized=aperture, speed_m_s=speed)
-        if aperture is not None and aperture > CLOSED_AT_MOST:
+        stall = (stall_measurement(history.get(side), policy_step, aperture, item.get("policy_step"))
+                 if policy_step is not None else None)
+        if stall is not None:
+            arm_info["stall"] = stall
+        if aperture is not None and aperture > CLOSED_AT_MOST and not (stall or {}).get("stalled"):
             arm_info["reason"] = "jaw_still_open"
             confirmed = False
         elif speed is not None and speed > PHYSICAL_VELOCITY_MAX_M_S:
             arm_info["reason"] = "jaw_still_moving"
             confirmed = False
+        else:
+            arm_info["confirmed_by"] = ("unmeasured" if aperture is None else
+                                        "closed_at_most" if aperture <= CLOSED_AT_MOST else "stalled")
         details[side] = arm_info
+    if max_wait_rows is not None:
+        timed_out = not confirmed and waited_rows >= max_wait_rows
+        for arm_info in details.values():
+            arm_info["waited_rows"] = waited_rows
+            if timed_out and "reason" in arm_info:
+                arm_info["confirmed_by"] = "timeout"
+        if timed_out:
+            confirmed = True
     return confirmed, details
 
 
@@ -149,12 +218,34 @@ class GripperTracker:
         # events: the current motion's required events; fired: those of every motion; ignored: all other transitions.
         self.targets, self.events, self.fired, self.ignored, self.motion = {}, [], [], [], 0
         self.pending_settlement = None
+        # Measured aperture per arm after every executed chunk (and at the call start): [(policy_step, aperture)].
+        # The loop cannot see per-step finger positions (an EE chunk publishes no intermediate observation and its
+        # policy capture keeps only the last step's inputs), so the stall test uses these post-chunk snapshots.
+        self.apertures = {side: [] for side in SIDES}
+        self.close_wait_since = None  # policy step of the first unconfirmed check of the current close
 
     def begin(self, ends, motion):
         """Start motion ``motion`` (1-based) with ``ends`` {left, right}: 'close' | 'open' | 'none' per arm."""
         self.targets = {side: TARGETS[ends[side]] for side in SIDES if ends.get(side) in TARGETS}
         self.events, self.motion = [], motion
         self.pending_settlement = None
+        self.close_wait_since = None
+
+    def record_aperture(self, policy_step, robot_state):
+        """Keep the measured aperture of each arm (when the backend exposes it) at ``policy_step``."""
+        for side in SIDES:
+            aperture, _ = measured_gripper_state(robot_state, side)
+            if aperture is None:
+                continue
+            samples = self.apertures[side]
+            if samples and samples[-1][0] == policy_step:
+                samples[-1] = (policy_step, aperture)
+            else:
+                samples.append((policy_step, aperture))
+
+    def close_wait_rows(self, policy_step):
+        """Rows executed since the first unconfirmed physical check of the current close (0 before any)."""
+        return 0 if self.close_wait_since is None else max(0, policy_step - self.close_wait_since)
 
     def _max_settle_rows(self):
         if any(target == "closed" for target in self.targets.values()):
@@ -231,8 +322,12 @@ class GripperTracker:
             events=[dict(event) for event in pending["events"]],
         )
 
-    def defer_close_confirmation(self, event):
-        """Re-arm settlement on the next chunk when post-chunk physical ``robot_state`` did not confirm closure."""
+    def defer_close_confirmation(self, event, policy_step=None):
+        """Re-arm settlement on the next chunk when post-chunk physical ``robot_state`` did not confirm closure.
+
+        ``policy_step`` (the check's step) starts the count of waiting rows at the first deferral of this close."""
+        if self.close_wait_since is None and policy_step is not None:
+            self.close_wait_since = policy_step
         watched = [item["arm"] for item in event["events"]] or list(self.targets.keys())
         self.pending_settlement = dict(
             trigger_row=None,
