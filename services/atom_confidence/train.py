@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import math
 import random
@@ -14,6 +15,7 @@ from torch.nn import functional as F
 
 from .cli_args import add_no_direct_kv_argument
 from .judge import MCJudge, load_expert
+from .utils import AtomKVForward, MissingDecisionInputs, load_raw_request, missing_input, require_fields
 
 
 class Decision(NamedTuple):
@@ -23,13 +25,18 @@ class Decision(NamedTuple):
     subtask: str
     index: int
     success: bool
+    source: str = "record"
+    alternate: Path | None = None
 
 
-def read_manifest(path, policy_id, *, no_direct_kv=False):
-    """One scored L2 attempt per line. Keep the parent episode and case in one split."""
+def read_manifest(path, policy_id, *, no_direct_kv=False, allow_fallback=False):
+    """Keep case splits intact. Fixed-format consumers get only the requested source."""
     if type(no_direct_kv) is not bool:
         raise ValueError("no_direct_kv must be a boolean")
     splits = {"train": [], "val": []}
+    fields = ("raw_record", "record") if no_direct_kv else ("record", "raw_record")
+    if not allow_fallback:
+        fields = fields[:1]
     attempts, groups, episodes, paths, decision_ids = set(), {}, {}, set(), set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -57,17 +64,26 @@ def read_manifest(path, policy_id, *, no_direct_kv=False):
             idx = decision.get("index")
             if type(idx) is not int or idx <= last or (ep, idx) in decision_ids:
                 raise ValueError(f"{ep}/{sid}: invalid or reused decision index")
-            field = "raw_record" if no_direct_kv else "record"
-            record = decision.get(field)
-            if not isinstance(record, str) or not record.strip():
-                raise ValueError(f"{ep}/{sid}: missing {field} path for decision {idx}")
-            file = (path.parent / record).resolve()
-            if file in paths or not file.is_file():
-                raise ValueError(f"{ep}: reused or missing capture: {file}")
+            sources = []
+            for field in fields:
+                record = decision.get(field)
+                if record is None or (isinstance(record, str) and not record.strip()):
+                    continue
+                if not isinstance(record, str):
+                    raise ValueError(f"{ep}/{sid} decision {idx}: invalid {field} path")
+                file = (path.parent / record).resolve()
+                if file.is_file():
+                    if file in paths:
+                        raise ValueError(f"{ep}/{sid} decision {idx}: reused capture: {file}")
+                    paths.add(file)
+                    sources.append((field, file))
+            if not sources:
+                raise MissingDecisionInputs(f"{ep}/{sid} decision {idx}: missing {' or '.join(fields)} file")
+            source, primary = sources[0]
+            alternate = sources[1][1] if len(sources) == 2 else None
             last = idx
             decision_ids.add((ep, idx))
-            paths.add(file)
-            splits[split].append(Decision(file, ep, sid, prompt, idx, row["subtask_success"]))
+            splits[split].append(Decision(primary, ep, sid, prompt, idx, row["subtask_success"], source, alternate))
     for split, decisions in splits.items():
         if not decisions:
             raise ValueError(f"empty {split} split")
@@ -77,25 +93,84 @@ def read_manifest(path, policy_id, *, no_direct_kv=False):
 def read_capture(path, episode_id, subtask_id, subtask, index):
     """Read one decision and verify its identity without passing labels to the backend."""
     sample = torch.load(path, map_location="cpu", weights_only=True)
+    require_fields(sample, ("format", "episode_id", "subtask_id", "subtask", "index"), path)
     identity = tuple(sample.get(k) for k in ("format", "episode_id", "subtask_id", "subtask", "index"))
     expected = ("atom-l2-decision-v1", episode_id, subtask_id, subtask, index)
     if identity != expected:
         raise ValueError(f"L2 capture identity/prompt/order mismatch: {path}")
+    require_fields(sample, ("policy_id", "layer_ids", "refiner", "kv", "candidate", "condition", "remaining_steps"), path)
+    kv = sample["kv"]
+    if not isinstance(kv, (list, tuple)):
+        raise ValueError(f"{path}: invalid KV container")
+    if not kv or len(kv) < len(sample["layer_ids"]):
+        raise MissingDecisionInputs(f"{path}: missing final-pass KV layers")
+    for pair in kv:
+        if pair is None:
+            raise MissingDecisionInputs(f"{path}: missing KV layer")
+        if not isinstance(pair, (list, tuple)) or len(pair) > 2:
+            raise ValueError(f"{path}: invalid KV pair")
+        if len(pair) < 2 or any(missing_input(t) for t in pair):
+            raise MissingDecisionInputs(f"{path}: missing key or value in KV")
     return sample
 
 
 def decision_reader(*, no_direct_kv, atom_config, expert, device):
+    """Fixed-source reader for callers auditing a specific capture or replay."""
     if type(no_direct_kv) is not bool:
         raise ValueError("no_direct_kv must be a boolean")
     if not no_direct_kv:
         return read_capture
     if not atom_config:
         raise ValueError("raw decision replay requires atom_config")
-    from .utils import AtomKVForward
     return AtomKVForward.from_config(atom_config, expert, device).read_raw
 
 
+class TrainingReader:
+    """Choose a source for each decision, initializing the frozen Atom on first replay."""
+
+    def __init__(self, atom_config, expert, device):
+        self.atom_config = atom_config
+        self.expert = expert
+        self.device = device
+        self.atom = None
+        self.atom_load_seconds = 0.
+        self.counts = Counter()
+
+    def read(self, entry):
+        identity = (entry.episode_id, entry.subtask_id, entry.subtask, entry.index)
+        other = "record" if entry.source == "raw_record" else "raw_record"
+        reasons = []
+        for field, path in ((entry.source, entry.path), (other, entry.alternate)):
+            if path is None:
+                reasons.append(f"{field}: no file")
+                continue
+            try:
+                if field == "record":
+                    sample = read_capture(path, *identity)
+                else:
+                    if not self.atom_config:
+                        raise MissingDecisionInputs("raw decision replay requires --atom-config")
+                    if self.atom is None and not Path(self.atom_config).is_file():
+                        raise MissingDecisionInputs(f"missing --atom-config file: {self.atom_config}")
+                    raw = load_raw_request(path, *identity, policy_id=self.expert["policy_id"])
+            except (MissingDecisionInputs, FileNotFoundError) as exc:
+                reasons.append(f"{field}: {exc}")
+                continue
+            if field == "raw_record":
+                if self.atom is None:
+                    start = perf_counter()
+                    self.atom = AtomKVForward.from_config(self.atom_config, self.expert, self.device)
+                    self.atom_load_seconds = perf_counter() - start
+                sample = self.atom.replay_request(raw, path)
+            self.counts[field] += 1
+            return sample
+        raise MissingDecisionInputs(f"{entry.episode_id}/{entry.subtask_id} decision {entry.index}: "
+                                    + "; ".join(reasons))
+
+
 def read_sample(entry, reader=read_capture):
+    if isinstance(reader, TrainingReader):
+        return reader.read(entry)
     return reader(entry.path, entry.episode_id, entry.subtask_id, entry.subtask, entry.index)
 
 
@@ -150,8 +225,8 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
     torch.manual_seed(seed)
     rng = random.Random(seed)
     expert = load_expert(expert_file, device)
-    splits = read_manifest(manifest, expert["policy_id"], no_direct_kv=no_direct_kv)
-    reader = decision_reader(no_direct_kv=no_direct_kv, atom_config=atom_config, expert=expert, device=atom_device or device)
+    splits = read_manifest(manifest, expert["policy_id"], no_direct_kv=no_direct_kv, allow_fallback=True)
+    reader = TrainingReader(atom_config, expert, atom_device or device)
     rng.shuffle(splits["train"])
     start_time = perf_counter()
     first_sample = read_sample(splits["train"][0], reader)
@@ -164,6 +239,7 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
     total_steps = epochs * math.ceil(len(entries) / batch_size)
     step = 0
     interval_decisions = 0
+    previous_load_seconds = 0.
     for epoch in range(1, epochs + 1):
         if epoch > 1:
             rng.shuffle(entries)
@@ -191,9 +267,16 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
             if torch.device(device).type == "cuda":
                 torch.cuda.synchronize(device)
             train_seconds = perf_counter() - start_time
+            train_seconds -= reader.atom_load_seconds - previous_load_seconds
+            train_sources = dict(reader.counts)
+            reader.counts.clear()
             metrics = validate(judge.eval(), expert, splits["val"], reader)
             metrics.update(no_direct_kv=no_direct_kv, train_seconds=train_seconds,
                            train_decisions=interval_decisions, train_decisions_per_second=interval_decisions / train_seconds)
+            metrics.update(train_sources=train_sources, val_sources=dict(reader.counts),
+                           atom_load_seconds=reader.atom_load_seconds - previous_load_seconds)
+            previous_load_seconds = reader.atom_load_seconds
+            reader.counts.clear()
             print(json.dumps(dict(epoch=epoch, global_step=step, lr=step_lr, **metrics)), flush=True)
             checkpoint = dict(format="atom-l2-mc-v1", policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
                               refiner=expert["refiner"], config=judge.config, state=judge.state_dict(), seed=seed,

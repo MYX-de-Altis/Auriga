@@ -11,5 +11,5 @@ def _parse_bool(value):
 
 def add_no_direct_kv_argument(parser):
     parser.add_argument("--no-direct-kv", nargs="?", type=_parse_bool, const=True, default=False,
-                        metavar="{true,false}", help="rerun Atom from raw L2 requests when set or true; "
-                        "use dataset KV when omitted or false")
+                        metavar="{true,false}", help="prefer raw L2 replay when true, or dataset KV when false "
+                        "(default); training uses the other source when the preferred inputs are missing")

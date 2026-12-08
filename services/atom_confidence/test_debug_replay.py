@@ -7,12 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import numpy as np
 import torch
 
 from .debug_replay import main, tensor_error
-from .test_raw_replay import FixturePolicy
-from .test_mc import L2, OBS
+from .test_raw_replay import FixturePolicy, raw_observation
+from .test_mc import L2
 from .utils import AtomKVForward, record_raw_decision
 from .wallx import export_policy_expert
 
@@ -22,7 +21,7 @@ class ManualAuditTest(unittest.TestCase):
         policy = FixturePolicy(torch.device("cpu"))
         expert = export_policy_expert(policy, policy_id="test-policy")
         runner = AtomKVForward(policy, expert, "cpu")
-        obs = dict(OBS, vision={"cam_head": {"color": np.zeros((2, 2, 3), dtype=np.uint8)}})
+        obs = raw_observation()
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             decisions = []
