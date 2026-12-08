@@ -398,6 +398,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     # Head images at the call start and at every check: (policy steps, bytes); the last one is the previous check.
     head_history = [(0, start_head)] if start_head else []
     chunks_since_check = 0
+    loop_ended = False
     try:
         try:
             if memory == "delegation":
@@ -572,7 +573,12 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             if not sink:
                 stop = ("policy_input_unavailable", "chunk_returned_no_policy_capture")
                 break
+        loop_ended = True
     finally:
+        tail = None
+        if (atom and loop_ended and inferences and pending
+                and stop is not None and stop[0] not in ("policy_timeout", "policy_error")):
+            tail = _merge_tail_frames(policy, pending)
         for item in pending:
             discard_policy_capture(item)
     reason, detail = stop
@@ -598,7 +604,28 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
         receipt["end_events"] = tracker.fired
         receipt["ignored_gripper_events"] = tracker.ignored
     return receipt, dict(inferences=inferences, chunks=observer_chunks,
-                         policy_client=getattr(policy, "metadata", None))
+                         policy_client=getattr(policy, "metadata", None), **({"tail_frames": tail} if tail else {}))
+
+
+def _merge_tail_frames(policy, pending):
+    """Call end (Atom): pass the final chunk's capture to the policy session before it is discarded.
+
+    The capture of a chunk is consumed by the NEXT inference, so the rows executed after a call's last inference never
+    reached the session. Evidence (2026-12-05 smoke, organize_table l1): the third call started with 11 recent frames
+    instead of 15 because control steps 228 and 232 of the previous call's final chunk were missing, and the frame the
+    session took for the hand-back was the start of that chunk, not the real last frame. The process policy only sends
+    this in explicit recent mode (strict/legacy exchanges stay byte-identical). Best effort: a failure is recorded in
+    the observer record and never changes the call's stop reason or status. Returns that record, or None."""
+    merge = getattr(policy, "add_tail_frames", None)
+    if not callable(merge):
+        return None
+    try:
+        reply = merge([capture_path(item) for item in pending])
+    except Exception as error:
+        return dict(captures=len(pending), error=f"{type(error).__name__}: {error}"[:300])
+    if not isinstance(reply, dict):
+        return None
+    return dict(captures=len(pending), **{key: reply[key] for key in ("added", "last_frame", "error") if key in reply})
 
 
 def monitor_mode(settings):

@@ -631,6 +631,183 @@ class AtomTickUnitsTests(unittest.TestCase):
                 policy.close()
 
 
+# ----------------------------------------------------------------- 5. final-chunk (tail) frames and the hand-back atom start
+@unittest.skipUnless(HAVE_WIRE, "msgpack, msgpack_numpy and websockets required")
+class AtomTailFramesTests(unittest.TestCase):
+    """End to end through the stdio bridge, npz captures with step_ticks (ids below are control steps).
+
+    Call 1 infers at 0, 16, 32, 48 and 64; its final chunk executes 65..80. With ``add_tail_frames`` that chunk reaches
+    the session at the call end, so the call's true last frame is 80.
+    """
+
+    LEVELS = dict(global_task="Task.", sub_task=SUB, atom=dict(left=GRASP, right=None))
+
+    def setUp(self):
+        self.server = FakeAtomServer()
+        self.addCleanup(self.server.close)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.shape = images(0)["cam_head"].shape
+
+    def _head(self, step):
+        return np.full(self.shape, step % 251, dtype=np.uint8)
+
+    def _capture(self, ring_steps, executed):
+        """A worker capture: head-only ring frames, then executed steps (the last one carries the full inputs)."""
+        writer = PolicyCaptureWriter(self.tmp, step_ticks=TICKS)
+        for s in ring_steps:
+            writer.add_head(s * TICKS, self._head(s))
+        for s in executed:
+            vision = {c: dict(color=(self._head(s) if c == "cam_head" else v)) for c, v in images(0).items()}
+            writer.add(s * TICKS, dict(vision=vision, state=STATE, instruction="Task."))
+        return writer.write()["path"]
+
+    def _policy(self, mode="explicit"):
+        policy = XPolicyLabProcessPolicy(self.server.url, python=sys.executable, timeout_s=5.0, replan_steps=16,
+                                         log_path=self.tmp / "bridge.log", adapter="atom",
+                                         instruction_levels="model_choice", atom_recent_mode=mode)
+        self.addCleanup(policy.close)
+        return policy
+
+    def _infer(self, policy, paths, now):
+        res = policy.infer(paths, "rendered", None, task_levels=dict(self.LEVELS))
+        self.assertEqual(self.server.errors, [])
+        self.assertEqual(res["sim_frame"], now)
+        if res.get("recent_mode") == "explicit":
+            memory = self.server.observations[-1]["atom_memory_v1"]
+            self.assertEqual([int(f["face_view"][0, 0, 0]) for f in memory["recent"] + memory["atoms"][:-1]],
+                             [s % 251 for s in res["recent_frame_ids"] + res["long_term_frames"]])
+        return res
+
+    def _atoms_sent(self):
+        return [f["sim_frame"] for f in self.server.observations[-1]["atom_memory_v1"]["atoms"]]
+
+    def _first_call(self, policy, tail=True):
+        policy.reset(task_id="task", context_key="c1", memory="episode", episode_key="run/ep/1")
+        pending = self._capture((), [0])
+        for now in (0, 16, 32, 48, 64):
+            self._infer(policy, [pending], now)
+            pending = self._capture((), range(now + 1, now + 17))
+        return policy.add_tail_frames([pending]) if tail else None
+
+    def test_tail_frames_give_a_call_started_right_after_now_minus_4_and_15_recent_frames(self):
+        policy = self._policy()
+        reply = self._first_call(policy)
+        self.assertEqual((reply["added"], reply["last_frame"]), (16, 80))
+        self.assertNotIn("error", reply)
+        policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+        res = self._infer(policy, [self._capture((), [80])], 80)
+        self.assertEqual(res["recent_frame_ids"], [80 - 4 * k for k in range(15, 0, -1)])
+        # The call starts on the frame the previous one ended on: no hand-back start, only the call's own start.
+        self.assertEqual(res["long_term_frames"], [0])
+        self.assertEqual(self._atoms_sent(), [0, 80])
+        res = self._infer(policy, [self._capture((), range(81, 97))], 96)
+        self.assertEqual(res["long_term_frames"], [0])
+        self.assertEqual(len(res["recent_frame_ids"]), 15)
+
+    def test_without_tail_frames_now_minus_4_is_missing(self):
+        # The pre-fix behaviour, for contrast: 65..79 never reached the session, so the chain breaks at now - 4.
+        policy = self._policy()
+        self._first_call(policy, tail=False)
+        policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+        res = self._infer(policy, [self._capture((), [80])], 80)
+        self.assertEqual(res["recent_frame_ids"], [])
+
+    def test_strict_mode_sends_no_tail_frames_and_the_session_ignores_them(self):
+        policy = self._policy("strict")
+        self.assertEqual(policy.metadata["recent_mode"], "strict")
+        self.assertIsNone(self._first_call(policy))  # no exchange at all: the strict stdio stream is unchanged
+        policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+        policy.infer([self._capture((), [80])], "rendered", None, task_levels=dict(self.LEVELS))
+        self.assertEqual(self.server.errors, [])
+        client = XPolicyLabClient(self.server.url, evaluation_id="e", trial_id="t", timeout_s=5.0)
+        self.addCleanup(client.close)
+        session = AtomSession(client, replan_steps=16, instruction_levels="model_choice", recent_mode="strict")
+        session.reset(task_id="task", context_key="c0")
+        session.add_frames([self._head(0)], [0], step_ticks=TICKS)
+        session.infer(images(0), STATE, "rendered", None, dict(self.LEVELS))
+        clock, frames = session.clock, sorted(session.frames)
+        self.assertEqual(session.add_tail_frames([self._head(s) for s in range(1, 17)],
+                                                 [s * TICKS for s in range(1, 17)], step_ticks=TICKS), 0)
+        self.assertEqual((session.clock, sorted(session.frames)), (clock, frames))
+
+    def test_hand_back_start_is_added_once_when_the_actor_moved(self):
+        policy = self._policy()
+        self._first_call(policy)
+        policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+        # The actor's IK steps 237..299 are in the worker ring of the call-start capture.
+        res = self._infer(policy, [self._capture(range(237, 300), [300])], 300)
+        self.assertEqual(res["recent_frame_ids"], [300 - 4 * k for k in range(15, 0, -1)])
+        self.assertEqual(res["long_term_frames"], [0, 80])  # call 1's start and its true last frame
+        self.assertEqual(self._atoms_sent(), [0, 80, 300])
+        for now in (316, 332):
+            res = self._infer(policy, [self._capture((), range(now - 15, now + 1))], now)
+            self.assertEqual(res["long_term_frames"], [0, 80])
+
+    def test_history_frames_alone_create_no_atom_start(self):
+        policy = self._policy()
+        self._first_call(policy)
+        ring = HeadFrameRing(maxlen=64)
+        for s in range(85, 300, 5):  # the harness ring: one head frame per observation, every 5 control steps
+            ring.record(s * TICKS, self._head(s))
+        policy.reset(task_id="task", context_key="c2", memory="episode", episode_key="run/ep/1")
+        history = ring.write_history_capture(self.tmp, before_sim_step=300 * TICKS, exclude_steps=[300 * TICKS],
+                                             step_ticks=TICKS)
+        res = self._infer(policy, [history["path"], self._capture((), [300])], 300)
+        self.assertEqual(res["recent_frame_ids"], [])  # 295 -> 300 is a gap: a new segment, no recent frames yet
+        self.assertEqual(res["long_term_frames"], [0, 80])  # only the hand-back start, none per history frame
+        self.assertEqual(self._atoms_sent(), [0, 80, 300])
+        res = self._infer(policy, [self._capture((), range(301, 317))], 316)
+        self.assertEqual(res["long_term_frames"], [0, 80])
+        self.assertEqual(res["recent_frame_ids"], [300, 304, 308, 312])
+
+
+class TailFramesDelegationTests(DelegationFixture):
+    """The delegation loop hands the final chunk's capture to the policy before discarding it; a failure there never
+    changes the call's result."""
+
+    def _run(self, policy):
+        from auriga.runtime.tools.builtins import create_registry
+        harness, robot = self.harness(temporary(self), policy,
+                                      wall_oss=dict(GRIP, replan_steps=16, atom_memory="episode"),
+                                      robot_class=CameraRobot)
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor(["done"])
+        response = self.delegate(harness, call="tail", sub_task=SUB, left_arm_motion=GRASP, **ends("none"))
+        self.assertTrue(response.success, response.data)
+        finished = [e["payload"] for e in harness.store.events(limit=2000)
+                    if e["type"] == "policy_delegation.finished"][-1]
+        self.assertTrue(robot.captures)
+        self.assertFalse(any(path.exists() for path in robot.captures))  # every capture is still deleted
+        return response.data["receipt"], finished, robot
+
+    def test_tail_capture_is_passed_once_and_a_failure_does_not_alter_the_result(self):
+        class TailPolicy(LevelPolicy):
+            def add_tail_frames(self, capture_paths):
+                self.tails = getattr(self, "tails", []) + [[(Path(p), Path(p).exists()) for p in capture_paths]]
+                return dict(status="tail_frames_added", added=16, last_frame=32)
+
+        class FailingTailPolicy(LevelPolicy):
+            def add_tail_frames(self, capture_paths):
+                raise RuntimeError("policy_client_response_timeout")
+
+        plain = self._run(LevelPolicy())
+        policy = TailPolicy()
+        merged = self._run(policy)
+        failed = self._run(FailingTailPolicy())
+        keys = ("status", "stop_reason", "stop_detail", "policy_steps_used", "inference_calls")
+        for receipt, _, _ in (merged, failed):
+            self.assertEqual({k: receipt[k] for k in keys}, {k: plain[0][k] for k in keys})
+        self.assertEqual(plain[0]["stop_reason"], "monitor_done")
+        self.assertNotIn("tail_frames", plain[1])
+        # Called once, with the final chunk's capture, while the file still existed.
+        self.assertEqual(policy.tails, [[(merged[2].captures[-1], True)]])
+        self.assertEqual(merged[1]["tail_frames"], dict(captures=1, added=16, last_frame=32))
+        self.assertEqual(failed[1]["tail_frames"]["captures"], 1)
+        self.assertIn("RuntimeError: policy_client_response_timeout", failed[1]["tail_frames"]["error"])
+
+
 class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
     def test_per_call_omit_global_task_and_ik_ring_wired_in_harness(self):
         captured_paths_count = []

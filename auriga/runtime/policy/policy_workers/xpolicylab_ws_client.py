@@ -552,8 +552,10 @@ class AtomSession:
             self.capacity = int(self.policy_meta.get("capacity", ATOM_LONG_TERM))
         self.task_id, self.episode_key, self.memory_mode, self.inferences = task_id, episode_key, memory, 0
         self.new_call, self.atom_key, self.continued, self.call_frames = True, None, bool(keep), 0
-        # Explicit mode: the frame the previous call ended on is the start of the actor's own motion; it becomes one
-        # atom start at the first timeline gap of this call (never one per sparse history frame).
+        # Explicit mode: the last frame of the previous call (its true last frame once the harness has merged the final
+        # chunk's frames with ``add_tail_frames``) is where the policy handed the robot back. If this call delivers a
+        # newer frame before its first inference, the robot moved without the policy and that frame becomes one atom
+        # start (see ``infer``; captures without step_ticks keep the gap rule in ``add_frames``).
         self.handback = self.clock if keep else None
 
     def add_frames(self, heads, sim_steps=None, *, history=False, step_ticks=None):
@@ -615,15 +617,18 @@ class AtomSession:
                 elif step > self.clock:
                     if step > self.clock + self.stride:
                         # Real discontinuity (no frame on the stride grid in between): begin a new contiguous segment
-                        # at the real step id. The frame the previous call handed back on becomes one earlier atom
-                        # start, once per continued call (later gaps, e.g. between sparse history frames, add none).
-                        # Tick-unit fix (C), commit 0aad5c5. Evidence: with the unit conversion alone, each sparse
+                        # at the real step id (the Recent view never bridges it). A gap never creates an atom start
+                        # by itself when the capture carries step_ticks: the hand-back start is added explicitly in
+                        # ``infer``. Evidence (2026-12-05 smoke): with the tick-unit conversion alone, each sparse
                         # history frame (the harness ring holds one per ~5 control steps) opened a gap and became an
-                        # atom start; in the 2026-12-05 smoke, hang_mugs second call, starts were recorded at ticks
-                        # 930, 980, 1080 ... 1380, filling long-term memory with frames of the actor's own motion.
-                        handback, self.handback = self.handback, None
-                        if handback is not None and self.atom_starts and self.atom_starts[-1] < handback:
-                            self.atom_starts.append(handback)
+                        # atom start (hang_mugs second call: ticks 930, 980, 1080 ... 1380); commit 0aad5c5 then
+                        # limited it to the frame the previous call ended on, once per call, which still depended on
+                        # a gap (organize_table third call: no gap, so no hand-back start although the actor moved).
+                        # Captures without step_ticks keep that 0aad5c5 gap rule unchanged.
+                        if ticks is None:
+                            handback, self.handback = self.handback, None
+                            if handback is not None and self.atom_starts and self.atom_starts[-1] < handback:
+                                self.atom_starts.append(handback)
                         self.segment_start = step
                     self.clock = step
                 else:
@@ -650,6 +655,20 @@ class AtomSession:
                 self.segment_start = self.clock
             self.frames[self.clock] = np.ascontiguousarray(image).copy()
             self.last_sim = step
+
+    def add_tail_frames(self, heads, sim_steps, *, step_ticks):
+        """Head frames of the rows a call executed after its last inference (the final chunk), merged at the call end.
+
+        Explicit mode with ``step_ticks`` only, and only after an inference of the current call; otherwise nothing is
+        recorded (strict/legacy sessions and captures without step_ticks behave exactly as before). Returns the number
+        of new frames.
+        """
+        if (self.effective_recent_mode != "explicit" or step_ticks is None or sim_steps is None
+                or self.task_id is None or self.inferences == 0):
+            return 0
+        before = self.clock
+        self.add_frames(heads, sim_steps, step_ticks=step_ticks)
+        return sum(1 for clock in self.frames if clock > before)
 
     def _levels(self, instruction, task_instruction, task_levels):
         if self.instruction_levels == "model_choice":
@@ -714,6 +733,17 @@ class AtomSession:
         if omit and not sub_tasks and atom is None:
             raise ValueError("atom_omit_global_task_requires_a_sub_task_or_atom_task")
         key = task_levels.get("atom_key") if isinstance(task_levels, dict) else None
+        if self.new_call and self.handback is not None and self.step_ticks is not None:
+            # Explicit hand-back start (explicit mode, captures with step_ticks). The call's frames delivered before
+            # its first inference include one newer than the frame the previous call ended on: the robot moved without
+            # the policy, so that last frame starts one atom (the actor's own motion). Nothing is added when the call
+            # starts on that same frame. Evidence (2026-12-05 smoke, organize_table l1): the final chunk's frames never
+            # reached the session, so the third call began with 11 recent frames instead of 15 (control steps 228 and
+            # 232 missing) and the gap-based rule of 0aad5c5 recorded no hand-back start although the actor had moved.
+            # With the final chunk merged at the call end (``add_tail_frames``) the session knows the true last frame.
+            handback, self.handback = self.handback, None
+            if self.clock > handback and self.atom_starts and self.atom_starts[-1] < handback:
+                self.atom_starts.append(handback)
         if self.new_call or (key is not None and key != self.atom_key):
             if not self.atom_starts or self.atom_starts[-1] != self.clock:
                 self.atom_starts.append(self.clock)
@@ -819,6 +849,22 @@ def serve(session, client, lines, emit):
             emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"],
                                                                      request.get("task_instruction"),
                                                                      request.get("task_levels"))))
+        elif operation == "tail_frames":
+            # Call end (Atom, explicit mode): merge the head frames of the final chunk, whose capture is otherwise
+            # discarded, so the next call finds now - 4, now - 8, ... and the true hand-back frame. Best effort: a
+            # failure is reported in the reply and never ends the bridge.
+            added, error = 0, None
+            try:
+                if isinstance(session, AtomSession) and session.effective_recent_mode == "explicit":
+                    for path in request["capture_paths"]:
+                        heads, _, _, sim_steps, step_ticks = load_capture(path, with_step_ticks=True)
+                        added += session.add_tail_frames(heads, sim_steps, step_ticks=step_ticks)
+            except Exception as failure:
+                error = f"{type(failure).__name__}: {failure}"[:300]
+            reply = dict(status="tail_frames_added", added=added, last_frame=getattr(session, "clock", None))
+            if error is not None:
+                reply["error"] = error
+            emit(reply)
         elif operation == "close":
             emit(dict(status="closed"))
             return

@@ -145,6 +145,16 @@ class XPolicyLabProcessPolicy:
             request["task_levels"] = task_levels
         return self._exchange(request, "inference_completed", self.timeout_s + 10)
 
+    def add_tail_frames(self, capture_paths):
+        """Atom, explicit recent mode only: at the end of a call, hand the final chunk's capture (executed after the last
+        inference) to the client so its head frames join the episode's frame table. Returns the client's reply
+        (``added``, ``last_frame``, optional ``error``), or None without any exchange when it does not apply (another
+        adapter or recent mode, or no running client)."""
+        if self.adapter != "atom" or not self.alive or (self.metadata or {}).get("recent_mode") != "explicit":
+            return None
+        request = dict(op="tail_frames", capture_paths=[str(path) for path in capture_paths])
+        return self._exchange(request, "tail_frames_added", self.timeout_s + 10)
+
     def close(self):
         process, self.process = self.process, None
         if process is not None:
