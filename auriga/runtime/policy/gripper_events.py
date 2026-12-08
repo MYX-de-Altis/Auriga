@@ -23,6 +23,9 @@ Two-phase transition + velocity-plateau settlement:
   (``|g[t] - g[t-1]| <= PLATEAU_EPS`` 0.015 for ``PLATEAU_ROWS`` 3 consecutive rows) OR ``max_close_settle_rows`` (10)
   / ``max_open_settle_rows`` (6) rows have elapsed post-trigger. If a required arm triggers near the end of the chunk
   and is still moving at ``limit - 1``, the full chunk is executed and settlement continues on the next replan chunk.
+  With ``settle_within_chunk`` (``wall_oss.atom_l1_settle_within_chunk``) it never continues: the event is confirmed
+  at the last executed row of that chunk instead (``settled_by`` ``chunk_end``), and the delegation loop then does not
+  defer an unconfirmed close either.
 * On ``close``, the delegation loop also verifies post-chunk physical ``robot_state`` jaw aperture (when exposed by the
   backend) before auto-advancing to the next motion (e.g. ``Place``): the jaws must have stopped, either nearly shut
   (aperture <= ``CLOSED_AT_MOST``) or stalled on an object (``verify_physical_close``); after
@@ -224,6 +227,7 @@ class GripperTracker:
         max_open_settle_rows=MAX_OPEN_SETTLE_ROWS,
         plateau_eps=PLATEAU_EPS,
         plateau_rows=PLATEAU_ROWS,
+        settle_within_chunk=False,
     ):
         initial = initial or {}
         self.state = {side: classify(initial.get(side)) for side in SIDES}
@@ -231,6 +235,8 @@ class GripperTracker:
         self.max_open_settle_rows = int(max_open_settle_rows)
         self.plateau_eps = float(plateau_eps)
         self.plateau_rows = int(plateau_rows)
+        # True: a settle that reaches the last executed row ends there (see scan) instead of continuing on the next chunk.
+        self.settle_within_chunk = bool(settle_within_chunk)
         # events: the current motion's required events; fired: those of every motion; ignored: all other transitions.
         self.targets, self.events, self.fired, self.ignored, self.motion = {}, [], [], [], 0
         self.pending_settlement = None
@@ -371,7 +377,8 @@ class GripperTracker:
 
         When a required gripper transition fires near ``limit - 1`` and has not yet plateaued, ``scan`` keeps
         ``pending_settlement`` active and returns ``None`` so the full ``limit`` chunk executes instead of cutting
-        mid-close; the next chunk's ``scan`` continues settlement from row 0.
+        mid-close; the next chunk's ``scan`` continues settlement from row 0. With ``settle_within_chunk`` the event is
+        returned settled at ``limit - 1`` instead (``settled_by`` ``chunk_end``) and nothing is left pending.
         """
         n = min(limit, len(rows))
         if n <= 0:
@@ -423,6 +430,25 @@ class GripperTracker:
                     settled_by = self._settle_step(rows[t], pending)
                     if settled_by is not None:
                         return self._build_event(pending, t, settled_by, offset)
+                if self.settle_within_chunk:
+                    # wall_oss.atom_l1_settle_within_chunk (2026-12-07): the settle never carries into another
+                    # inference. Observed difference: with earlier-style settings (24 executed rows per inference,
+                    # 2 settle rows, a supervisor check every chunk), a trigger in the last rows of the executed part
+                    # of a chunk left the settle pending, so one more inference was requested under the previous
+                    # motion text, 1-2 of its rows ran before the switch (3 steps after the trigger instead of 1-2),
+                    # and, as the supervisor cadence counts chunks, the supervisor was asked once more under the
+                    # previous motion. The earlier harness ran such a chunk to its end and switched there, with no
+                    # extra inference and no extra check. Differential execution of both harnesses on identical
+                    # inputs also showed that the request after such a 1-2-row chunk repeated the previous frame id
+                    # and carried fewer long-term memory frames. This concerned about 8-9% of gripper events (detector
+                    # replay on recorded runs); supervisor checks inside the settle wait rose from 0.05 to 0.22 per
+                    # episode, and "done" verdicts given while the object was held but not yet lifted appeared (0-2
+                    # per 60 episodes, practically none with the earlier harness). Pooled success on a 60-case
+                    # pick/place set: 65.0% of 300 episodes for the earlier harness, 58.9% of 1140 for this code
+                    # with earlier-style settings. With the option the event is confirmed at the earlier of its
+                    # settle end and the last executed row of this chunk, so the whole chunk runs and the next
+                    # motion starts at the chunk end, as in the earlier harness.
+                    return self._build_event(pending, n - 1, "chunk_end", offset)
                 pending["crossed_chunk"] = True
                 self.pending_settlement = pending
                 return None

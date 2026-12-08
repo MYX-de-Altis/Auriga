@@ -774,6 +774,10 @@ class WallOssConfig(Section):
     # atom_level_updates = gripper, diagnostic: false = a settled close advances / returns without the measured-jaw
     # confirmation (gripper_events.verify_physical_close is skipped, nothing is deferred).
     atom_l1_physical_close_check: bool = option(True)
+    # atom_level_updates = gripper: true = a gripper-event settle never carries into another inference; a trigger in the
+    # last rows of a chunk is confirmed at the chunk's last executed row and the next motion starts at the chunk end
+    # (earlier-harness timing), and an unconfirmed measured-jaw close is recorded but not deferred.
+    atom_l1_settle_within_chunk: bool = option(False)
     # Diagnostic options that restore two behaviours of the earlier harness (0a55aaf). Evidence: on the 60-case
     # pick/place set the earlier harness scored 39-40/60 and the current one 28-36/60 under all config variants tried;
     # the options are re-added to test whether the call structure explains the gap. Defaults keep the current behaviour
@@ -1629,6 +1633,9 @@ class Config(Section):
         if not self.wall_oss.atom_l1_physical_close_check and (self.wall_oss.gate != 'atom_l1_v1'
                                                                or self.wall_oss.atom_level_updates != 'gripper'):
             raise ConfigError('wall_oss_atom_l1_physical_close_check_requires_gate_atom_l1_v1_and_atom_level_updates_gripper')
+        if self.wall_oss.atom_l1_settle_within_chunk and (self.wall_oss.gate != 'atom_l1_v1'
+                                                          or self.wall_oss.atom_level_updates != 'gripper'):
+            raise ConfigError('wall_oss_atom_l1_settle_within_chunk_requires_gate_atom_l1_v1_and_atom_level_updates_gripper')
         if ((self.wall_oss.atom_l1_min_motions != 1 or self.wall_oss.atom_l1_hold_steps != 0)
                 and (self.wall_oss.gate != 'atom_l1_v1' or self.wall_oss.atom_level_updates != 'gripper')):
             raise ConfigError('wall_oss_atom_l1_min_motions_and_hold_steps_require_atom_level_updates_gripper')

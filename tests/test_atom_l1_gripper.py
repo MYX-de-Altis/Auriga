@@ -1097,5 +1097,174 @@ class MinMotionsHoldLoopCheck(DelegationFixture):
                                                               end_events=1, ignored_events=0))
 
 
+# ------------------------------------------------------------------ wall_oss.atom_l1_settle_within_chunk
+def step_rows(trigger, kind="close", length=32):
+    """Commanded gripper values that cross the band at row ``trigger`` and stay there (close: 1 -> 0, open: 0 -> 1)."""
+    before, after = (1.0, 0.0) if kind == "close" else (0.0, 1.0)
+    return [before] * trigger + [after] * (length - trigger)
+
+
+class SettleWithinChunkCheck(unittest.TestCase):
+    """Tracker level: triggers in each of the last 4 executed rows of a 24-row chunk with 2 settle rows."""
+
+    def scan_at(self, trigger, within, kind="close"):
+        value = GripperTracker(dict(left=1.0 if kind == "close" else 0.0), max_close_settle_rows=2,
+                               max_open_settle_rows=2, settle_within_chunk=within)
+        value.begin(dict(left=kind, right="none"), 1)
+        return value, value.scan(rows(step_rows(trigger, kind)), 24, 100)
+
+    def test_triggers_in_the_last_rows(self):
+        for kind in ("close", "open"):
+            for trigger in (20, 21, 22, 23):
+                for within in (False, True):
+                    with self.subTest(kind=kind, trigger=trigger, within=within):
+                        value, event = self.scan_at(trigger, within, kind)
+                        if trigger + 2 <= 23:
+                            # Settled inside the chunk with and without the option.
+                            self.assertEqual((event["row"], event["settled_row"], event["settled_by"]),
+                                             (trigger, trigger + 2, "max_settle"))
+                        elif within:
+                            self.assertEqual((event["row"], event["trigger_row"], event["settled_row"],
+                                              event["settled_by"]), (trigger, trigger, 23, "chunk_end"))
+                            self.assertEqual((event["policy_step"], event["settled_policy_step"]), (100 + trigger, 123))
+                            self.assertEqual(event["events"], [dict(motion=1, arm="left", policy_step=100 + trigger,
+                                                                    gripper="closed" if kind == "close" else "opened")])
+                        else:
+                            # Default: the settle is left pending for the next inference.
+                            self.assertIsNone(event)
+                            self.assertTrue(value.pending_settlement["crossed_chunk"])
+                        if event is not None:
+                            self.assertIsNone(value.pending_settlement)
+                            # The loop cuts at settled_row + 1: the earlier harness's min(trigger + 2 + 1, 24).
+                            self.assertEqual(min(event["settled_row"] + 1, 24), min(trigger + 3, 24))
+                            self.assertEqual(value.state["left"], "closed" if kind == "close" else "open")
+
+    def test_pending_settle_without_the_option_ends_on_the_next_chunk(self):
+        for trigger, settled_row in ((22, 0), (23, 1)):
+            value, event = self.scan_at(trigger, False)
+            follow = value.scan(rows([0.0] * 32), 24, 124)
+            self.assertEqual((follow["settled_row"], follow["settled_by"]), (settled_row, "next_chunk_max_settle"))
+
+    def test_two_arms_complete_in_the_last_row(self):
+        value = GripperTracker(dict(left=1.0, right=1.0), max_close_settle_rows=2, settle_within_chunk=True)
+        value.begin(dict(left="close", right="close"), 1)
+        event = value.scan(rows(step_rows(9), step_rows(23)), 24, 0)
+        self.assertEqual((event["arm"], event["row"], event["settled_row"], event["settled_by"]),
+                         ("right", 23, 23, "chunk_end"))
+        self.assertEqual([(item["arm"], item["policy_step"]) for item in event["events"]], [("left", 9), ("right", 23)])
+
+    def test_longer_settles_end_at_the_chunk_end_too(self):
+        # Default limits (10 close rows): a trigger at row 18 still ramping at row 23 is confirmed there with the option.
+        ramp = closing(17)
+        for within, expected in ((False, None), (True, 23)):
+            value = GripperTracker(dict(left=1.0), settle_within_chunk=within)
+            value.begin(dict(left="close", right="none"), 1)
+            event = value.scan(rows(ramp), 24, 0)
+            self.assertEqual(None if event is None else event["settled_row"], expected)
+
+    def test_config(self):
+        self.assertFalse(GripperTracker().settle_within_chunk)
+        self.assertFalse(Config.from_dict(dict(wall_oss=GRIP)).wall_oss.atom_l1_settle_within_chunk)
+        settings = Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_settle_within_chunk=True))).wall_oss
+        self.assertTrue(settings.atom_l1_settle_within_chunk)
+        # Planner-hidden: the Atom settings of the tool text do not carry it.
+        self.assertEqual(delegation_gate.atom_settings(settings),
+                         delegation_gate.atom_settings(Config.from_dict(dict(wall_oss=GRIP)).wall_oss))
+        for bad in (dict(L1, atom_l1_settle_within_chunk=True),
+                    dict(adapter="atom", gate="atom_levels_v1", instruction_levels="model_choice",
+                         atom_level_updates="supervisor", atom_l1_settle_within_chunk=True)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                    ConfigError, "wall_oss_atom_l1_settle_within_chunk_requires_gate_atom_l1_v1_and_atom_level_updates_gripper"):
+                Config.from_dict(dict(wall_oss=bad))
+
+
+class OpenJawRobot(CameraRobot):
+    """CameraRobot whose observation reports the left jaw commanded and measured wide open."""
+
+    def observe(self):
+        value = super().observe()
+        value["robot_state"]["arms"]["left"]["gripper"] = dict(goal_normalized=1.0, goal_source_kind="command",
+                                                               opening_m=0.0888)
+        return value
+
+
+class SettleWithinChunkLoopCheck(DelegationFixture):
+    """Loop level: a close in row 22 of a 24-row chunk with earlier-style settings (2 settle rows, check every chunk)."""
+    call_policy, events = LoopCheck.call_policy, LoopCheck.events
+    CLOSED = [0.0] * 32
+
+    def boundary_call(self, script, within):
+        return self.call_policy(script, FakeMonitor([]), wall_oss=dict(OLD_CUT, atom_l1_physical_close_check=False,
+                                                                       atom_l1_settle_within_chunk=within),
+                                sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                next_motions=[dict(left_arm_motion=PLACE, **ends("open"))])
+
+    def test_option_on_switches_at_the_chunk_end(self):
+        script = [(step_rows(22), [1.0] * 32), (self.CLOSED, [1.0] * 32), (step_rows(5, "open"), [1.0] * 32)]
+        harness, policy, robot, response = self.boundary_call(script, True)
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [24, 24, 8])
+        # No inference under the grasp text after its event: the second request already reads the next motion.
+        self.assertEqual([levels["atom"]["left"] for levels in policy.levels], [GRASP, PLACE, PLACE])
+        self.assertEqual(receipt["atom_updates"][0], dict(
+            policy_steps=24, atom_key=1, atom_task="Left arm: Place the red apple in the basket; right arm: Keep still.",
+            motion=2, trigger="gripper_event", arm="left", gripper="closed", event_policy_step=22,
+            settled_by="chunk_end", settled_policy_step=23, arm_events=[dict(arm="left", gripper="closed", policy_step=22)]))
+        # No supervisor check between the trigger and the switch: the only check (after the first chunk of the next
+        # motion, at step 48) judges the next motion.
+        checks = [(call[0]["steps"], call[0]["instruction"]) for call in harness.delegate_monitor.calls]
+        self.assertEqual([step for step, _ in checks], [48])
+        self.assertTrue(checks[0][1].startswith("Arm motions: Left arm: Place the red apple in the basket"))
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"]), ("motions_done", 56))
+        finished = self.events(harness, "policy_delegation.finished")[-1]
+        self.assertTrue(finished["gate_log"]["settle_within_chunk"])
+        summary = harness.store.read_state("runtime", "policy_delegation")
+        self.assertTrue(summary["calls"][-1]["settle_within_chunk"])
+
+    def test_option_off_settles_on_one_more_inference(self):
+        # Default (current behaviour): one more inference under the grasp text, 1 row of it, a check at its boundary.
+        script = [(step_rows(22), [1.0] * 32), (self.CLOSED, [1.0] * 32), (self.CLOSED, [1.0] * 32),
+                  (step_rows(5, "open"), [1.0] * 32)]
+        harness, policy, robot, response = self.boundary_call(script, False)
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [24, 1, 24, 8])
+        self.assertEqual([levels["atom"]["left"] for levels in policy.levels], [GRASP, GRASP, PLACE, PLACE])
+        self.assertEqual((receipt["atom_updates"][0]["policy_steps"], receipt["atom_updates"][0]["settled_by"]),
+                         (25, "next_chunk_max_settle"))
+        checks = [(call[0]["steps"], call[0]["instruction"]) for call in harness.delegate_monitor.calls]
+        self.assertEqual([step for step, _ in checks], [24, 49])
+        self.assertTrue(checks[0][1].startswith("Arm motions: Left arm: Grasp the red apple"))
+        finished = self.events(harness, "policy_delegation.finished")[-1]
+        self.assertNotIn("settle_within_chunk", finished["gate_log"])
+
+    def test_last_motion_ends_at_the_chunk_end(self):
+        harness, policy, robot, response = self.call_policy(
+            [(step_rows(23), [1.0] * 32)], FakeMonitor(["done"]),
+            wall_oss=dict(OLD_CUT, atom_l1_physical_close_check=False, atom_l1_settle_within_chunk=True),
+            sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
+        receipt = response.data["receipt"]
+        self.assertEqual([len(action["actions"]) for action in robot.received], [24])
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"], receipt["inference_calls"]),
+                         ("motions_done", 24, 1))
+        self.assertEqual(harness.delegate_monitor.calls, [])
+
+    def test_unconfirmed_close_is_not_deferred(self):
+        # Measured-jaw check on (default): the jaw still reads open after the settled close; with the option the
+        # motion advances at once and the unconfirmed measurement is recorded instead of a deferral.
+        script = [(closing(10), [1.0] * 32), (step_rows(5, "open"), [1.0] * 32)]
+        harness, policy, robot, response = self.call_policy(
+            script, FakeMonitor([]), robot_class=OpenJawRobot,
+            wall_oss=dict(OLD_CUT, atom_l1_settle_within_chunk=True),
+            sub_task=SUB, left_arm_motion=GRASP, **ends("close"), next_motions=[dict(left_arm_motion=PLACE, **ends("open"))])
+        receipt = response.data["receipt"]
+        self.assertEqual([levels["atom"]["left"] for levels in policy.levels][:2], [GRASP, PLACE])
+        self.assertEqual(len(robot.received[0]["actions"]), 14)
+        update = receipt["atom_updates"][0]
+        self.assertEqual((update["policy_steps"], update["trigger"]), (14, "gripper_event"))
+        self.assertEqual(update["close_unconfirmed"]["left"]["reason"], "jaw_still_open")
+        unconfirmed = self.events(harness, "policy_delegation.physical_close_unconfirmed")
+        self.assertEqual([(event["policy_steps"], event["deferred"]) for event in unconfirmed], [(14, False)])
+
+
 if __name__ == "__main__":
     unittest.main()

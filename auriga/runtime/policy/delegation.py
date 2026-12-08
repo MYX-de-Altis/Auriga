@@ -299,6 +299,8 @@ def run_delegation(harness, args, correlation):
             call["atom_global_task"] = "omit"
         if motions is not None and not getattr(settings, "atom_l1_physical_close_check", True):
             call["physical_close_check"] = False
+        if motions is not None and getattr(settings, "atom_l1_settle_within_chunk", False):
+            call["settle_within_chunk"] = True
         if motions is not None and getattr(settings, "atom_l1_post_close_steps", 0):
             # wall_oss.atom_l1_post_close_steps > 0: None when the call had no continuation (counted per episode).
             call.setdefault("post_close", None)
@@ -386,6 +388,8 @@ def _update_episode_summary(store, gate, call):
                 holds[key] += call["motions"]["holds"][key]
     if "physical_close_check" in call:
         entry["physical_close_check"] = call["physical_close_check"]
+    if "settle_within_chunk" in call:
+        entry["settle_within_chunk"] = call["settle_within_chunk"]
     if "post_close" in call:
         # wall_oss.atom_l1_post_close_steps > 0 only: calls whose last motion ended on a close and continued.
         summary.setdefault("post_close_calls", 0)
@@ -472,6 +476,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     post_close_steps = getattr(settings, "atom_l1_post_close_steps", 0) if motions is not None else 0
     post_close, post_close_stop = None, None
     physical_close_check = getattr(settings, "atom_l1_physical_close_check", True)
+    # wall_oss.atom_l1_settle_within_chunk: a gripper-event settle ends at the last executed row of its chunk and an
+    # unconfirmed close is not deferred, so no inference runs under a motion text after its event (gripper_events.py).
+    settle_within_chunk = bool(getattr(settings, "atom_l1_settle_within_chunk", False))
     chunk_ids, inferences, observer_chunks = [], [], []
     steps, steps_known, last_row = 0, True, None
 
@@ -491,6 +498,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             _initial_grippers(harness),
             max_close_settle_rows=getattr(settings, "atom_l1_max_close_settle_rows", 10),
             max_open_settle_rows=getattr(settings, "atom_l1_max_open_settle_rows", 6),
+            settle_within_chunk=settle_within_chunk,
         )
         if holds is not None:
             hold_log, hold_steps = [], _hold_steps(settings)
@@ -709,12 +717,17 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                         harness.store.event(
                             "policy_delegation.physical_close_unconfirmed",
                             dict(delegation_id=delegation_id, motion=motion_index + 1, policy_steps=steps,
-                                 details=physical_details),
+                                 details=physical_details, **({"deferred": False} if settle_within_chunk else {})),
                             correlation,
                             source="policy_delegation",
                         )
-                        tracker.defer_close_confirmation(event, policy_step=steps)
-                        event = None
+                        if settle_within_chunk:
+                            # wall_oss.atom_l1_settle_within_chunk: the close is not waited for on a further inference
+                            # under the same motion text; the measurement stays on the advance record.
+                            event = dict(event, close_unconfirmed=physical_details)
+                        else:
+                            tracker.defer_close_confirmation(event, policy_step=steps)
+                            event = None
             if event is not None and motion_index + 1 >= len(motions):
                 arms = ", ".join(f"{item['arm']} gripper {item['gripper']} at policy step {item['policy_step']}"
                                  for item in event["events"])
@@ -739,6 +752,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                                                                 for item in event["events"]],
                                                     **({"close_confirmation": event["close_confirmation"]}
                                                        if "close_confirmation" in event else {}),
+                                                    **({"close_unconfirmed": event["close_unconfirmed"]}
+                                                       if "close_unconfirmed" in event else {}),
                                                     **({"hold": True} if hold_start is not None else {})))
                 # The supervisor checks the new motion after its own cadence of chunks.
                 chunks_since_check = 0
