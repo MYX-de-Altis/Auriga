@@ -29,8 +29,8 @@ from ...core.contracts import canonical, digest
 from ...core.presentation.feedback_delivery import execution_unconfirmed
 from ...core.tool_output import StructuredText, ToolResponse, output_contract_error
 from ...cortex.context import atom_delegation_gate
-from ...cortex.context.delegation_gate import (call_budget, fixed_budget, level_fields, motions_only,
-                                                   requires_instruction, supervised)
+from ...cortex.context.delegation_gate import (atom_l1_monitor_every_chunks, call_budget, fixed_budget, level_fields,
+                                                   motions_only, replan_steps, requires_instruction, supervised)
 from . import atom_levels
 from .gripper_events import SIDES, GripperTracker, verify_physical_close
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
@@ -61,9 +61,8 @@ def _motion_list(settings):
 
 
 # wall_oss.atom_l1_min_motions / atom_l1_hold_steps restore the earlier harness's (0a55aaf) minimum motions per call and
-# hold items as diagnostic options. Evidence: on the 60-case pick/place set the earlier harness scored 39-40/60 and the
-# current one 28-36/60 under all config variants; the options are re-added to test whether the call structure explains
-# the gap. With the defaults (1 and 0) nothing below changes the call, its records or its texts.
+# hold items; with atom_level_updates = gripper they are on by default (2 and 24). With 1 and 0 (or in another mode)
+# nothing below changes the call, its records or its texts.
 def _min_motions(settings):
     """wall_oss.atom_l1_min_motions (with a motion list): the least number of motion items a call gives."""
     return getattr(settings, "atom_l1_min_motions", 1) if _motion_list(settings) else 1
@@ -146,7 +145,7 @@ def _request(args, settings, native_remaining=None):
             # The first motion's declared end events (left_arm_ends_on / right_arm_ends_on), then the following items.
             request.update(atom_levels.normalize_ends(args))
             if _min_motions(settings) > 1:
-                # wall_oss.atom_l1_min_motions = 2 (diagnostic, earlier harness): the first motion and at least one
+                # wall_oss.atom_l1_min_motions = 2 (earlier harness): the first motion and at least one
                 # following item (or, with wall_oss.atom_l1_hold_steps > 0, a hold item).
                 error = atom_levels.min_motions_error(motions, _min_motions(settings), _holds(settings))
                 if error is not None:
@@ -254,7 +253,7 @@ def run_delegation(harness, args, correlation):
         if not instruction:
             raise ValueError("policy_instruction_empty_after_scrubbing")
         public = dict(request, delegation_id=delegation_id, instruction=instruction, instruction_source=source,
-                      replan_steps=settings.replan_steps, based_on_observation_id=request["observation_id"])
+                      replan_steps=replan_steps(settings), based_on_observation_id=request["observation_id"])
         levels = None
         if getattr(settings, "adapter", "wallx") == "atom":
             # Atom reads task levels: the native task text (L3 under instruction_levels l3_l2 / model_choice) travels
@@ -341,7 +340,7 @@ def _motions_summary(receipt):
                    end_events=len(receipt.get("end_events") or []),
                    ignored_events=len(receipt.get("ignored_gripper_events") or []))
     if "holds_given" in receipt:
-        # wall_oss.atom_l1_hold_steps > 0 (diagnostic, earlier harness): hold_elapsed counts the switches after a hold;
+        # wall_oss.atom_l1_hold_steps > 0 (earlier harness): hold_elapsed counts the switches after a hold;
         # holds counts the hold items given, reached and run to their end (hold_elapsed, also as the last item).
         summary["hold_elapsed"] = triggers.count("hold_elapsed")
         summary["holds"] = dict(given=receipt["holds_given"], reached=receipt["holds_reached"],
@@ -381,7 +380,7 @@ def _update_episode_summary(store, gate, call):
         for key in advances:
             advances[key] += call["motions"].get(key, 0)
         if "holds" in call["motions"]:
-            # wall_oss.atom_l1_hold_steps > 0 only (diagnostic, earlier harness).
+            # wall_oss.atom_l1_hold_steps > 0 only (earlier harness).
             holds = summary.setdefault("motion_holds", dict(calls_with_hold=0, given=0, reached=0, elapsed=0))
             holds["calls_with_hold"] += 1 if call["motions"]["holds"]["given"] else 0
             for key in ("given", "reached", "elapsed"):
@@ -435,7 +434,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                  motions=None, ends=None, holds=None):
     delegation_id = public["delegation_id"]
     # A call that sends an Atom Task (one short motion) is checked at its own cadence.
-    every = (settings.atom_l1_monitor_every_chunks if wired is not None and wired.get("atom") is not None
+    every = (atom_l1_monitor_every_chunks(settings) if wired is not None and wired.get("atom") is not None
              else settings.monitor_every_chunks)
     memory = getattr(settings, "atom_memory", "delegation") if atom else "delegation"
     # wall_oss.atom_level_updates = supervisor: the supervisor may replace the Atom Task (next_motion); each replacement
@@ -448,16 +447,15 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     # close or open in the current item has made that transition and reached velocity-plateau settlement (or
     # max_*_settle_rows; runtime/policy/gripper_events.py), the chunk is cut at settled_row + 1; on close, post-chunk
     # physical robot_state aperture is also checked before advancing to the next motion.
-    # ``holds`` (wall_oss.atom_l1_hold_steps > 0; restores the earlier harness's hold items as a diagnostic option:
-    # 60-case pick/place set, earlier harness 39-40/60, current 28-36/60 under all config variants; re-added to test
-    # whether the call structure explains the gap): per item whether it is a hold item. A hold runs under the policy with
+    # ``holds`` (wall_oss.atom_l1_hold_steps > 0; the earlier harness's hold items, on by default with
+    # atom_level_updates = gripper): per item whether it is a hold item. A hold runs under the policy with
     # both arms told 'Keep still' for hold_steps executed steps, then advances (trigger hold_elapsed) or, as the last
     # item, ends the call (motions_done); a supervisor done verdict during a hold changes nothing, takeover ends the call.
     # A hold declares no end events, so gripper changes in it end nothing (arm_none), and it is never the last motion
     # ending on a close, so it does not start a post-close continuation.
     tracker, motion_index = None, 0
     hold_start, hold_log, hold_steps = None, None, None
-    budget, replan = public["max_policy_steps"], settings.replan_steps
+    budget, replan = public["max_policy_steps"], replan_steps(settings)
     # wall_oss.atom_l1_post_close_steps: when the LAST motion ends on a close event (settled and confirmed, or the
     # confirmation timed out), the policy keeps running under the same texts (same Sub Task and Atom Task, no atom
     # update, no new atom index) for this many executed policy steps before the call returns with motions_done.
@@ -690,8 +688,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                                                     **({"hold": True} if holds[motion_index] else {})))
                 chunks_since_check = 0
             if event is not None and not physical_close_check:
-                # wall_oss.atom_l1_physical_close_check = false (diagnostic): a settled close advances or returns
-                # without consulting the measured jaw; nothing is deferred, and the settle rows still follow
+                # wall_oss.atom_l1_physical_close_check = false (the default, as at 0a55aaf): a settled close advances
+                # or returns without consulting the measured jaw; nothing is deferred, and the settle rows still follow
                 # max_close_settle_rows. Evidence (0c08a93, two RoboDojo 10x5 runs on 2026-12-05): the call handed back
                 # a median 11 policy steps after the close event, and part of that delay is this confirmation: a jaw not
                 # yet confirmed costs 4-row re-plans up to max_close_settle_rows (0c08a93 smoke, 9 close checks: 5

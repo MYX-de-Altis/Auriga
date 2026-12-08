@@ -22,7 +22,12 @@ from test_policy_delegation import CameraRobot, DelegationFixture, FakeMonitor, 
 
 L1 = dict(adapter="atom", gate="atom_l1_v1", instruction_levels="model_choice", replan_steps=24, monitor_every_chunks=3,
           call_budget_max_steps=144, monitor_base_url="http://monitor.invalid/v1", monitor_key_file="/nonexistent/key")
-GRIP = dict(L1, atom_level_updates="gripper")
+# Pinned: the gripper-mode values that were the defaults before the 0a55aaf call timing became the default
+# (configs/atom-l1-single-motion.json); the tests below were written for them.
+PREVIOUS = dict(atom_l1_monitor_every_chunks=2, atom_l1_min_motions=1, atom_l1_hold_steps=0,
+                atom_l1_max_close_settle_rows=10, atom_l1_max_open_settle_rows=6, atom_l1_settle_within_chunk=False,
+                atom_l1_physical_close_check=True)
+GRIP = dict(L1, atom_level_updates="gripper", **PREVIOUS)
 SUB = "Put the red apple into the basket."
 GRASP = "Grasp the red apple on the table."
 PLACE = "Place the red apple in the basket."
@@ -183,9 +188,9 @@ class DetectorCheck(unittest.TestCase):
 
 class ConfigCheck(unittest.TestCase):
     def test_gripper_needs_atom_l1(self):
-        settings = Config.from_dict(dict(wall_oss=GRIP)).wall_oss
+        settings = Config.from_dict(dict(wall_oss=dict(L1, atom_level_updates="gripper"))).wall_oss
         self.assertEqual((settings.atom_level_updates, settings.atom_l1_max_close_settle_rows,
-                          settings.atom_l1_max_open_settle_rows), ("gripper", 10, 6))
+                          settings.atom_l1_max_open_settle_rows), ("gripper", 2, 2))
         Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_use="suited", atom_global_task="omit", atom_memory="episode",
                                             atom_l1_max_close_settle_rows=0)))
         levels = dict(adapter="atom", gate="atom_levels_v1", instruction_levels="model_choice")
@@ -205,7 +210,9 @@ class ConfigCheck(unittest.TestCase):
 
 
 def config(**wall_oss):
-    return Config.from_dict(dict(features=dict(wall_oss=True), wall_oss=dict(GRIP, server_url="ws://h:1", **wall_oss)))
+    # The pinned PREVIOUS values are gripper-only; another atom_level_updates starts from L1.
+    base = GRIP if wall_oss.get("atom_level_updates", "gripper") == "gripper" else L1
+    return Config.from_dict(dict(features=dict(wall_oss=True), wall_oss=dict(base, server_url="ws://h:1", **wall_oss)))
 
 
 def rendered(cfg):
@@ -686,9 +693,9 @@ class LoopCheck(DelegationFixture):
 
 
 class NoDummyHoldCheck(unittest.TestCase):
-    def test_dummy_hold_items_and_min_motions_off_by_default(self):
+    def test_dummy_hold_items_and_min_motions_off_with_the_single_motion_values(self):
         settings = Config.from_dict(dict(wall_oss=GRIP)).wall_oss
-        # Diagnostic options of the earlier harness (MinMotionsHold* below), off by default.
+        # Options of the earlier harness (MinMotionsHold* below), off with the pinned single-motion values.
         self.assertEqual((settings.atom_l1_min_motions, settings.atom_l1_hold_steps), (1, 0))
         base = dict(observation_id="o", sub_task=SUB, left_arm_motion=GRASP, **ends("close"))
         for bad in ([dict(left_arm_ends_on="none", right_arm_ends_on="none")],
@@ -760,7 +767,15 @@ class MinMotionsHoldConfigCheck(unittest.TestCase):
         self.assertEqual(delegation_gate.atom_settings(settings)[7:], (2, 30))
         self.assertEqual(delegation._hold_steps(settings), 30)
         self.assertEqual(Config.from_dict(dict(wall_oss=MIN2)).wall_oss.atom_l1_hold_steps, 0)
-        for bad in (dict(L1, atom_l1_min_motions=2), dict(L1, atom_l1_hold_steps=24)):
+        # Defaults with atom_level_updates = gripper: min motions 2, hold steps 24; elsewhere the texts get 1 and 0.
+        settings = Config.from_dict(dict(wall_oss=dict(L1, atom_level_updates="gripper"))).wall_oss
+        self.assertEqual((settings.atom_l1_min_motions, settings.atom_l1_hold_steps), (2, 24))
+        self.assertEqual(delegation_gate.atom_settings(settings)[7:], (2, 24))
+        settings = Config.from_dict(dict(wall_oss=L1)).wall_oss
+        self.assertEqual((settings.atom_l1_min_motions, settings.atom_l1_hold_steps), (2, 24))
+        self.assertEqual(delegation_gate.atom_settings(settings)[7:], (1, 0))
+        for bad in (dict(L1, atom_l1_min_motions=1, atom_l1_hold_steps=0), dict(L1, atom_l1_hold_steps=0),
+                    dict(L1, atom_l1_min_motions=1)):
             with self.subTest(bad=bad), self.assertRaisesRegex(
                     ConfigError, "wall_oss_atom_l1_min_motions_and_hold_steps_require_atom_level_updates_gripper"):
                 Config.from_dict(dict(wall_oss=bad))
@@ -1165,14 +1180,17 @@ class SettleWithinChunkCheck(unittest.TestCase):
     def test_config(self):
         self.assertFalse(GripperTracker().settle_within_chunk)
         self.assertFalse(Config.from_dict(dict(wall_oss=GRIP)).wall_oss.atom_l1_settle_within_chunk)
+        self.assertTrue(Config.from_dict(dict(wall_oss=dict(L1, atom_level_updates="gripper")))
+                        .wall_oss.atom_l1_settle_within_chunk)
         settings = Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_settle_within_chunk=True))).wall_oss
         self.assertTrue(settings.atom_l1_settle_within_chunk)
         # Planner-hidden: the Atom settings of the tool text do not carry it.
         self.assertEqual(delegation_gate.atom_settings(settings),
                          delegation_gate.atom_settings(Config.from_dict(dict(wall_oss=GRIP)).wall_oss))
-        for bad in (dict(L1, atom_l1_settle_within_chunk=True),
+        Config.from_dict(dict(wall_oss=dict(L1, atom_l1_settle_within_chunk=True)))
+        for bad in (dict(L1, atom_l1_settle_within_chunk=False),
                     dict(adapter="atom", gate="atom_levels_v1", instruction_levels="model_choice",
-                         atom_level_updates="supervisor", atom_l1_settle_within_chunk=True)):
+                         atom_level_updates="supervisor", atom_l1_settle_within_chunk=False)):
             with self.subTest(bad=bad), self.assertRaisesRegex(
                     ConfigError, "wall_oss_atom_l1_settle_within_chunk_requires_gate_atom_l1_v1_and_atom_level_updates_gripper"):
                 Config.from_dict(dict(wall_oss=bad))

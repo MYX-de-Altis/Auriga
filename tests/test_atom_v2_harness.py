@@ -423,15 +423,18 @@ class StalledCloseDelegationLoopTests(DelegationFixture):
 class NoDummyHoldAndDefaultsTests(unittest.TestCase):
     def test_v2_defaults_replan_16_and_monitor_every_2_chunks(self):
         defaults = Config.from_dict({}).wall_oss
-        self.assertEqual(defaults.replan_steps, 16)
-        self.assertEqual(defaults.atom_l1_monitor_every_chunks, 2)
+        # Automatic (None): 16 rows and 2 chunks outside atom_l1_v1 with atom_level_updates = gripper.
+        self.assertEqual((defaults.replan_steps, defaults.atom_l1_monitor_every_chunks), (None, None))
+        self.assertEqual(delegation_gate.replan_steps(defaults), 16)
+        self.assertEqual(delegation_gate.atom_l1_monitor_every_chunks(defaults), 2)
         self.assertEqual(delegation_gate.atom_settings(defaults)[0], 32)
 
     def test_dummy_hold_removed_from_config_gate_and_admission(self):
         defaults = Config.from_dict({}).wall_oss
-        # The earlier harness's minimum motions and hold items are diagnostic options, off by default
-        # (tests/test_atom_l1_gripper.py MinMotionsHoldTextCheck / MinMotionsHoldLoopCheck).
-        self.assertEqual((defaults.atom_l1_min_motions, defaults.atom_l1_hold_steps), (1, 0))
+        # The earlier harness's minimum motions and hold items are the defaults, used only with atom_level_updates =
+        # gripper (tests/test_atom_l1_gripper.py MinMotionsHoldTextCheck / MinMotionsHoldLoopCheck); other modes get
+        # the single-motion texts.
+        self.assertEqual((defaults.atom_l1_min_motions, defaults.atom_l1_hold_steps), (2, 24))
         self.assertEqual(delegation_gate.atom_settings(defaults)[7:], (1, 0))
         self.assertNotIn("hold item", atom_delegation_gate.tool_description_l1(updates="gripper"))
         self.assertNotIn("hold item", atom_delegation_gate.developer_text_l1(updates="gripper"))
@@ -1055,7 +1058,7 @@ class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
         self.assertFalse(receipt["instruction"].startswith("Global Task:"))
         record = harness.store.read("policy_delegation_request", receipt["delegation_id"])
         self.assertEqual(record["policy_task_levels"]["atom_global_task"], "omit")
-        # Default atom_l1_monitor_every_chunks=2 x replan_steps=16 = 32 steps before first supervisor check!
+        # Pinned atom_l1_monitor_every_chunks=2 x replan_steps=16 = 32 steps before first supervisor check!
         self.assertEqual(receipt["policy_steps_used"], 32)
 
 
@@ -1229,8 +1232,8 @@ class PostCloseContinuationTests(DelegationFixture):
         for name, expected in BASE_TEXT_SHA.items():
             updates, global_task, use = name.split("/")
             settings = Config.from_dict(dict(wall_oss=dict(
-                GRIP, replan_steps=16, atom_level_updates=updates, atom_global_task=global_task, atom_l1_use=use,
-                atom_l1_post_close_steps=0))).wall_oss
+                GRIP if updates == "gripper" else L1_FIXED, replan_steps=16, atom_level_updates=updates,
+                atom_global_task=global_task, atom_l1_use=use, atom_l1_post_close_steps=0))).wall_oss
             with self.subTest(name=name):
                 self.assertEqual(tuple(hashlib.sha256(text.encode()).hexdigest()[:16] for text in _l1_texts(settings)),
                                  expected)
@@ -1313,11 +1316,11 @@ class PhysicalCloseCheckOffTests(DelegationFixture):
         self.assertEqual(receipt["policy_steps_used"], 34)
 
     def test_physical_close_check_config_validation(self):
-        self.assertIs(Config.from_dict({}).wall_oss.atom_l1_physical_close_check, True)
+        self.assertIs(Config.from_dict({}).wall_oss.atom_l1_physical_close_check, False)
         self.assertIs(Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_physical_close_check=False))
                                        ).wall_oss.atom_l1_physical_close_check, False)
-        Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_physical_close_check=True)))
-        for bad in (dict(L1_FIXED, atom_l1_physical_close_check=False), dict(atom_l1_physical_close_check=False),
+        Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_physical_close_check=False)))
+        for bad in (dict(L1_FIXED, atom_l1_physical_close_check=True), dict(atom_l1_physical_close_check=True),
                     dict(GRIP, atom_l1_physical_close_check=0), dict(GRIP, atom_l1_physical_close_check="false")):
             with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
                 Config.from_dict(dict(wall_oss=bad))
@@ -1543,8 +1546,9 @@ BASE_SCHEMA_SHA = {
 
 def _l1_settings(name, **options):
     updates, global_task, use = name.split("/")
-    return Config.from_dict(dict(wall_oss=dict(GRIP, replan_steps=16, atom_level_updates=updates,
-                                               atom_global_task=global_task, atom_l1_use=use, **options))).wall_oss
+    return Config.from_dict(dict(wall_oss=dict(GRIP if updates == "gripper" else L1_FIXED, replan_steps=16,
+                                               atom_level_updates=updates, atom_global_task=global_task,
+                                               atom_l1_use=use, **options))).wall_oss
 
 
 def _delegate_definition(settings):

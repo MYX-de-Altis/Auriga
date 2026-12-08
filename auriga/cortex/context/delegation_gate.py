@@ -200,27 +200,56 @@ def examples(gate, updates="fixed", min_motions=1, hold=0):
         return [dict(item) for item in atom_delegation_gate.EXAMPLES_L3L2]
     if gate == atom_delegation_gate.GATE_L1:
         if updates == "gripper" and min_motions == 2 and hold:
-            # wall_oss.atom_l1_hold_steps > 0 (diagnostic): a second example shows a grasp followed by a hold item.
+            # wall_oss.atom_l1_hold_steps > 0: a second example shows a grasp followed by a hold item.
             return [dict(item) for item in atom_delegation_gate.EXAMPLES_L1_GRIPPER_MIN2]
         return [dict(item) for item in (atom_delegation_gate.EXAMPLES_L1_GRIPPER if updates == "gripper"
                                         else atom_delegation_gate.EXAMPLES_L1)]
     return [dict(item) for item in PICKPLACE_V9_EXAMPLES] if gate == "pickplace_v9" else None
 
 
+def _atom_l1_gripper(settings):
+    """Gate atom_l1_v1 with adapter atom and atom_level_updates gripper; a missing attribute counts as another mode."""
+    return (getattr(settings, "adapter", None) == "atom"
+            and getattr(settings, "gate", None) == atom_delegation_gate.GATE_L1
+            and getattr(settings, "atom_level_updates", None) == "gripper")
+
+
+def replan_steps(settings):
+    """Policy rows executed per inference: wall_oss.replan_steps, or when it is None (automatic) 24 at gate atom_l1_v1
+    with adapter atom and atom_level_updates gripper and 16 otherwise."""
+    value = getattr(settings, "replan_steps", None)
+    if value is not None:
+        return value
+    return 24 if _atom_l1_gripper(settings) else 16
+
+
+def atom_l1_monitor_every_chunks(settings):
+    """Supervisor cadence (chunks) of a call that sends an Atom Task: wall_oss.atom_l1_monitor_every_chunks, or when it
+    is None (automatic) 1 at gate atom_l1_v1 with adapter atom and atom_level_updates gripper and 2 otherwise."""
+    value = getattr(settings, "atom_l1_monitor_every_chunks", 2)
+    if value is not None:
+        return value
+    return 1 if _atom_l1_gripper(settings) else 2
+
+
 def monitor_steps(settings):
     """Policy steps between two supervisor checks."""
-    return settings.monitor_every_chunks * settings.replan_steps
+    return settings.monitor_every_chunks * replan_steps(settings)
 
 
 def atom_settings(settings):
     """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates,
     atom global task, atom l1 use, atom l1 post-close steps, atom per-call omit, atom l1 min motions, policy steps of a
-    hold item) for the Atom gates."""
-    return (getattr(settings, "atom_l1_monitor_every_chunks", 2) * settings.replan_steps,
+    hold item) for the Atom gates. Outside atom_level_updates = gripper the min motions and hold steps passed are 1 and
+    0 (the texts of a single motion): there the config keeps them at their gripper defaults (2 and 24)."""
+    gripper = (motions_only(getattr(settings, "gate", None))
+               and getattr(settings, "atom_level_updates", "fixed") == "gripper")
+    return (atom_l1_monitor_every_chunks(settings) * replan_steps(settings),
             getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"),
             getattr(settings, "atom_global_task", "send"), getattr(settings, "atom_l1_use", "every"),
             getattr(settings, "atom_l1_post_close_steps", 0), getattr(settings, "atom_per_call_omit", True),
-            getattr(settings, "atom_l1_min_motions", 1), getattr(settings, "atom_l1_hold_steps", 0))
+            getattr(settings, "atom_l1_min_motions", 1) if gripper else 1,
+            getattr(settings, "atom_l1_hold_steps", 0) if gripper else 0)
 
 
 def developer_instructions(config):

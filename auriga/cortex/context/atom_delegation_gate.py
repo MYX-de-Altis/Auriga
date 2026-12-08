@@ -14,9 +14,9 @@
   policy is suited to (``USE_L1_SUITED``, ``DEVELOPER_L1_SUITED``); the call format and everything else stay the
   same. With ``wall_oss.atom_level_updates = gripper`` a call carries the motions of one step in order (``next_motions``)
   and the run switches to the next one at a gripper event (``*_GRIPPER`` texts; runtime/policy/gripper_events.py).
-  Diagnostic options (gripper only, earlier-harness behaviour): with ``wall_oss.atom_l1_min_motions = 2`` every call
-  gives at least two motions, and with ``wall_oss.atom_l1_hold_steps > 0`` as well the second may be a hold item when
-  nothing follows the first within the call (``_LIST_MIN2``, ``*_MIN2``).
+  Gripper only, earlier-harness behaviour and the gripper defaults: with ``wall_oss.atom_l1_min_motions = 2`` every
+  call gives at least two motions, and with ``wall_oss.atom_l1_hold_steps > 0`` as well the second may be a hold item
+  when nothing follows the first within the call (``_LIST_MIN2``, ``*_MIN2``).
 
 Both require ``wall_oss.adapter = atom``. Every sentence the actor or the supervisor reads about the Atom policy lives in
 this file, so the text can be reviewed without touching the WALL-OSS gate (``delegation_gate.py``).
@@ -411,9 +411,8 @@ def _post_close_l1(text, after, post_close, gripper):
 
 
 # ------------------------- gate atom_l1_v1, atom_level_updates = gripper, wall_oss.atom_l1_min_motions = 2: two or more
-# Restores the earlier harness's (0a55aaf) wording as a diagnostic option. Evidence: on the 60-case pick/place set the
-# earlier harness scored 39-40/60 and the current one 28-36/60 under all config variants; the option is re-added to test
-# whether the call structure explains the gap. Every call gives at least two consecutive motions, as in the training
+# Restores the earlier harness's (0a55aaf) wording (the gripper default: min motions 2, hold steps 24). Every call
+# gives at least two consecutive motions, as in the training
 # demonstrations, where one motion is always followed by the next under the policy's control. With
 # wall_oss.atom_l1_hold_steps > 0 as well, when nothing follows the first motion within the call the second item is a
 # hold item (both arms keep still for that many policy steps, then the call returns). Only the list-default sentence
@@ -458,8 +457,9 @@ EXAMPLES_L1_GRIPPER_MIN2 = [dict(EXAMPLES_L1_GRIPPER[0]),
 
 
 def _l1_min2(updates, min_motions, hold=0):
-    """wall_oss.atom_l1_min_motions at gate atom_l1_v1: 1 (default) or 2 (only with atom_level_updates = gripper);
-    ``hold`` (wall_oss.atom_l1_hold_steps): 0 (default) or the policy steps of a hold item (only with min motions 2)."""
+    """wall_oss.atom_l1_min_motions at gate atom_l1_v1: 1 or 2 (only with atom_level_updates = gripper, its default);
+    ``hold`` (wall_oss.atom_l1_hold_steps): 0 or the policy steps of a hold item (only with min motions 2; 24 by default
+    with atom_level_updates = gripper)."""
     if min_motions not in MIN_MOTIONS_L1:
         raise ValueError("unsupported_atom_l1_min_motions:" + str(min_motions))
     if type(hold) is not int or hold < 0:
