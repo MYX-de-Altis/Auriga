@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import datetime, timezone
 import json
 import math
 import random
+import sys
 from time import perf_counter
 from pathlib import Path
 from typing import NamedTuple
@@ -204,6 +206,23 @@ VALIDATE_EVERY = 1000
 SNAPSHOT_EVERY = 5000
 
 
+def oss_checkpoint_root():
+    for mount in (Path("/oss/stellaredgeai"), Path("/oss")):
+        if mount.is_mount() and (mount / "myx").is_dir():
+            return mount / "myx/MODELS/confidence"
+    raise RuntimeError("MC checkpoints require the mounted Shanghai or Beijing OSS bucket")
+
+
+def checkpoint_run_dir(out):
+    root = oss_checkpoint_root().resolve()
+    if out is None:
+        out = datetime.now(timezone.utc).strftime("mc-%Y%m%dT%H%M%S%fZ")
+    path = (root / out).resolve()
+    if path == root or not path.is_relative_to(root):
+        raise ValueError(f"--out must name a new run directory under {root}, got {path}")
+    return path
+
+
 def learning_rate_at(step, total_steps, peak_lr):
     """One-based optimizer step, with JiL's cosine floor at 5% of the peak."""
     if step <= WARMUP_STEPS:
@@ -218,10 +237,11 @@ def save_checkpoint(checkpoint, path):
     tmp.replace(path)
 
 
-def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, alpha, seed,
+def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, rank, alpha, seed,
           no_direct_kv=False, atom_config=None, atom_device=None):
     if min(epochs, batch_size) < 1 or not math.isfinite(lr) or lr <= 0:
         raise ValueError("epochs, batch size and learning rate must be positive")
+    out = checkpoint_run_dir(out)
     torch.manual_seed(seed)
     rng = random.Random(seed)
     expert = load_expert(expert_file, device)
@@ -234,6 +254,7 @@ def train(*, manifest, expert_file, out, device, epochs, batch_size, lr, rank, a
     judge = MCJudge(expert, shape, rank=rank, alpha=alpha).to(device)
     optimizer = torch.optim.AdamW(judge.parameters(), lr=lr, weight_decay=0.)
     out.mkdir(parents=True, exist_ok=False)
+    print(f"MC checkpoint directory: {out}", file=sys.stderr, flush=True)
     best = float("inf")
     entries = splits["train"]
     total_steps = epochs * math.ceil(len(entries) / batch_size)
@@ -297,7 +318,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--expert-file", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path, help="new run directory")
+    parser.add_argument("--out", type=Path, help="new run under myx/MODELS/confidence on mounted OSS (default: UTC run name)")
     parser.add_argument("--device", default="cuda")
     add_no_direct_kv_argument(parser)
     parser.add_argument("--atom-config", type=Path, help="JSON with policy_id and native RoboDojo policy options")

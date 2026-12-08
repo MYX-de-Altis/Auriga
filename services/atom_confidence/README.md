@@ -97,15 +97,15 @@ cached 路径先重建观测前缀缓存；若本来只有一个区间，就在�
 ```sh
 CUDA_VISIBLE_DEVICES=3,4 PYTHONPATH=services python -m atom_confidence.train \
     --no-direct-kv --atom-config /data/atom-policy.json --atom-device cuda:0 --device cuda:1 \
-    --manifest /data/manifest.jsonl --expert-file /data/frozen_expert.pt --out /runs/raw-001 --epochs 1
+    --manifest /data/manifest.jsonl --expert-file /data/frozen_expert.pt --out raw-001 --epochs 1
 ```
 
-模型环境中从 Auriga 仓库根目录运行，`--out` 指向新的运行目录。
+模型环境中从 Auriga 仓库根目录运行。MC 的所有 checkpoint 都写入本机挂载的 OSS 桶，北京在 `/oss/myx/MODELS/confidence/`，上海在 `/oss/stellaredgeai/myx/MODELS/confidence/`。每次训练单独建一个子目录；省略 `--out` 时用 UTC 时间命名，指定 `--out atom-mc-001` 时就用该名字。也可传该根目录内的绝对路径。挂载不可用或指定目录已存在时，训练报错。
 
 ```sh
 export PYTHONPATH="$PWD/services${PYTHONPATH:+:$PYTHONPATH}"
 python -m atom_confidence.train --manifest /data/episodes.jsonl --expert-file /data/frozen.pt \
-    --out /runs/atom-mc-001 --device cuda --rank 16 --alpha 32 --batch-size 32 --epochs 5
+    --out atom-mc-001 --device cuda --rank 16 --alpha 32 --batch-size 32 --epochs 5
 ```
 
 默认训练 5 个 epoch，每批 32 个决策，最后一个不足 32 的批次也更新一次。步数按全程 optimizer 更新次数计算。前 50 步线性预热，第 50 步达到峰值（默认 `--lr 1e-3`），之后按余弦衰减至峰值的 5%。整个训练不足 50 步时只执行相应的预热步数。

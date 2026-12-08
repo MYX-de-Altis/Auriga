@@ -93,7 +93,7 @@ class RawReplayTests(unittest.TestCase):
         policy = FixturePolicy(torch.device("cpu"))
         expert = export_policy_expert(policy, policy_id="test-policy")
         runner = AtomKVForward(policy, expert, "cpu")
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch(f"{main.__module__}.oss_checkpoint_root", return_value=Path(tmp)):
             root = Path(tmp)
             torch.save(expert, root / "expert.pt")
             config = root / "atom.json"
@@ -233,7 +233,7 @@ class RawReplayTests(unittest.TestCase):
         policy = FixturePolicy(atom_device)
         expert = export_policy_expert(policy, policy_id="test-policy")
         runner = AtomKVForward(policy, expert, atom_device)
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch(f"{main.__module__}.oss_checkpoint_root", return_value=Path(tmp)):
             root = Path(tmp)
             rows = {}
             for i, (split, index) in enumerate((("train", 0), ("train", 1), ("val", 0))):
