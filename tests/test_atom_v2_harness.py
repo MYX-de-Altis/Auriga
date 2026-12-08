@@ -12,7 +12,7 @@ import unittest
 
 import numpy as np
 
-from auriga.core.config import Config
+from auriga.core.config import Config, ConfigError
 from auriga.cortex.context import atom_delegation_gate, delegation_gate
 from auriga.robot.motion.ee_chunk_motion import PolicyCaptureWriter
 from auriga.runtime.policy import atom_levels, delegation, gripper_events
@@ -23,7 +23,7 @@ from auriga.runtime.policy.policy_workers.xpolicylab_ws_client import (
     chosen_task_levels,
     load_capture,
 )
-from test_atom_l1_gripper import GRASP, GRIP, PLACE, SUB, ends, rows
+from test_atom_l1_gripper import GRASP, GRIP, L1 as L1_FIXED, PLACE, SUB, ends, rows
 from test_atom_levels import LevelPolicy
 from test_policy_delegation import CameraRobot, DelegationFixture, FakeMonitor, temporary
 
@@ -1056,6 +1056,211 @@ class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
         self.assertEqual(record["policy_task_levels"]["atom_global_task"], "omit")
         # Default atom_l1_monitor_every_chunks=2 x replan_steps=16 = 32 steps before first supervisor check!
         self.assertEqual(receipt["policy_steps_used"], 32)
+
+
+# ----------------------------------------------------------------- 4. post-close continuation (atom_l1_post_close_steps)
+# sha256[:16] of the atom_l1_v1 tool description and startup guidance at 18cffa5 (call_budget_max_steps 144,
+# replan_steps 16, supervisor 64 / 1 / 0.8), per atom_level_updates / atom_global_task / atom_l1_use.
+BASE_TEXT_SHA = {
+    "fixed/send/every": ("abad00a3a56de8cf", "59dfe63faaa098cd"),
+    "fixed/send/suited": ("789bd81772fa2889", "cdb5a2e2404c7dd9"),
+    "fixed/omit/every": ("b51a80d692382c0d", "3da8c746080253ec"),
+    "fixed/omit/suited": ("01468b96fbca890b", "5239353f54a7af05"),
+    "gripper/send/every": ("ea598447831c542b", "4e90d5c3ba87394e"),
+    "gripper/send/suited": ("ae442c2da277fb9f", "68be69e05e7e7d8c"),
+    "gripper/omit/every": ("30bada8dbb51091a", "63e5ebd7f5ffc44b"),
+    "gripper/omit/suited": ("db94c3b0deb3e49d", "7ab625669801cbc5"),
+}
+
+
+def _l1_texts(settings):
+    """(tool description, startup guidance) of an atom_l1_v1 settings object, as the run builds them."""
+    atom = delegation_gate.atom_settings(settings)
+    budget = delegation_gate.published_budget(settings)
+    tool = delegation_gate.tool_description("atom_l1_v1", budget, 64, 1, 0.8, atom=atom)
+    developer = atom_delegation_gate.developer_text_l1(budget, atom[0], 1, 0.8, atom[1], atom[3], atom[4], atom[2],
+                                                       atom[5])
+    return tool, developer
+
+
+class PostCloseContinuationTests(DelegationFixture):
+    """wall_oss.atom_l1_post_close_steps: after the last motion's close the policy keeps running under the same texts for
+    exactly N executed steps; open-ending and non-final motions are unaffected; takeover ends it, done does not; budgets
+    shorten it; N = 0 is the base behaviour."""
+
+    CLOSE = StalledCloseDelegationLoopTests.CLOSE   # settles at row 9: the close chunk executes 10 rows
+    HOLD = StalledCloseDelegationLoopTests.HOLD
+    OPEN = StalledCloseDelegationLoopTests.OPEN
+    NARROW = 0.30 * gripper_events.ARX_MAX_OPENING_M   # confirmed at once (closed_at_most)
+
+    def _run(self, script, post_close=24, openings=None, verdicts=(), every=8, next_motions=None, **wall_oss):
+        policy = ScriptedGripperPolicy([(cmd, [1.0] * 32) for cmd in script])
+        openings = openings if openings is not None else [self.NARROW] * 8
+
+        class Robot(PhysicalGripperRobot):
+            def __init__(self, root, **kwargs):
+                super().__init__(root, physical_sequence=[dict(opening_m=value, goal_normalized=0.7,
+                                                               goal_source_kind="command") for value in openings],
+                                 **kwargs)
+
+        harness, _ = self.harness(temporary(self), policy, wall_oss=dict(
+            GRIP, replan_steps=16, atom_l1_monitor_every_chunks=every, atom_l1_post_close_steps=post_close, **wall_oss),
+            robot_class=Robot)
+        from auriga.runtime.tools.builtins import create_registry
+        harness.tool_registry = create_registry((), runtime=harness)
+        harness.delegate_monitor = FakeMonitor(list(verdicts))
+        extra = dict(next_motions=next_motions) if next_motions is not None else {}
+        response = self.delegate(harness, call="post-close", sub_task=SUB, left_arm_motion=GRASP, **ends("close"),
+                                 **extra)
+        self.assertTrue(response.success, response.data)
+        finished = [e["payload"] for e in harness.store.events(limit=2000)
+                    if e["type"] == "policy_delegation.finished"][-1]
+        summary = harness.store.read_state("runtime", "policy_delegation")
+        return policy, response.data["receipt"], finished, summary
+
+    def test_continuation_runs_exactly_n_steps_after_a_confirmed_final_close_with_unchanged_texts(self):
+        policy, receipt, finished, summary = self._run([self.CLOSE, self.OPEN, [1.0] * 32], post_close=24)
+        rows = [item["executed_rows"] for item in finished["inferences"]]
+        self.assertEqual(rows, [10, 16, 8])   # 24 = 16 + 8 after the close chunk
+        self.assertEqual(receipt["policy_steps_used"], 34)
+        self.assertEqual((receipt["status"], receipt["stop_reason"]), ("finished", "motions_done"))
+        self.assertTrue(receipt["stop_detail"].endswith("in the last motion (1 of 1); then 24 more policy steps after "
+                                                        "the close"), receipt["stop_detail"])
+        self.assertEqual(receipt["post_close"], dict(requested=24, executed=24, start_policy_step=10,
+                                                     ended_by="elapsed", done_verdicts=0))
+        # Same texts and the same atom for every inference: no atom update, no new atom key.
+        self.assertEqual(len(policy.levels), 3)
+        self.assertTrue(all(levels == policy.levels[0] for levels in policy.levels), policy.levels)
+        self.assertEqual(receipt["atom_updates"], [])
+        self.assertEqual(receipt["motion_reached"], 1)
+        self.assertEqual([item.get("post_close") for item in finished["inferences"]], [None, True, True])
+        # The re-opening commanded in the continuation is listed but ends nothing.
+        self.assertEqual(len(receipt["end_events"]), 1)
+        late = [item for item in receipt["ignored_gripper_events"] if item.get("post_close")]
+        self.assertEqual([(item["arm"], item["gripper"]) for item in late], [("left", "opened")])
+        self.assertEqual(finished["gate_log"]["post_close"], receipt["post_close"])
+        self.assertEqual(summary["post_close_calls"], 1)
+        self.assertEqual(summary["calls"][-1]["post_close"], receipt["post_close"])
+
+    def test_continuation_follows_a_close_confirmed_by_timeout(self):
+        still = 0.97 * gripper_events.ARX_MAX_OPENING_M   # never confirmed: advances by the timeout bound at 22
+        policy, receipt, finished, _ = self._run([self.CLOSE] + [self.HOLD] * 6, post_close=24,
+                                                 openings=[still] * 8)
+        self.assertEqual(receipt["post_close"]["start_policy_step"], 22)
+        self.assertEqual((receipt["post_close"]["executed"], receipt["post_close"]["ended_by"]), (24, "elapsed"))
+        self.assertEqual(receipt["policy_steps_used"], 46)
+        self.assertEqual(finished["inferences"][3]["physical_close"]["left"]["confirmed_by"], "timeout")
+
+    def _place_list(self, post_close):
+        return self._run([self.CLOSE, self.OPEN, self.HOLD], post_close=post_close,
+                         openings=[self.NARROW, gripper_events.ARX_MAX_OPENING_M, gripper_events.ARX_MAX_OPENING_M],
+                         next_motions=[dict(left_arm_motion=PLACE, **ends("open"))])
+
+    @staticmethod
+    def _call_outcome(receipt, finished):
+        keys = ("status", "stop_reason", "stop_detail", "policy_steps_used", "inference_calls", "motion_reached",
+                "end_events", "ignored_gripper_events")
+        updates = [{key: value for key, value in item.items()} for item in receipt["atom_updates"]]
+        return ({key: receipt[key] for key in keys}, updates, [item["executed_rows"] for item in finished["inferences"]])
+
+    def test_no_continuation_after_an_open_ending_final_motion(self):
+        policy, receipt, finished, summary = self._place_list(24)
+        _, base_receipt, base_finished, _ = self._place_list(0)
+        self.assertEqual(receipt["stop_reason"], "motions_done")
+        self.assertIn("left gripper opened", receipt["stop_detail"])
+        self.assertNotIn("post_close", receipt)
+        self.assertEqual(self._call_outcome(receipt, finished), self._call_outcome(base_receipt, base_finished))
+        self.assertIsNone(finished["gate_log"].get("post_close"))
+        self.assertEqual(summary["post_close_calls"], 0)
+
+    def test_no_continuation_after_a_non_final_close(self):
+        policy, receipt, finished, _ = self._place_list(24)
+        _, base_receipt, _, _ = self._place_list(0)
+        # The close of motion 1 switches to PLACE at once, at the same step as without the option.
+        self.assertEqual([levels["atom"]["left"] for levels in policy.levels[:2]], [GRASP, PLACE])
+        self.assertEqual(receipt["atom_updates"][0]["policy_steps"], 10)
+        self.assertEqual(receipt["atom_updates"], base_receipt["atom_updates"])
+        self.assertFalse(any(item.get("post_close") for item in finished["inferences"]))
+
+    def test_takeover_during_the_continuation_ends_the_call_as_usual(self):
+        # A check after every chunk: normal at 10 (the close chunk), takeover at 26 (first continuation chunk).
+        policy, receipt, finished, _ = self._run([self.CLOSE, self.HOLD, self.HOLD], post_close=24,
+                                                 verdicts=["normal", "takeover"], every=1)
+        self.assertEqual((receipt["status"], receipt["stop_reason"]), ("finished", "monitor_takeover"))
+        self.assertEqual(receipt["post_close"], dict(requested=24, executed=16, start_policy_step=10,
+                                                     ended_by="takeover", done_verdicts=0))
+        self.assertEqual(receipt["policy_steps_used"], 26)
+        self.assertNotIn("after the close", receipt["stop_detail"])
+
+    def test_done_verdict_does_not_end_the_continuation_early(self):
+        policy, receipt, finished, _ = self._run([self.CLOSE, self.HOLD, self.HOLD], post_close=24,
+                                                 verdicts=["done", "done", "done"], every=1)
+        self.assertEqual(receipt["stop_reason"], "motions_done")
+        self.assertEqual(receipt["policy_steps_used"], 34)
+        # Checks at 10 and 26 judged done and were only counted; the call ended by elapsing before a third check.
+        self.assertEqual(receipt["post_close"]["done_verdicts"], 2)
+        self.assertEqual(receipt["post_close"]["ended_by"], "elapsed")
+        self.assertEqual(receipt["monitor"]["verdicts"]["done"], 2)
+
+    def test_budget_exhaustion_shortens_the_continuation_and_is_recorded(self):
+        policy, receipt, finished, summary = self._run([self.CLOSE, self.HOLD, self.HOLD], post_close=24,
+                                                       call_budget_max_steps=30)
+        self.assertEqual(receipt["max_policy_steps"], 30)
+        self.assertEqual([item["executed_rows"] for item in finished["inferences"]], [10, 16, 4])
+        self.assertEqual((receipt["status"], receipt["stop_reason"]), ("finished", "motions_done"))
+        self.assertEqual(receipt["post_close"], dict(requested=24, executed=20, start_policy_step=10, ended_by="budget",
+                                                     budget="max_policy_steps", done_verdicts=0))
+        self.assertTrue(receipt["stop_detail"].endswith("then 20 more policy steps after the close of 24 (step budget "
+                                                        "reached)"), receipt["stop_detail"])
+        self.assertEqual(summary["post_close_calls"], 1)
+
+    def test_zero_reproduces_the_base_behaviour_records_and_texts(self):
+        policy, receipt, finished, summary = self._run([self.CLOSE, self.HOLD], post_close=0)
+        self.assertEqual([item["executed_rows"] for item in finished["inferences"]], [10])
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"]), ("motions_done", 10))
+        self.assertRegex(receipt["stop_detail"], r"^left gripper closed at policy step \d+ in the last motion \(1 of 1\)$")
+        self.assertNotIn("post_close", receipt)
+        self.assertNotIn("post_close", finished["gate_log"])
+        self.assertNotIn("post_close", finished["inferences"][0])
+        self.assertNotIn("post_close_calls", summary)
+        self.assertNotIn("post_close", summary["calls"][-1])
+        import hashlib
+        for name, expected in BASE_TEXT_SHA.items():
+            updates, global_task, use = name.split("/")
+            settings = Config.from_dict(dict(wall_oss=dict(
+                GRIP, replan_steps=16, atom_level_updates=updates, atom_global_task=global_task, atom_l1_use=use,
+                atom_l1_post_close_steps=0))).wall_oss
+            with self.subTest(name=name):
+                self.assertEqual(tuple(hashlib.sha256(text.encode()).hexdigest()[:16] for text in _l1_texts(settings)),
+                                 expected)
+
+    def test_actor_texts_state_the_continuation_once_when_non_zero(self):
+        sentence = ("When the last motion ends with a gripper closing, the policy keeps running for 24 more policy "
+                    "steps before the call returns, so it finishes closing and may start lifting.")
+        for global_task, use in (("send", "every"), ("omit", "suited")):
+            settings = Config.from_dict(dict(wall_oss=dict(GRIP, replan_steps=16, atom_global_task=global_task,
+                                                           atom_l1_use=use, atom_l1_post_close_steps=24))).wall_oss
+            base = Config.from_dict(dict(wall_oss=dict(GRIP, replan_steps=16, atom_global_task=global_task,
+                                                       atom_l1_use=use))).wall_oss
+            for text, plain in zip(_l1_texts(settings), _l1_texts(base)):
+                with self.subTest(global_task=global_task, use=use):
+                    self.assertEqual(text.count(sentence), 1)
+                    self.assertEqual(text.replace(" " + sentence, ""), plain)
+        with self.assertRaises(ValueError):
+            atom_delegation_gate.tool_description_l1(updates="fixed", post_close=24)
+
+    def test_config_validation(self):
+        self.assertEqual(Config.from_dict({}).wall_oss.atom_l1_post_close_steps, 0)
+        self.assertEqual(Config.from_dict(dict(wall_oss=dict(GRIP, atom_l1_post_close_steps=96))
+                                          ).wall_oss.atom_l1_post_close_steps, 96)
+        Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_post_close_steps=0)))
+        for bad in (dict(GRIP, atom_l1_post_close_steps=97), dict(GRIP, atom_l1_post_close_steps=-1),
+                    dict(GRIP, atom_l1_post_close_steps=True), dict(GRIP, atom_l1_post_close_steps=2.0),
+                    dict(L1_FIXED, atom_l1_post_close_steps=24), dict(atom_l1_post_close_steps=24)):
+            with self.subTest(bad=bad), self.assertRaises((ConfigError, ValueError)):
+                Config.from_dict(dict(wall_oss=bad))
+        with self.assertRaisesRegex(ConfigError, "post_close_steps_requires_gate_atom_l1_v1_and_atom_level_updates"):
+            Config.from_dict(dict(wall_oss=dict(L1_FIXED, atom_l1_post_close_steps=24)))
 
 
 if __name__ == "__main__":

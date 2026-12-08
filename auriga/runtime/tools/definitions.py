@@ -600,8 +600,8 @@ def public_definitions(*, vggt_height=False, object_table=False, scene3d=False, 
             updates = wall_oss_atom[2] if len(wall_oss_atom) > 2 else "fixed"
             # wall_oss_monitor = (policy steps between supervisor checks, consecutive takeover verdicts, call budget
             # fraction); used by the supervised gates. wall_oss_atom = (policy steps between supervisor checks of a call
-            # with an Atom Task, atom memory mode, atom level updates[, atom global task[, atom l1 use]]); used by the
-            # Atom gates only (atom level updates 'gripper' at atom_l1_v1 adds next_motions).
+            # with an Atom Task, atom memory mode, atom level updates[, atom global task[, atom l1 use[, atom l1 post-close
+            # steps]]]); used by the Atom gates only (atom level updates 'gripper' at atom_l1_v1 adds next_motions).
             item["description"] = tool_description(wall_oss_gate, wall_oss_call_budget, *wall_oss_monitor,
                                                    atom=wall_oss_atom)
             if delegation_gate.requires_instruction(wall_oss_gate):

@@ -253,6 +253,9 @@ def run_delegation(harness, args, correlation):
         call["monitor_summary"] = receipt.get("monitor")
         if levels is not None and call_omit_global_task:
             call["atom_global_task"] = "omit"
+        if motions is not None and getattr(settings, "atom_l1_post_close_steps", 0):
+            # wall_oss.atom_l1_post_close_steps > 0: None when the call had no continuation (counted per episode).
+            call.setdefault("post_close", None)
         store.event("policy_delegation.finished", dict(delegation_id=delegation_id, receipt=receipt, **observer,
             elapsed_s=elapsed, token_usage=tokens_after, gate_log=call), correlation, source="policy_delegation")
         _update_episode_summary(store, settings.gate, call)
@@ -277,7 +280,8 @@ def gate_log(gate, public, receipt, tokens_before, tokens_after, elapsed_s, corr
                 native_steps_used_after=(receipt.get("action_budget") or {}).get("native_steps_used"),
                 total_tokens_before=_total_tokens(tokens_before), total_tokens_after=_total_tokens(tokens_after),
                 token_usage_before=tokens_before, token_usage_after=tokens_after, elapsed_s=round(elapsed_s, 3),
-                **({"motions": _motions_summary(receipt)} if "motions_given" in receipt else {}))
+                **({"motions": _motions_summary(receipt)} if "motions_given" in receipt else {}),
+                **({"post_close": receipt["post_close"]} if "post_close" in receipt else {}))
 
 
 def _motions_summary(receipt):
@@ -319,6 +323,12 @@ def _update_episode_summary(store, gate, call):
         advances = summary.setdefault("motion_advances", dict(gripper_event=0, supervisor_done=0))
         for key in advances:
             advances[key] += call["motions"].get(key, 0)
+    if "post_close" in call:
+        # wall_oss.atom_l1_post_close_steps > 0 only: calls whose last motion ended on a close and continued.
+        summary.setdefault("post_close_calls", 0)
+        if call["post_close"] is not None:
+            summary["post_close_calls"] += 1
+        entry["post_close"] = call["post_close"]
     summary["calls"].append(entry)
     store.set_state("runtime", "policy_delegation", summary)
 
@@ -373,6 +383,23 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     # physical robot_state aperture is also checked before advancing to the next motion.
     tracker, motion_index = None, 0
     budget, replan = public["max_policy_steps"], settings.replan_steps
+    # wall_oss.atom_l1_post_close_steps: when the LAST motion ends on a close event (settled and confirmed, or the
+    # confirmation timed out), the policy keeps running under the same texts (same Sub Task and Atom Task, no atom
+    # update, no new atom index) for this many executed policy steps before the call returns with motions_done.
+    # Evidence (RoboDojo 10x5, 50 cases, same Atom weights and actor): the earlier harness (0a55aaf) that returned right
+    # after the grasp scored 24/50; with 24 more policy steps executed after the grasp it scored 28/50 when the policy
+    # read 'Keep still' in those steps and 27/50 when it kept reading the grasp text, so the text does not matter: in
+    # those steps the policy keeps closing and lifts the object (arm moved > 1 cm in 28 of 30 holds, median 6.65 cm,
+    # upward in 24). This branch removed those steps together with the two-motion rule (0c08a93, two runs on
+    # 2026-12-05: 18/50 and about 20/50): the call handed back a median 11 policy steps after the close event with the
+    # jaw closed on the object in 47 of 60 hand-backs, but only 2 of those 47 objects had been lifted by >= 2 cm (old
+    # hold arms: 45 of 66, median lift 1.6-4.5 cm); in the actor's next move with that arm the jaw closed a further
+    # > 5 mm in 18 of 42 calls (old: 13 of 59) and the object was lost in 9 of 47 (old hold arms: 7 of 66). Effect: the
+    # grasp is handed back after the policy has finished it, within the same atom. During the continuation gripper
+    # transitions end nothing (listed as ignored, post_close), a supervisor takeover ends the call as usual, a done
+    # verdict is only counted, and the call and native budgets still apply (the call then returns motions_done early).
+    post_close_steps = getattr(settings, "atom_l1_post_close_steps", 0) if motions is not None else 0
+    post_close, post_close_stop = None, None
     chunk_ids, inferences, observer_chunks = [], [], []
     steps, steps_known, last_row = 0, True, None
 
@@ -461,9 +488,18 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 pending = []
             index = len(inferences)
             limit = min(replan, remaining)
+            if post_close is not None:
+                # Exactly the requested steps: the last chunk is cut to what is left (e.g. 24 = 16 + 8).
+                limit = min(limit, post_close["requested"] - (steps - post_close["start_policy_step"]))
             rows = prediction["actions"][:limit]
             event = None
-            if tracker is not None:
+            if post_close is not None:
+                # Transitions are still followed and listed, but end nothing.
+                seen = len(tracker.ignored)
+                tracker.follow(rows, 0, len(rows), steps)
+                for item in tracker.ignored[seen:]:
+                    item["post_close"] = True
+            elif tracker is not None:
                 event = tracker.scan(prediction["actions"], len(rows), steps)
                 if event is not None:
                     cut = min(event["settled_row"] + 1, len(rows))
@@ -474,7 +510,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 inference_seconds=prediction.get("inference_seconds"),
                 memory_frame_ids=prediction.get("memory_frame_ids"),
                 **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames", "step_ticks")
-                   if key in prediction}, **({"gripper_event": event} if event is not None else {})))
+                   if key in prediction}, **({"gripper_event": event} if event is not None else {}),
+                **({"post_close": True} if post_close is not None else {})))
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
                 inference_index=index, policy=policy_identity(settings), instruction=public["instruction"],
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
@@ -522,6 +559,10 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             if tracker is not None:
                 robot_state = _latest_robot_state(harness)
                 tracker.record_aperture(steps, robot_state)
+            if post_close is not None and steps - post_close["start_policy_step"] >= post_close["requested"]:
+                post_close["ended_by"] = "elapsed"
+                stop = post_close_stop
+                break
             if event is not None:
                 if any(item.get("gripper") == "closed" for item in event["events"]):
                     # Stopped jaws confirm a close: nearly shut, or stalled on a wide object (post-chunk snapshots);
@@ -546,12 +587,17 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                         )
                         tracker.defer_close_confirmation(event, policy_step=steps)
                         event = None
-            if event is not None:
-                if motion_index + 1 >= len(motions):
-                    arms = ", ".join(f"{item['arm']} gripper {item['gripper']} at policy step {item['policy_step']}"
-                                     for item in event["events"])
-                    stop = (MOTIONS_DONE, f"{arms} in the last motion ({motion_index + 1} of {len(motions)})")
+            if event is not None and motion_index + 1 >= len(motions):
+                arms = ", ".join(f"{item['arm']} gripper {item['gripper']} at policy step {item['policy_step']}"
+                                 for item in event["events"])
+                stop = (MOTIONS_DONE, f"{arms} in the last motion ({motion_index + 1} of {len(motions)})")
+                if not (post_close_steps and any(item.get("gripper") == "closed" for item in event["events"])):
                     break
+                # The last motion ended on a close: continue under the same texts (see post_close_steps above).
+                post_close = dict(requested=post_close_steps, executed=0, start_policy_step=steps, ended_by=None,
+                                  done_verdicts=0)
+                post_close_stop, stop = stop, None
+            elif event is not None:
                 motion_index += 1
                 start_motion()
                 # arm / gripper / event_policy_step: the event that completed the motion; arm_events: every required one.
@@ -574,6 +620,12 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                                        current, "supervisor" if advance else "fixed") if current is not None else None),
                                    motions=atom_levels.atom_line(current["atom"]) if advance else None)
                 proposal = monitor.pop("next_motion", None)
+                if fired is not None and post_close is not None and fired[0] == "monitor_done":
+                    # Continuation: a done verdict is only counted; a takeover ends the call below as usual.
+                    post_close["done_verdicts"] += 1
+                    fired = None
+                if post_close is not None:
+                    proposal = None
                 if fired is not None and tracker is not None and fired[0] == "monitor_done" and motion_index + 1 < len(motions):
                     # The supervisor judged the current motion done: start the next one instead of ending the call.
                     motion_index += 1
@@ -598,6 +650,19 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             tail = _merge_tail_frames(policy, pending)
         for item in pending:
             discard_policy_capture(item)
+    if post_close is not None:
+        post_close["executed"] = steps - post_close["start_policy_step"]
+        if post_close["ended_by"] is None:
+            if stop[0] in ("max_policy_steps", "native_budget_exhausted"):
+                # A budget ran out during the continuation: the motions are done, the call returns as motions_done.
+                post_close.update(ended_by="budget", budget=stop[0])
+                stop = post_close_stop
+            else:
+                post_close["ended_by"] = "takeover" if stop[0] == "monitor_takeover" else stop[0]
+        if stop is post_close_stop:
+            stop = (stop[0], stop[1] + f"; then {post_close['executed']} more policy steps after the close"
+                    + ("" if post_close["ended_by"] == "elapsed" else
+                       f" of {post_close['requested']} (step budget reached)"))
     reason, detail = stop
     if status is None:
         status = ("finished" if reason in FINISHED_STOP_REASONS else
@@ -620,6 +685,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
         receipt["motion_ends"] = ends
         receipt["end_events"] = tracker.fired
         receipt["ignored_gripper_events"] = tracker.ignored
+        if post_close is not None:
+            receipt["post_close"] = post_close
     return receipt, dict(inferences=inferences, chunks=observer_chunks,
                          policy_client=getattr(policy, "metadata", None), **({"tail_frames": tail} if tail else {}))
 

@@ -108,7 +108,8 @@ def supervised(gate):
 def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1, call_fraction=0.8,
                      atom=(32, "episode", "fixed", "send", "every")):
     """``atom`` = (policy steps between supervisor checks of a call with an Atom Task, wall_oss.atom_memory,
-    wall_oss.atom_level_updates[, wall_oss.atom_global_task[, wall_oss.atom_l1_use]]); used by the Atom gates only."""
+    wall_oss.atom_level_updates[, wall_oss.atom_global_task[, wall_oss.atom_l1_use[,
+    wall_oss.atom_l1_post_close_steps]]]); used by the Atom gates only."""
     if gate == "pickplace_v9":
         return pickplace_v9(call_budget, monitor_every, monitor_streak, call_fraction)
     if gate == atom_delegation_gate.GATE:
@@ -121,7 +122,8 @@ def tool_description(gate, call_budget=2000, monitor_every=64, monitor_streak=1,
         # Every call at this gate sends an Atom Task, so the supervisor cadence is the Atom Task cadence.
         return atom_delegation_gate.tool_description_l1(call_budget, atom[0], monitor_streak, call_fraction, atom[1],
                                                         atom[3] if len(atom) > 3 else "send",
-                                                        atom[4] if len(atom) > 4 else "every", atom[2])
+                                                        atom[4] if len(atom) > 4 else "every", atom[2],
+                                                        atom[5] if len(atom) > 5 else 0)
     return MECHANISM
 
 
@@ -195,10 +197,11 @@ def monitor_steps(settings):
 
 def atom_settings(settings):
     """(policy steps between supervisor checks of a call with an Atom Task, atom memory mode, atom level updates,
-    atom global task, atom l1 use) for the Atom gates."""
+    atom global task, atom l1 use, atom l1 post-close steps) for the Atom gates."""
     return (getattr(settings, "atom_l1_monitor_every_chunks", 2) * settings.replan_steps,
             getattr(settings, "atom_memory", "delegation"), getattr(settings, "atom_level_updates", "fixed"),
-            getattr(settings, "atom_global_task", "send"), getattr(settings, "atom_l1_use", "every"))
+            getattr(settings, "atom_global_task", "send"), getattr(settings, "atom_l1_use", "every"),
+            getattr(settings, "atom_l1_post_close_steps", 0))
 
 
 def developer_instructions(config):
@@ -217,9 +220,10 @@ def developer_instructions(config):
                                                         settings.monitor_takeover_consecutive,
                                                         settings.call_budget_fraction, atom_settings(settings)[1])
     if settings.gate == atom_delegation_gate.GATE_L1:
-        every, memory, updates, global_task, use = atom_settings(settings)
+        every, memory, updates, global_task, use, post_close = atom_settings(settings)
         return atom_delegation_gate.developer_text_l1(published_budget(settings), every,
                                                       settings.monitor_takeover_consecutive,
-                                                      settings.call_budget_fraction, memory, global_task, use, updates)
+                                                      settings.call_budget_fraction, memory, global_task, use, updates,
+                                                      post_close)
     return developer_pickplace_v9(published_budget(settings), monitor_steps(settings),
                                   settings.monitor_takeover_consecutive, settings.call_budget_fraction)

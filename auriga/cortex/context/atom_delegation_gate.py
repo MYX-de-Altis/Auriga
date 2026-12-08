@@ -388,6 +388,23 @@ EXAMPLES_L1_GRIPPER = [dict(observation_id="obs_1", sub_task="<the step in progr
                                                left_arm_ends_on="open", right_arm_ends_on="none")],
                             subtask_note="<which motions these are and the expected end state>")]
 LEVEL_UPDATES_L1 = ("fixed", "gripper")
+# wall_oss.atom_l1_post_close_steps > 0 (gripper only): the one sentence added after the motions_done sentence of the tool
+# description and of the startup guidance; with 0 both texts are unchanged.
+POST_CLOSE_L1 = ("When the last motion ends with a gripper closing, the policy keeps running for {post_close} more "
+                 "policy steps before the call returns, so it finishes closing and may start lifting.")
+_POST_CLOSE_AFTER_TOOL = "the call returns with stop_reason motions_done."
+_POST_CLOSE_AFTER_DEVELOPER = "and returns after the last one (motions_done)."
+
+
+def _post_close_l1(text, after, post_close, gripper):
+    """Insert POST_CLOSE_L1 (with the step count) after ``after`` when ``post_close`` > 0 at the gripper setting."""
+    if type(post_close) is not int or post_close < 0:
+        raise ValueError("unsupported_atom_l1_post_close_steps:" + str(post_close))
+    if not post_close:
+        return text
+    if not gripper:
+        raise ValueError("atom_l1_post_close_steps_requires_atom_level_updates_gripper")
+    return _swap(text, (after, after + " " + POST_CLOSE_L1.replace("{post_close}", str(post_close))))
 
 
 def _render(template, steps, every, streak, fraction, every_l1=32):
@@ -440,10 +457,11 @@ def _l1_use(use):
 
 
 def tool_description_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="episode", global_task="send",
-                        use="every", updates="fixed"):
+                        use="every", updates="fixed", post_close=0):
     """``every``: policy steps between supervisor checks of a call with an Atom Task (every call at this gate);
     ``global_task``: wall_oss.atom_global_task; ``use``: wall_oss.atom_l1_use; ``updates``:
-    wall_oss.atom_level_updates ('gripper': a call carries the motion list of one step)."""
+    wall_oss.atom_level_updates ('gripper': a call carries the motion list of one step); ``post_close``:
+    wall_oss.atom_l1_post_close_steps (gripper only; 0 leaves the text unchanged)."""
     gripper = _l1_gripper(updates)
     policy, levels = _l1_texts(global_task, gripper)
     every_use = _l1_use(use) == "every"
@@ -451,12 +469,13 @@ def tool_description_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="ep
         use_text, target = (USE_L1_GRIPPER if every_use else USE_L1_SUITED_GRIPPER), SUPERVISOR_TARGET_L1_GRIPPER
     else:
         use_text, target = (USE_L1 if every_use else USE_L1_SUITED), SUPERVISOR_TARGET_L1
+    target = _post_close_l1(target, _POST_CLOSE_AFTER_TOOL, post_close, gripper)
     return _render(policy + use_text + levels + MEMORY[memory] + TASK_RULE + STOPPING + " " + target,
                    steps, every, streak, fraction)
 
 
 def developer_text_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="episode", global_task="send",
-                      use="every", updates="fixed"):
+                      use="every", updates="fixed", post_close=0):
     gripper = _l1_gripper(updates)
     _l1_texts(global_task)
     every_use = _l1_use(use) == "every"
@@ -464,6 +483,7 @@ def developer_text_l1(steps=2000, every=32, streak=1, fraction=0.8, memory="epis
         template = DEVELOPER_L1_GRIPPER if every_use else DEVELOPER_L1_SUITED_GRIPPER
     else:
         template = DEVELOPER_L1 if every_use else DEVELOPER_L1_SUITED
+    template = _post_close_l1(template, _POST_CLOSE_AFTER_DEVELOPER, post_close, gripper)
     text = template.replace("{memory}", DEVELOPER_MEMORY[memory]).replace("{sent}", DEVELOPER_L1_SENT[global_task])
     return _render(text, steps, every, streak, fraction)
 
