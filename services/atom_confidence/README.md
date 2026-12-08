@@ -54,10 +54,14 @@ write_decision(decision_path, capture, episode_id=episode_id, subtask_id=subtask
 
 ### 选择数据读取方式
 
-省略参数或传 `--no-direct-kv false` 时，训练和验证直接读取 `decisions[].record` 中的 KV。
-单写 `--no-direct-kv` 或传 `--no-direct-kv true` 时，
-训练器改读 `decisions[].raw_record`。每次打包一个决策样本，用当前 L2 原文、该步观测、
-历史和采样状态调用冻结 Atom 的 `update_obs/get_action`。对新版记录，动作求解器直接从已存的 latent
+训练和验证按每条决策选择数据来源，同一清单可以混用两种记录。省略参数或传
+`--no-direct-kv false` 时优先读 `record` 中的 KV；缺少文件、KV 或其他必需输入时改用 `raw_record`。
+单写 `--no-direct-kv` 或传 `--no-direct-kv true` 时优先重放 `raw_record`，即使同一条另有完整的 KV。
+缺少重放文件、必需字段或 `--atom-config` 时改用完整的 `record`。两边都缺输入时，错误会标出具体决策。
+已提供的记录身份、L2 指令、权重或 V1 候选校验失败时会直接报错。
+每次验证输出的 `train_sources` 统计上一次验证以来的训练决策来源，`val_sources` 统计本次完整验证集的来源，`no_direct_kv` 记录请求的偏好。
+第一次实际重放时才加载冻结 Atom；`atom_load_seconds` 单独记录本轮加载时间。
+重放使用当前 L2 原文、该步观测、历史和采样状态调用冻结 Atom 的 `update_obs/get_action`。对新版记录，动作求解器直接从已存的 latent
 完成最后一个 Euler 区间。同一 L2 下的多个决策各自生成 KV。
 两种模式均返回 `atom-l2-decision-v1`，
 包含同一次采样最终的 KV、时间条件、归一化动作块和决策前原生剩余步数。
@@ -144,7 +148,7 @@ PYTHONPATH=services python -m atom_confidence.debug_replay \
 
 取指定帧的三视角、本体状态、当前 L2 指令和决策前可用的记忆，用新的随机状态生成候选及其 KV。
 这种样本可用于前向和测速。要提供 MC 标签，需实际执行新候选的约定前缀，由同一 Atom 继续完成本次
-L2 并取得正式结果。当前训练入口的 `--no-direct-kv` 选择上面的原决策重放。
+L2 并取得正式结果。当前训练入口的 `--no-direct-kv` 优先使用上面的原决策重放。
 
 ## 回归验证
 

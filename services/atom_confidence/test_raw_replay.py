@@ -1,6 +1,7 @@
 """Raw/cached parity, including stochastic replay on separate Atom and Judge devices."""
 import json
 import os
+from copy import deepcopy
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
@@ -14,7 +15,7 @@ import torch
 from torch import nn
 
 from .test_mc import L2, OBS, layer_fixture
-from .train import main, read_capture, read_manifest
+from .train import Decision, TrainingReader, main, read_capture, read_manifest
 from .utils import AtomKVForward, record_raw_decision
 from .wallx import (begin_pass, cached_single_step_input, export_policy_expert, finish_candidate,
                     integrate_flow, observe_kv)
@@ -26,6 +27,15 @@ def euler(step, initial, times, *, method):
     for t, end in zip(times[:-1], times[1:]):
         path.append(path[-1] + (end - t) * step(t, path[-1]))
     return torch.stack(path)
+
+
+def raw_observation(pixel=0):
+    image = np.full((2, 2, 3), pixel, dtype=np.uint8)
+    views = {k: {"color": image} for k in ("cam_head", "cam_left_wrist", "cam_right_wrist")}
+    state = {f"{arm}_ee_pose": np.array([0., 0., 0., 1., 0., 0., 0.]) for arm in ("left", "right")}
+    state.update({f"{arm}_ee_joint_state": np.zeros(1) for arm in ("left", "right")})
+    memory = dict(version=1, atom_index=0, atoms=[dict(sim_frame=0, face_view=image)], recent=[])
+    return dict(OBS, vision=views, state=state, sim_frame=0, atom_index=0, atom_memory_v1=memory)
 
 
 class FixturePolicy:
@@ -79,6 +89,132 @@ class FixturePolicy:
 
 
 class RawReplayTests(unittest.TestCase):
+    def test_mixed_manifest_routes_each_chunk_during_training_and_validation(self):
+        policy = FixturePolicy(torch.device("cpu"))
+        expert = export_policy_expert(policy, policy_id="test-policy")
+        runner = AtomKVForward(policy, expert, "cpu")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            torch.save(expert, root / "expert.pt")
+            config = root / "atom.json"
+            config.write_text("{}")
+            rows = []
+            for split in ("train", "val"):
+                decisions = []
+                for i in range(3):
+                    identity = dict(episode_id=split, subtask_id="s", index=i)
+                    raw = root / f"{split}-{i}-raw.pt"
+                    record_raw_decision(policy, expert, raw_observation(i), 15, device="cpu", path=raw, **identity)
+                    cached = root / f"{split}-{i}-kv.pt"
+                    capture = dict(policy.expected, **identity, format="atom-l2-decision-v1", subtask=L2,
+                                   policy_id="test-policy", refiner=False, layer_ids=expert["layer_ids"], remaining_steps=15)
+                    # 0 has both sources, 1 only usable raw data, 2 only usable cached data.
+                    if i == 1:
+                        del capture["kv"]
+                    torch.save(capture, cached)
+                    if i == 2:
+                        payload = torch.load(raw, weights_only=True)
+                        del payload["entering_action"]
+                        torch.save(payload, raw)
+                    decisions.append(dict(index=i, record=cached.name, raw_record=raw.name))
+                rows.append(dict(episode_id=split, case_id=split, split=split, subtask_id="s", subtask=L2,
+                                 policy_id="test-policy", controller="atom_only", scored_subtask=True,
+                                 subtask_success=split == "train", decisions=decisions))
+            manifest = root / "mixed.jsonl"
+            manifest.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            for prefer_raw in (False, True):
+                out = root / str(prefer_raw)
+                previous_calls = policy.calls
+                with self.subTest(prefer_raw=prefer_raw), patch.object(AtomKVForward, "from_config", return_value=runner) as load:
+                    main(["--manifest", str(manifest), "--expert-file", str(root / "expert.pt"), "--out", str(out),
+                          "--no-direct-kv", str(prefer_raw).lower(), "--atom-config", str(config), "--device", "cpu",
+                          "--epochs", "2", "--batch-size", "2", "--rank", "2"])
+                    load.assert_called_once()
+                    metrics = torch.load(out / "best.pt", weights_only=True)["metrics"]
+                    nraw = 2 if prefer_raw else 1
+                    # Two short training epochs, then one final full validation.
+                    self.assertEqual(policy.calls - previous_calls, 3 * nraw)
+                    self.assertEqual(metrics["train_sources"], {"raw_record": 2 * nraw, "record": 2 * (3 - nraw)})
+                    self.assertEqual(metrics["val_sources"], {"raw_record": nraw, "record": 3 - nraw})
+
+    def test_missing_inputs_fall_back_but_replay_and_identity_errors_propagate(self):
+        policy = FixturePolicy(torch.device("cpu"))
+        expert = export_policy_expert(policy, policy_id="test-policy")
+        runner = AtomKVForward(policy, expert, "cpu")
+        with TemporaryDirectory() as tmp:
+            raw, cache = Path(tmp) / "raw.pt", Path(tmp) / "cache.pt"
+            identity = dict(episode_id="ep", subtask_id="s", index=0)
+            record_raw_decision(policy, expert, raw_observation(), 15, device="cpu", path=raw, **identity)
+            base = torch.load(raw, weights_only=True)
+            cached = dict(policy.expected, **identity, format="atom-l2-decision-v1", subtask=L2,
+                          policy_id="test-policy", refiner=False, layer_ids=expert["layer_ids"], remaining_steps=15)
+            torch.save(cached, cache)
+            entry = Decision(raw, "ep", "s", L2, 0, True, "raw_record", cache)
+            config = Path(tmp) / "atom.json"
+            config.write_text("{}")
+            reader = TrainingReader(config, expert, "cpu")
+            with patch.object(AtomKVForward, "from_config", return_value=runner) as load:
+                for field in (("observation",), ("rng_state", "cpu"), ("remaining_steps",), ("flow_times",),
+                              ("observation", "vision", "cam_left_wrist"), ("observation", "state", "left_ee_pose"),
+                              ("observation", "atom_memory_v1", "recent")):
+                    blob = deepcopy(base)
+                    parent = blob
+                    for key in field[:-1]:
+                        parent = parent[key]
+                    del parent[field[-1]]
+                    torch.save(blob, raw)
+                    with self.subTest(field=field):
+                        torch.testing.assert_close(reader.read(entry)["kv"], cached["kv"])
+                legacy = dict(base, format="atom-l2-request-v1")
+                torch.save(legacy, raw)
+                reader.read(entry)
+                with self.assertRaisesRegex(ValueError, "ep/s decision 0.*executed_candidate.*record: no file"):
+                    reader.read(entry._replace(alternate=None))
+                torch.save(base, raw)
+                without_config = TrainingReader(None, expert, "cpu")
+                without_config.read(entry)
+                self.assertEqual(without_config.counts, {"record": 1})
+                without_file = TrainingReader(Path(tmp) / "missing-config", expert, "cpu")
+                without_file.read(entry)
+                self.assertEqual(without_file.counts, {"record": 1})
+                load.assert_not_called()
+                torch.save(dict(base, episode_id="other"), raw)
+                with self.assertRaisesRegex(ValueError, "identity"):
+                    reader.read(entry)
+                torch.save(dict(legacy, executed_candidate=cached["candidate"] + 1), raw)
+                with self.assertRaisesRegex(ValueError, "differs from the executed"):
+                    reader.read(entry)
+                load.assert_called_once()
+
+    def test_manifest_uses_existing_alternate_and_rejects_missing_or_reused_paths(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = []
+            for split, available in (("train", "raw_record"), ("val", "record")):
+                file = root / f"{split}.pt"
+                file.touch()
+                decision = dict(index=0, record="absent-kv.pt", raw_record="absent-raw.pt")
+                decision[available] = file.name
+                rows.append(dict(episode_id=split, subtask_id="s", subtask=L2, case_id=split, split=split,
+                                 policy_id="policy", controller="atom_only", scored_subtask=True,
+                                 subtask_success=True, decisions=[decision]))
+            manifest = root / "mixed.jsonl"
+            def write():
+                manifest.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            write()
+            for prefer_raw in (False, True):
+                entries = read_manifest(manifest, "policy", no_direct_kv=prefer_raw, allow_fallback=True)
+                self.assertEqual(entries["train"][0].source, "raw_record")
+                self.assertEqual(entries["val"][0].source, "record")
+            rows[1]["decisions"][0]["raw_record"] = "train.pt"
+            write()
+            with self.assertRaisesRegex(ValueError, "reused capture"):
+                read_manifest(manifest, "policy", allow_fallback=True)
+            rows[1]["decisions"][0] = dict(index=0)
+            write()
+            with self.assertRaisesRegex(ValueError, "val/s decision 0: missing record or raw_record"):
+                read_manifest(manifest, "policy", allow_fallback=True)
+
     def test_cli_passes_boolean_to_train(self):
         required = ["--manifest", "manifest.jsonl", "--expert-file", "expert.pt", "--out", "run"]
         for flags, expected in (([], False), (["--no-direct-kv"], True), (["--no-direct-kv", "true"], True),
@@ -103,7 +239,7 @@ class RawReplayTests(unittest.TestCase):
             for i, (split, index) in enumerate((("train", 0), ("train", 1), ("val", 0))):
                 path = root / f"raw-{i}.pt"
                 identity = dict(episode_id=split, subtask_id="s1", index=index)
-                obs = dict(OBS, vision={"cam_head": {"color": np.full((2, 2, 3), i, dtype=np.uint8)}})
+                obs = raw_observation(i)
                 record_raw_decision(policy, expert, obs, 15, device=atom_device, path=path, **identity)
                 raw = torch.load(path, weights_only=True)
                 self.assertEqual(raw["format"], "atom-l2-request-v2")
@@ -135,13 +271,16 @@ class RawReplayTests(unittest.TestCase):
             manifest.write_text("\n".join(map(json.dumps, rows.values())), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "missing record"):
                 read_manifest(manifest, "test-policy")
+            self.assertEqual(read_manifest(manifest, "test-policy", allow_fallback=True)["train"][0].source, "raw_record")
             torch.save(expert, root / "expert.pt")
             args = ["--manifest", str(manifest), "--expert-file", str(root / "expert.pt"), "--device",
                     str(judge_device), "--epochs", "1", "--batch-size", "2", "--rank", "2", "--seed", "7"]
+            config = root / "atom.json"
+            config.write_text("{}")
             before = policy.calls
             with patch.object(AtomKVForward, "from_config", return_value=runner) as load_atom, \
                     patch.object(policy, "update_obs", wraps=policy.update_obs) as observations:
-                main(args + ["--out", str(root / "raw"), "--no-direct-kv", "--atom-config", "fixture",
+                main(args + ["--out", str(root / "raw"), "--no-direct-kv", "--atom-config", str(config),
                              "--atom-device", str(atom_device)])
             load_atom.assert_called_once()
             self.assertEqual(policy.calls - before, 3)
@@ -183,7 +322,7 @@ class RawReplayTests(unittest.TestCase):
         policy.cached = True
         expert = export_policy_expert(policy, policy_id="test-policy")
         runner = AtomKVForward(policy, expert, "cpu")
-        obs = dict(OBS, vision={"cam_head": {"color": np.zeros((2, 2, 3), dtype=np.uint8)}})
+        obs = raw_observation()
         with TemporaryDirectory() as tmp:
             for n in (1, 2, 5):
                 policy.intervals = n

@@ -224,7 +224,7 @@ to hand a subtask to a configured action-model server. Enable `features.wall_oss
 it is disabled by default. Policy chunks still execute through `Harness.execute`, and the agent receives the
 recorded receipt and final observation. Software integration checks do not establish Claude Code + WALL-OSS task performance.
 
-The L2 Monte Carlo judge trains from cached KV or from the frozen Atom's recorded pre-final denoising latent. It also supports a pre-execution handoff threshold. [Training and collection guide](services/atom_confidence/README.md)
+The L2 Monte Carlo judge can train on a mix of cached KV and raw Atom requests. Each decision uses the preferred source when available, and new raw records support final-step latent replay. It also supports a pre-execution handoff threshold. [Training and collection guide](services/atom_confidence/README.md)
 
 ---
 
