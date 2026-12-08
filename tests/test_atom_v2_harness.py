@@ -429,10 +429,10 @@ class NoDummyHoldAndDefaultsTests(unittest.TestCase):
 
     def test_dummy_hold_removed_from_config_gate_and_admission(self):
         defaults = Config.from_dict({}).wall_oss
-        self.assertFalse(hasattr(defaults, "atom_l1_min_motions"))
-        self.assertFalse(hasattr(defaults, "atom_l1_hold_steps"))
-        self.assertFalse(hasattr(atom_levels, "is_hold"))
-        self.assertFalse(hasattr(atom_levels, "min_motions_error"))
+        # The earlier harness's minimum motions and hold items are diagnostic options, off by default
+        # (tests/test_atom_l1_gripper.py MinMotionsHoldTextCheck / MinMotionsHoldLoopCheck).
+        self.assertEqual((defaults.atom_l1_min_motions, defaults.atom_l1_hold_steps), (1, 0))
+        self.assertEqual(delegation_gate.atom_settings(defaults)[7:], (1, 0))
         self.assertNotIn("hold item", atom_delegation_gate.tool_description_l1(updates="gripper"))
         self.assertNotIn("hold item", atom_delegation_gate.developer_text_l1(updates="gripper"))
 

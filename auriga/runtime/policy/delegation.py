@@ -60,6 +60,26 @@ def _motion_list(settings):
     return motions_only(settings.gate) and getattr(settings, "atom_level_updates", "fixed") == "gripper"
 
 
+# wall_oss.atom_l1_min_motions / atom_l1_hold_steps restore the earlier harness's (0a55aaf) minimum motions per call and
+# hold items as diagnostic options. Evidence: on the 60-case pick/place set the earlier harness scored 39-40/60 and the
+# current one 28-36/60 under all config variants; the options are re-added to test whether the call structure explains
+# the gap. With the defaults (1 and 0) nothing below changes the call, its records or its texts.
+def _min_motions(settings):
+    """wall_oss.atom_l1_min_motions (with a motion list): the least number of motion items a call gives."""
+    return getattr(settings, "atom_l1_min_motions", 1) if _motion_list(settings) else 1
+
+
+def _holds(settings):
+    """wall_oss.atom_l1_hold_steps > 0 (with a motion list): a next_motions item may be a hold item
+    (runtime/policy/atom_levels.is_hold)."""
+    return _motion_list(settings) and (getattr(settings, "atom_l1_hold_steps", 0) or 0) > 0
+
+
+def _hold_steps(settings):
+    """Executed policy steps of a hold item: wall_oss.atom_l1_hold_steps."""
+    return settings.atom_l1_hold_steps
+
+
 def policy_identity(settings):
     """Provenance of the policy behind wall_oss.server_url (wall_oss.adapter)."""
     return ATOM_POLICY_IDENTITY if getattr(settings, "adapter", "wallx") == "atom" else POLICY_IDENTITY
@@ -83,7 +103,8 @@ def _request(args, settings, native_remaining=None):
     if not listed and any(args.get(name) is not None for name in atom_levels.END_FIELDS):
         raise ValueError("arm_ends_on_unavailable_at_this_setting: give the arm motions only")
     # wall_oss.atom_level_updates = gripper: n motion items get n times the single-motion budget (same share rule).
-    following = atom_levels.normalize_next_motions(args.get("next_motions")) if listed else []
+    following = (atom_levels.normalize_next_motions(args.get("next_motions"), holds=_holds(settings)) if listed
+                 else [])
     motions = 1 + len(following)
     fixed = call_budget(settings, native_remaining, motions) if listed else call_budget(settings, native_remaining)
     # At a supervised gate the run fixes the budget from the remaining native budget; a supplied value is ignored.
@@ -124,6 +145,12 @@ def _request(args, settings, native_remaining=None):
         if listed:
             # The first motion's declared end events (left_arm_ends_on / right_arm_ends_on), then the following items.
             request.update(atom_levels.normalize_ends(args))
+            if _min_motions(settings) > 1:
+                # wall_oss.atom_l1_min_motions = 2 (diagnostic, earlier harness): the first motion and at least one
+                # following item (or, with wall_oss.atom_l1_hold_steps > 0, a hold item).
+                error = atom_levels.min_motions_error(motions, _min_motions(settings), _holds(settings))
+                if error is not None:
+                    raise ValueError(error)
             request["next_motions"] = following
     elif any(args.get(name) is not None for name in atom_levels.FIELDS) or args.get("omit_global_task") is not None:
         raise ValueError("task_level_fields_unavailable_at_this_gate")
@@ -189,7 +216,7 @@ def run_delegation(harness, args, correlation):
                 raise ValueError("run_stopping_or_reconciliation_required")
             if harness.active_action:
                 raise ValueError("action_writer_busy")
-        wired = motions = ends = None
+        wired = motions = ends = holds = None
         call_omit_global_task = _omits_global_task(settings)
         if level_fields(settings.gate):
             # Global Task = the episode's native task instruction (required non-empty by the Atom server).
@@ -205,10 +232,14 @@ def run_delegation(harness, args, correlation):
             if _motion_list(settings):
                 # The motion list: the first motion (the arm fields) and the following items, scrubbed like them.
                 following = atom_levels.normalize_next_motions(request.get("next_motions"),
-                                                               harness.actor_presentation.present_text)
+                                                               harness.actor_presentation.present_text,
+                                                               holds=_holds(settings))
                 motions = [wired["atom"]] + [atom_levels.item_atom(item) for item in following]
                 # Declared end event per arm and motion ({left, right}: close / open / none).
                 ends = [atom_levels.item_ends(request)] + [atom_levels.item_ends(item) for item in following]
+                if _holds(settings):
+                    # wall_oss.atom_l1_hold_steps > 0: which items are hold items (never the first motion).
+                    holds = [False] + [atom_levels.is_hold(item) for item in following]
             # wall_oss.atom_global_task = omit (or per-call omit_global_task=True): the policy client still sends the
             # native text as the request's instruction, while the server leaves the Global Task line out of the prompt.
             instruction = atom_levels.render(wired, omit_global_task=call_omit_global_task)
@@ -241,6 +272,8 @@ def run_delegation(harness, args, correlation):
                 levels["atom_global_task"] = "omit"
             if motions is not None:
                 levels["motions"], levels["motion_ends"] = motions, ends
+            if holds is not None:
+                levels["motion_holds"] = holds
         task_id = harness.config.run.task
         started = time.monotonic()
         record = dict(request=request, public=public, policy=policy_identity(settings), task_id=task_id,
@@ -254,7 +287,7 @@ def run_delegation(harness, args, correlation):
         tokens_before = store.read_state("runtime", "token_usage")
         receipt, observer = _closed_loop(harness, policy, settings, public, task_id, correlation,
                                          task_instruction=(levels or {}).get("task_instruction"), atom=levels is not None,
-                                         wired=wired, motions=motions, ends=ends)
+                                         wired=wired, motions=motions, ends=ends, holds=holds)
         receipt["action_budget"] = harness.action_budget()
         store.save("policy_delegation_receipt", delegation_id, receipt)
         elapsed = time.monotonic() - started
@@ -301,10 +334,17 @@ def _motions_summary(receipt):
     """wall_oss.atom_level_updates = gripper: motion items given and reached, the switches by trigger, the declared end
     events that fired and the gripper transitions that ended nothing."""
     triggers = [update.get("trigger") for update in receipt.get("atom_updates") or []]
-    return dict(given=receipt["motions_given"], reached=receipt.get("motion_reached"),
-                gripper_event=triggers.count("gripper_event"), supervisor_done=triggers.count("supervisor_done"),
-                end_events=len(receipt.get("end_events") or []),
-                ignored_events=len(receipt.get("ignored_gripper_events") or []))
+    summary = dict(given=receipt["motions_given"], reached=receipt.get("motion_reached"),
+                   gripper_event=triggers.count("gripper_event"), supervisor_done=triggers.count("supervisor_done"),
+                   end_events=len(receipt.get("end_events") or []),
+                   ignored_events=len(receipt.get("ignored_gripper_events") or []))
+    if "holds_given" in receipt:
+        # wall_oss.atom_l1_hold_steps > 0 (diagnostic, earlier harness): hold_elapsed counts the switches after a hold;
+        # holds counts the hold items given, reached and run to their end (hold_elapsed, also as the last item).
+        summary["hold_elapsed"] = triggers.count("hold_elapsed")
+        summary["holds"] = dict(given=receipt["holds_given"], reached=receipt["holds_reached"],
+                                elapsed=sum(1 for hold in receipt.get("holds") or [] if hold.get("end") == "hold_elapsed"))
+    return summary
 
 
 def _update_episode_summary(store, gate, call):
@@ -334,8 +374,16 @@ def _update_episode_summary(store, gate, call):
         # wall_oss.atom_level_updates = gripper only (other settings keep the record unchanged).
         entry["motions"] = call["motions"]
         advances = summary.setdefault("motion_advances", dict(gripper_event=0, supervisor_done=0))
+        if "hold_elapsed" in call["motions"]:
+            advances.setdefault("hold_elapsed", 0)
         for key in advances:
             advances[key] += call["motions"].get(key, 0)
+        if "holds" in call["motions"]:
+            # wall_oss.atom_l1_hold_steps > 0 only (diagnostic, earlier harness).
+            holds = summary.setdefault("motion_holds", dict(calls_with_hold=0, given=0, reached=0, elapsed=0))
+            holds["calls_with_hold"] += 1 if call["motions"]["holds"]["given"] else 0
+            for key in ("given", "reached", "elapsed"):
+                holds[key] += call["motions"]["holds"][key]
     if "physical_close_check" in call:
         entry["physical_close_check"] = call["physical_close_check"]
     if "post_close" in call:
@@ -380,7 +428,7 @@ def _initial_grippers(harness):
 
 
 def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False, wired=None,
-                 motions=None, ends=None):
+                 motions=None, ends=None, holds=None):
     delegation_id = public["delegation_id"]
     # A call that sends an Atom Task (one short motion) is checked at its own cadence.
     every = (settings.atom_l1_monitor_every_chunks if wired is not None and wired.get("atom") is not None
@@ -396,7 +444,15 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     # close or open in the current item has made that transition and reached velocity-plateau settlement (or
     # max_*_settle_rows; runtime/policy/gripper_events.py), the chunk is cut at settled_row + 1; on close, post-chunk
     # physical robot_state aperture is also checked before advancing to the next motion.
+    # ``holds`` (wall_oss.atom_l1_hold_steps > 0; restores the earlier harness's hold items as a diagnostic option:
+    # 60-case pick/place set, earlier harness 39-40/60, current 28-36/60 under all config variants; re-added to test
+    # whether the call structure explains the gap): per item whether it is a hold item. A hold runs under the policy with
+    # both arms told 'Keep still' for hold_steps executed steps, then advances (trigger hold_elapsed) or, as the last
+    # item, ends the call (motions_done); a supervisor done verdict during a hold changes nothing, takeover ends the call.
+    # A hold declares no end events, so gripper changes in it end nothing (arm_none), and it is never the last motion
+    # ending on a close, so it does not start a post-close continuation.
     tracker, motion_index = None, 0
+    hold_start, hold_log, hold_steps = None, None, None
     budget, replan = public["max_policy_steps"], settings.replan_steps
     # wall_oss.atom_l1_post_close_steps: when the LAST motion ends on a close event (settled and confirmed, or the
     # confirmation timed out), the policy keeps running under the same texts (same Sub Task and Atom Task, no atom
@@ -420,8 +476,14 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
     steps, steps_known, last_row = 0, True, None
 
     def start_motion():
-        """Begin item ``motion_index``: its declared end events."""
+        """Begin item ``motion_index``: its declared end events and, for a hold item, the hold record."""
+        nonlocal hold_start
         tracker.begin(ends[motion_index], motion_index + 1, policy_step=steps)
+        hold_start = None
+        if hold_log is not None and holds[motion_index]:
+            hold_start = steps
+            hold_log.append(dict(motion=motion_index + 1, start_policy_step=steps, policy_steps=0, end=None,
+                                 done_verdicts_ignored=0))
 
     if motions is not None and current is not None:
         atom_updates = []
@@ -430,6 +492,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             max_close_settle_rows=getattr(settings, "atom_l1_max_close_settle_rows", 10),
             max_open_settle_rows=getattr(settings, "atom_l1_max_open_settle_rows", 6),
         )
+        if holds is not None:
+            hold_log, hold_steps = [], _hold_steps(settings)
         start_motion()
         tracker.record_aperture(0, _latest_robot_state(harness))
     ik = dict(left=0, right=0)
@@ -507,6 +571,9 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             if post_close is not None:
                 # Exactly the requested steps: the last chunk is cut to what is left (e.g. 24 = 16 + 8).
                 limit = min(limit, post_close["requested"] - (steps - post_close["start_policy_step"]))
+            if hold_start is not None:
+                # A hold item executes exactly its hold steps (fewer only when the call budget runs out first).
+                limit = min(limit, hold_steps - (steps - hold_start))
             rows = prediction["actions"][:limit]
             event = None
             if post_close is not None:
@@ -580,6 +647,22 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 post_close["ended_by"] = "elapsed"
                 stop = post_close_stop
                 break
+            if hold_start is not None and steps - hold_start >= hold_steps:
+                # Hold item elapsed (wall_oss.atom_l1_hold_steps): advance, or end the call after the last item. A hold
+                # declares no end events, so ``event`` is always None here.
+                held = steps - hold_start
+                hold_log[-1].update(policy_steps=held, end="hold_elapsed")
+                if motion_index + 1 >= len(motions):
+                    stop = (MOTIONS_DONE, f"hold elapsed after {held} policy steps in the last motion "
+                                          f"({motion_index + 1} of {len(motions)})")
+                    break
+                motion_index += 1
+                start_motion()
+                current = _atom_update(harness, public, current, None, steps, atom_updates, monitor, correlation,
+                                       advance=dict(atom=motions[motion_index], motion=motion_index + 1,
+                                                    trigger="hold_elapsed", hold_policy_steps=held,
+                                                    **({"hold": True} if holds[motion_index] else {})))
+                chunks_since_check = 0
             if event is not None and not physical_close_check:
                 # wall_oss.atom_l1_physical_close_check = false (diagnostic): a settled close advances or returns
                 # without consulting the measured jaw; nothing is deferred, and the settle rows still follow
@@ -637,7 +720,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                                                     arm_events=[{key: item[key] for key in ("arm", "gripper", "policy_step")}
                                                                 for item in event["events"]],
                                                     **({"close_confirmation": event["close_confirmation"]}
-                                                       if "close_confirmation" in event else {})))
+                                                       if "close_confirmation" in event else {}),
+                                                    **({"hold": True} if hold_start is not None else {})))
                 # The supervisor checks the new motion after its own cadence of chunks.
                 chunks_since_check = 0
             if supervisor is not None and chunks_since_check >= every and steps < budget:
@@ -653,13 +737,18 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                     fired = None
                 if post_close is not None:
                     proposal = None
-                if fired is not None and tracker is not None and fired[0] == "monitor_done" and motion_index + 1 < len(motions):
+                if fired is not None and hold_start is not None and fired[0] == "monitor_done":
+                    # A hold ends on its step count only; the done verdict is counted on the hold record.
+                    hold_log[-1]["done_verdicts_ignored"] += 1
+                    fired = None
+                elif fired is not None and tracker is not None and fired[0] == "monitor_done" and motion_index + 1 < len(motions):
                     # The supervisor judged the current motion done: start the next one instead of ending the call.
                     motion_index += 1
                     start_motion()
                     current = _atom_update(harness, public, current, None, steps, atom_updates, monitor, correlation,
                                            advance=dict(atom=motions[motion_index], motion=motion_index + 1, trigger="supervisor_done",
-                                                        supervisor_reason=(monitor.get("last") or {}).get("reason")))
+                                                        supervisor_reason=(monitor.get("last") or {}).get("reason"),
+                                                        **({"hold": True} if hold_start is not None else {})))
                     fired = None
                 elif fired is not None:
                     stop = fired
@@ -714,6 +803,13 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
         receipt["ignored_gripper_events"] = tracker.ignored
         if post_close is not None:
             receipt["post_close"] = post_close
+    if hold_log is not None:
+        # wall_oss.atom_l1_hold_steps > 0: hold items given and reached; each reached hold with its executed steps and
+        # how it ended (hold_elapsed, or the stop reason of the call when it ended during the hold).
+        if hold_log and hold_log[-1]["end"] is None:
+            hold_log[-1].update(policy_steps=steps - hold_log[-1]["start_policy_step"], end=reason)
+        receipt["holds_given"], receipt["holds_reached"] = sum(1 for hold in holds if hold), len(hold_log)
+        receipt["holds"] = hold_log
     return receipt, dict(inferences=inferences, chunks=observer_chunks,
                          policy_client=getattr(policy, "metadata", None), **({"tail_frames": tail} if tail else {}))
 
