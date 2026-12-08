@@ -223,9 +223,9 @@ class StalledCloseConfirmationTests(unittest.TestCase):
     def _state(aperture):
         return dict(arms=dict(left=dict(gripper=dict(measured_normalized=aperture))))
 
-    def _verify(self, aperture, history, step, waited=0):
+    def _verify(self, aperture, history, step, waited=0, motion_start=None):
         return verify_physical_close(self._state(aperture), self.EVENTS, history=dict(left=history), policy_step=step,
-                                     waited_rows=waited, max_wait_rows=10)
+                                     motion_start_step=motion_start, waited_rows=waited, max_wait_rows=10)
 
     def test_wide_object_stall_is_confirmed(self):
         # 2026-12-05 smoke, organize_table l1, alarm clock: 0.991 before the trigger (step 80), then 0.8768 / 0.8767.
@@ -260,6 +260,80 @@ class StalledCloseConfirmationTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(info["left"]["reason"], "jaw_still_open")
         self.assertLess(info["left"]["stall"]["closed_by"], gripper_events.STALL_MIN_CLOSURE)
+
+    def test_jaw_at_rest_before_the_trigger_is_confirmed_by_stall(self):
+        # A slow command ramp lets the jaw come to rest on a wide object (~0.885) before the command crosses 0.80
+        # (trigger 85): there is no closure since the trigger, only since the open jaw of the motion.
+        history = [(70, 0.990), (78, 0.8852), (82, 0.8850)]  # motion start (open jaw), then at rest before the trigger
+        ok, info = self._verify(0.8848, history, 88, motion_start=70)
+        self.assertTrue(ok)  # first check with a snapshot >= STALL_MIN_STEPS steps earlier (82)
+        self.assertEqual(info["left"]["confirmed_by"], "stalled")
+        stall = info["left"]["stall"]
+        self.assertEqual((stall["since_policy_step"], stall["over_steps"], stall["reference_policy_step"]), (82, 6, 70))
+        self.assertAlmostEqual(stall["reference_aperture"], 0.990)
+        self.assertAlmostEqual(stall["closed_by"], 0.1052, places=4)
+        # Only a snapshot fewer than STALL_MIN_STEPS steps back besides the open jaw: no evidence of a stop yet.
+        ok, info = self._verify(0.8848, [(70, 0.990), (86, 0.8850)], 88, motion_start=70)
+        self.assertFalse(ok)
+        self.assertEqual((info["left"]["reason"], info["left"]["stall"]["since_policy_step"]), ("jaw_still_open", 70))
+
+    def test_clock_snapshots_of_the_0c08a93_smoke(self):
+        # 2026-12-05 smoke on 0c08a93, organize_table l1, alarm clock (trigger 80): the trigger snapshot caught the jaw
+        # at 0.9199 on its way to rest at 0.8845, so the closure since the trigger stayed at 0.035 and the close timed
+        # out; measured from the open jaw of the motion it is confirmed at the second check.
+        events = [dict(arm="left", gripper="closed", policy_step=80)]
+        history = [(0, 0.9909), (16, 0.9905), (32, 0.9904), (48, 0.9901), (64, 0.9907), (80, 0.9199), (85, 0.8845)]
+        ok, info = verify_physical_close(self._state(0.8845), events, history=dict(left=history[:-1]), policy_step=85,
+                                         motion_start_step=0, waited_rows=0, max_wait_rows=10)
+        self.assertFalse(ok)  # the window reaches back to step 80: the jaw was still closing
+        self.assertAlmostEqual(info["left"]["stall"]["change"], 0.0354, places=4)
+        ok, info = verify_physical_close(self._state(0.8844), events, history=dict(left=history), policy_step=89,
+                                         motion_start_step=0, waited_rows=4, max_wait_rows=10)
+        self.assertTrue(ok)
+        self.assertEqual(info["left"]["confirmed_by"], "stalled")
+        self.assertEqual(info["left"]["stall"]["reference_policy_step"], 0)
+        self.assertAlmostEqual(info["left"]["stall"]["closed_by"], 0.1065, places=4)
+
+    def test_gripper_that_never_moved_in_its_motion_is_not_confirmed(self):
+        ok, info = self._verify(0.99, [(70, 0.99), (80, 0.99), (90, 0.99)], 94, motion_start=70)
+        self.assertFalse(ok)
+        self.assertEqual(info["left"]["reason"], "jaw_still_open")
+        self.assertEqual(info["left"]["stall"]["reference_policy_step"], 70)
+        self.assertLess(info["left"]["stall"]["closed_by"], gripper_events.STALL_MIN_CLOSURE)
+
+    def test_second_motion_uses_its_own_open_jaw(self):
+        tracker = GripperTracker(dict(left=1.0, right=1.0))
+        tracker.begin(dict(left="close", right="none"), 1, policy_step=0)
+        self.assertEqual(tracker.motion_start_step, 0)
+        for step, value in ((0, 0.99), (20, 0.88), (24, 0.88)):  # motion 1: grasp of a wide object
+            tracker.record_aperture(step, self._state(value))
+        tracker.begin(dict(left="open", right="none"), 2, policy_step=24)  # motion 2: release, opens to 0.93 only
+        tracker.record_aperture(40, self._state(0.93))
+        tracker.begin(dict(left="close", right="none"), 3)  # motion 3 starts at the latest snapshot
+        self.assertEqual(tracker.motion_start_step, 40)
+
+        def verify(aperture, step):
+            return verify_physical_close(self._state(aperture), self.EVENTS, history=tracker.apertures,
+                                         policy_step=step, motion_start_step=tracker.motion_start_step,
+                                         waited_rows=0, max_wait_rows=10)
+
+        # The jaw of motion 3 has not moved: measured from motion 1's open jaw (0.99) it would count as stalled.
+        for step in (44, 48):
+            tracker.record_aperture(step, self._state(0.93))
+        ok, info = verify(0.93, 48)
+        self.assertFalse(ok)
+        stall = info["left"]["stall"]
+        self.assertEqual((stall["reference_policy_step"], stall["closed_by"]), (40, 0.0))
+        whole_call = gripper_events.stall_measurement(tracker.apertures["left"], 48, 0.93, None)
+        self.assertTrue(whole_call["stalled"])
+        # Then it closes on the next object and stops: confirmed from motion 3's own open jaw.
+        for step in (52, 56):
+            tracker.record_aperture(step, self._state(0.86))
+        ok, info = verify(0.86, 56)
+        self.assertTrue(ok)
+        self.assertEqual(info["left"]["confirmed_by"], "stalled")
+        self.assertEqual(info["left"]["stall"]["reference_policy_step"], 40)
+        self.assertAlmostEqual(info["left"]["stall"]["closed_by"], 0.07)
 
     def test_narrow_full_close_is_confirmed_at_once(self):
         for history in ([], [(0, 1.0)], [(0, 1.0), (40, 0.99)]):

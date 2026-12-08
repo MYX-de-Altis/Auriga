@@ -378,7 +378,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
 
     def start_motion():
         """Begin item ``motion_index``: its declared end events."""
-        tracker.begin(ends[motion_index], motion_index + 1)
+        tracker.begin(ends[motion_index], motion_index + 1, policy_step=steps)
 
     if motions is not None and current is not None:
         atom_updates = []
@@ -528,7 +528,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                     # waiting is bounded by max_close_settle_rows extra rows across deferrals (gripper_events.py).
                     confirmed, physical_details = verify_physical_close(
                         robot_state, event["events"], history=tracker.apertures, policy_step=steps,
-                        waited_rows=tracker.close_wait_rows(steps), max_wait_rows=tracker.max_close_settle_rows)
+                        motion_start_step=tracker.motion_start_step, waited_rows=tracker.close_wait_rows(steps),
+                        max_wait_rows=tracker.max_close_settle_rows)
                     if confirmed and any(info.get("aperture_normalized") is not None
                                          for info in physical_details.values()):
                         # Audit record (measured backends only; unmeasured ones keep their records unchanged).
