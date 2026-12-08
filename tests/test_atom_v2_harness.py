@@ -1023,6 +1023,7 @@ class PerCallOmitGlobalTaskDelegationTests(DelegationFixture):
                 return super().infer(capture_paths, instruction, task_instruction, task_levels)
 
         policy = RecordingPolicy()
+        policy.metadata = dict(policy.metadata, recent_mode="explicit")  # the ring is handed over in explicit mode only
         harness, robot = self.harness(
             temporary(self),
             policy,
@@ -1647,6 +1648,193 @@ class PerCallOmitSwitchTests(DelegationFixture):
                 Config.from_dict(dict(wall_oss=bad))
         with self.assertRaisesRegex(ConfigError, "atom_per_call_omit_false_requires_adapter_atom_and_gate_atom_l1_v1"):
             Config.from_dict(dict(wall_oss=dict(L1_FIXED, gate="atom_levels_v1", atom_per_call_omit=False)))
+
+
+# ----------------------------------------------------------------- head-frame ring hand-over by recent mode (2026-12-07)
+class RingRobot(CameraRobot):
+    """CameraRobot with real worker captures: the call-start capture comes from the worker's own
+    ``RoboDojoAdapter.policy_observation`` (its head ring as the prefix, on a bare adapter object), chunk captures hold
+    every executed step, and one row is TICKS simulator ticks as in RoboDojo. ``move(n)`` is the actor's own motion of n
+    control steps, recorded by the worker ring unless ``record=False``."""
+
+    def __init__(self, root, **options):
+        super().__init__(root, **options)
+        from collections import deque
+        from auriga.robot.backends.robodojo.robot_worker import RoboDojoAdapter
+
+        self.worker = RoboDojoAdapter.__new__(RoboDojoAdapter)
+        self.worker.np, self.worker.native_step_ticks, self.worker.control_step = np, TICKS, 0
+        self.worker.directory = Path(root) / "worker"
+        self.worker._ik_head_ring = deque(maxlen=64)
+        self.worker.native_policy_observation = lambda: self._raw(self.sim_step)
+        self.shape = images(0)["cam_head"].shape
+
+    def _raw(self, tick):
+        head = np.full(self.shape, (tick // TICKS) % 251, dtype=np.uint8)
+        vision = {c: dict(color=(head if c == "cam_head" else v)) for c, v in images(0).items()}
+        return dict(vision=vision, state=STATE, instruction="Task.")
+
+    def move(self, steps, record=True):
+        for _ in range(steps):
+            self.sim_step += TICKS
+            self.worker.control_step = self.sim_step
+            if record:
+                self.worker._record_ik_head_frame()
+
+    def policy_observation(self):
+        self.worker.control_step = self.sim_step
+        capture = self.worker.policy_observation()
+        self.captures.append(Path(capture["path"]))
+        return capture
+
+    def execute(self, action, progress_callback=None, cancel_flag=None):
+        start = self.sim_step
+        receipt = super().execute(action, progress_callback, cancel_flag)
+        executed = self.sim_step - start
+        old = receipt.pop("policy_capture", None)
+        if old is not None:
+            Path(old["path"]).unlink()
+        self.sim_step = start + executed * TICKS
+        receipt["terminal_observation"] = self.observe()
+        if executed:
+            writer = PolicyCaptureWriter(self.root, step_ticks=TICKS)
+            for row in range(1, executed + 1):
+                writer.add(start + row * TICKS, self._raw(start + row * TICKS))
+            capture = writer.write()
+            self.captures.append(Path(capture["path"]))
+            receipt["policy_capture"] = capture
+        return receipt
+
+
+def _requests(server):
+    """Every infer request's memory as the server received it: (sim_frame, atom_index, atoms, recent, mode) with each
+    frame as (id, first pixel, image digest)."""
+    import hashlib
+
+    def frames(items):
+        return [(f["sim_frame"], int(f["face_view"][0, 0, 0]), hashlib.sha256(f["face_view"].tobytes()).hexdigest()[:12])
+                for f in items]
+
+    return [(obs["sim_frame"], obs["atom_index"], frames(obs["atom_memory_v1"]["atoms"]),
+             frames(obs["atom_memory_v1"]["recent"]), obs["atom_memory_v1"].get("recent_mode", "strict"))
+            for obs in server.observations]
+
+
+@unittest.skipUnless(HAVE_WIRE, "msgpack, msgpack_numpy and websockets required")
+class RingHandOverModeTests(DelegationFixture):
+    """Through the delegation loop, the stdio bridge and the fake server: three calls of one episode, the actor moving the
+    robot 30 and 20 control steps before calls 2 and 3. Strict recent mode (configured, or auto against a server without
+    explicit_recent_v1) must send exactly the requests of a run without any ring frames; explicit mode hands the ring
+    frames over with their true ids, and each of them only once."""
+
+    LEGACY = ()
+
+    def _run(self, mode, *, ring=True, capabilities=("omit_global_task", "explicit_recent_v1")):
+        from auriga.runtime.tools.builtins import create_registry
+
+        server = FakeAtomServer(capabilities=capabilities)
+        self.addCleanup(server.close)
+        directory = temporary(self)
+        policy = XPolicyLabProcessPolicy(server.url, python=sys.executable, timeout_s=5.0, replan_steps=16,
+                                         log_path=Path(directory) / "bridge.log", adapter="atom",
+                                         instruction_levels="model_choice", atom_recent_mode=mode,
+                                         allow_legacy_server=True)
+        self.addCleanup(policy.close)
+        handed, infer = [], policy.infer
+
+        def recording(paths, *args, **kwargs):  # sim_steps of every capture an inference receives
+            handed.append([load_capture(path)[3] for path in paths])
+            return infer(paths, *args, **kwargs)
+
+        policy.infer = recording
+        harness, robot = self.harness(directory, policy, robot_class=RingRobot,
+                                      wall_oss=dict(GRIP, replan_steps=16, atom_memory="episode", atom_global_task="send"))
+        harness.tool_registry = create_registry((), runtime=harness)
+        if not ring:
+            harness._record_head_from_observation = lambda raw: None
+        run = dict(policy=policy, server=server, starts=[], firsts=[], inputs=[], worker_ring=[])
+        for call, steps in enumerate((0, 30, 20)):
+            if steps:
+                robot.move(steps, record=ring)
+                harness.observe()
+            harness.delegate_monitor = FakeMonitor(["normal", "done"])
+            run["starts"].append(robot.sim_step)
+            run["firsts"].append(len(handed))
+            run["worker_ring"].append(len(robot.worker._ik_head_ring))
+            response = self.delegate(harness, call="ring-%d" % call, sub_task=SUB, left_arm_motion=GRASP, **ends("none"))
+            self.assertTrue(response.success, response.data)
+            run["inputs"].append(handed[run["firsts"][-1]])
+            # Both rings are emptied when a call start consumes them: only frames of this call remain.
+            self.assertEqual(len(robot.worker._ik_head_ring), 0)
+            self.assertTrue(all(step >= run["starts"][-1] for step in harness.ik_head_ring.snapshot()[1]))
+        self.assertEqual(server.errors, [])
+        self.assertEqual(len(handed), 12)  # four inferences per call
+        run["requests"] = _requests(server)
+        return run
+
+    def test_strict_mode_with_ring_frames_sends_the_requests_of_a_run_without_them(self):
+        base = self._run("strict", ring=False, capabilities=self.LEGACY)
+        run = self._run("strict", capabilities=self.LEGACY)
+        self.assertEqual(run["policy"].metadata["recent_mode"], "strict")
+        self.assertEqual(run["worker_ring"], [0, 30, 20])  # the worker recorded the moves (20: emptied at call 2)
+        self.assertEqual(base["worker_ring"], [0, 0, 0])
+        # A call start passes the current frame only: no head-only ring capture, no worker ring prefix.
+        self.assertEqual(run["inputs"], [[[start]] for start in run["starts"]])
+        self.assertEqual(run["inputs"], base["inputs"])
+        self.assertEqual(run["requests"], base["requests"])
+        moved = set(range(65, 94)) | set(range(159, 178))  # first pixel = control step of the moved frames
+        self.assertFalse([f for req in run["requests"] for f in req[2] + req[3] if f[1] in moved])
+        # No synthetic id for an old frame: the first request of a later call shows no recent frame, as without a ring.
+        for first in run["firsts"][1:]:
+            self.assertEqual(run["requests"][first][3], [])
+
+    def test_auto_against_a_server_without_the_capability_behaves_as_strict(self):
+        base = self._run("strict", ring=False, capabilities=self.LEGACY)
+        run = self._run("auto", capabilities=self.LEGACY)
+        self.assertEqual(run["policy"].metadata["recent_mode"], "strict")
+        self.assertEqual(run["inputs"], base["inputs"])
+        self.assertEqual(run["requests"], base["requests"])
+
+    def test_explicit_mode_hands_ring_frames_over_once_with_true_ids(self):
+        run = self._run("explicit")
+        self.assertEqual(run["policy"].metadata["recent_mode"], "explicit")
+        self.assertEqual(run["worker_ring"], [0, 30, 20])
+        starts, inputs = run["starts"], run["inputs"]
+        # Call 2: the worker ring frames (the move, 650..930) precede the current frame 940 in the call-start capture.
+        self.assertEqual(inputs[1][-1], [t * TICKS for t in range(65, 95)])
+        # Call 3: nothing from before call 2 is handed over again (the worker ring holds the second move only).
+        self.assertTrue(all(step > starts[1] for capture in inputs[2] for step in capture))
+        self.assertEqual(inputs[2][-1], [t * TICKS for t in range(159, 179)])
+        # The moved frames reach the Recent view with their true ids (id = control step = first pixel).
+        for first, now in zip(run["firsts"][1:], (94, 178)):
+            request = run["requests"][first]
+            self.assertEqual(request[0], now)
+            recent = [f[0] for f in request[3]]
+            self.assertEqual(recent, [now - 4 * k for k in range(15, 0, -1)])
+            self.assertTrue(all(f[0] % 251 == f[1] for f in request[2] + request[3]))
+
+    def test_keep_final_head_cuts_the_ring_prefix_only(self):
+        from auriga.runtime.policy.policy_capture import keep_final_head
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = dict(vision={c: dict(color=v) for c, v in images(3).items()}, state=STATE, instruction="Task.")
+            single = PolicyCaptureWriter(Path(tmp), step_ticks=TICKS)
+            single.add(940, raw)
+            single = single.write()
+            writer = PolicyCaptureWriter(Path(tmp), step_ticks=TICKS)
+            for s in (920, 930):
+                writer.add_head(s, np.full(images(3)["cam_head"].shape, s % 251, dtype=np.uint8))
+            writer.add(940, raw)
+            capture = writer.write()
+            trimmed = keep_final_head(capture)
+            self.assertEqual((trimmed["frames"], trimmed["sim_steps"], trimmed["path"]), (1, [940], capture["path"]))
+            with np.load(single["path"]) as a, np.load(capture["path"]) as b:
+                self.assertEqual(sorted(a.files), sorted(b.files))
+                for key in a.files:
+                    np.testing.assert_array_equal(a[key], b[key])
+            mtime = Path(single["path"]).stat().st_mtime_ns
+            self.assertIs(keep_final_head(single), single)
+            self.assertEqual(Path(single["path"]).stat().st_mtime_ns, mtime)
 
 
 if __name__ == "__main__":

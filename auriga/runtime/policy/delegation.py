@@ -35,7 +35,7 @@ from . import atom_levels
 from .gripper_events import SIDES, GripperTracker, verify_physical_close
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
 from .progress_monitor import GptProgressMonitor, SEQUENCE_HISTORY
-from .policy_capture import capture_path, capture_summary, discard_policy_capture
+from .policy_capture import capture_path, capture_summary, discard_policy_capture, keep_final_head
 
 # Camera-supervisor stops (runtime/policy/progress_monitor.py); like max_policy_steps they end a delegation as finished.
 MONITOR_STOP_REASONS = ("monitor_done", "monitor_takeover")
@@ -520,16 +520,34 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
             try:
                 obs_capture = harness.policy_observation()
                 pending = []
-                if atom and getattr(harness, "ik_head_ring", None) is not None and len(harness.ik_head_ring) > 0:
-                    ring_dir = capture_path(obs_capture).parent
-                    ring_capture = harness.ik_head_ring.write_history_capture(
-                        ring_dir,
+                ring = getattr(harness, "ik_head_ring", None) if atom else None
+                # Head-frame ring hand-over (2026-12-07): only in explicit recent mode, and each frame only once.
+                # Observed: in strict recent mode (configured, or auto against a server without explicit_recent_v1)
+                # the session numbers frames itself, so the ring frames handed over at a call start got consecutive
+                # synthetic ids (a frame about 19 rows old was labelled 4 rows back), the first three inferences of a
+                # later call lost one long-term memory slot ((Recent, long-term) = (1,2), (7,2), (13,2) instead of
+                # (0,3), (6,3), (12,3)), and the worker ring was never emptied, so a later call received again frames
+                # from before earlier calls. Established by differential execution of the harness versions before and
+                # after the ring was added, on identical inputs: the policy requests differed only by these frames;
+                # pooled success on a 60-case pick/place set with old-like settings was 63.2% of 600 episodes without
+                # ring frames and 58.1% of 540 with them. Fix: in strict mode no ring frame reaches the session (no
+                # harness ring capture; the worker ring frames are cut from the call-start capture), so strict
+                # requests equal those of the harness before the ring; in every mode a call start empties both rings
+                # (the harness ring here, the worker ring when it writes this capture). Explicit mode keeps the
+                # hand-over with true frame ids.
+                if atom and not _explicit_recent(policy):
+                    obs_capture = keep_final_head(obs_capture)
+                elif ring is not None and len(ring) > 0:
+                    ring_capture = ring.write_history_capture(
+                        capture_path(obs_capture).parent,
                         before_sim_step=obs_capture.get("final_sim_step"),
                         exclude_steps=obs_capture.get("sim_steps") or (),
                         step_ticks=obs_capture.get("step_ticks"),
                     )
                     if ring_capture is not None:
                         pending.append(ring_capture)
+                if ring is not None:
+                    ring.clear()
                 pending.append(obs_capture)
             except Exception as error:
                 stop = ("policy_input_unavailable", str(error)[:500])
@@ -812,6 +830,14 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
         receipt["holds"] = hold_log
     return receipt, dict(inferences=inferences, chunks=observer_chunks,
                          policy_client=getattr(policy, "metadata", None), **({"tail_frames": tail} if tail else {}))
+
+
+def _explicit_recent(policy):
+    """True when the policy client runs its Atom session in explicit recent mode: the mode it resolved at start from
+    the configuration and the server's hello capabilities, as reported in its ready line (``metadata``). Anything else
+    (strict, legacy, a policy without that report) counts as strict."""
+    metadata = getattr(policy, "metadata", None)
+    return isinstance(metadata, dict) and metadata.get("recent_mode") == "explicit"
 
 
 def _merge_tail_frames(policy, pending):

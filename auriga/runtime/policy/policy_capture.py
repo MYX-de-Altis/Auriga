@@ -27,6 +27,32 @@ def discard_policy_capture(capture):
         pass
 
 
+def keep_final_head(capture):
+    """Cut a full capture down to its final head frame (the current step), in place; returns the matching record.
+
+    The robot worker prefixes the call-start capture with the head frames of its ring (steps recorded outside policy
+    execution). An Atom session in strict recent mode must not receive them (2026-12-07; evidence and rule at the
+    call start in ``delegation._closed_loop``): this leaves exactly the frame a capture without ring frames holds. A
+    capture with one frame is returned unchanged and its file is not touched.
+    """
+    frames = capture.get("frames") if isinstance(capture, dict) else None
+    if type(frames) is not int or frames <= 1:
+        return capture
+    import numpy as np
+
+    path = capture_path(capture)
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {key: data[key] for key in data.files}
+    arrays["head"] = arrays["head"][-1:]
+    if "sim_steps" in arrays:
+        arrays["sim_steps"] = arrays["sim_steps"][-1:]
+    np.savez(path, **arrays)
+    trimmed = dict(capture, frames=1)
+    if isinstance(capture.get("sim_steps"), list):
+        trimmed["sim_steps"] = capture["sim_steps"][-1:]
+    return trimmed
+
+
 def capture_summary(capture):
     """Observer-safe description without the private file path."""
     return {key: capture.get(key) for key in ("frames", "final_sim_step") if isinstance(capture, dict)}
