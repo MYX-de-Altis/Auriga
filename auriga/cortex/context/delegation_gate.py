@@ -257,6 +257,10 @@ CHUNK_JUDGE_GUIDANCE = ("Delegate the current subtask with its ordered arm motio
                         "immediately to finish this subtask from the returned observation. Delegate again for a "
                         "different subtask.")
 
+L2_ID_GUIDANCE = ("Before delegating, register the distinct L2 goals of this episode once using task_plan.l2_subtasks. "
+                  "Use the returned l2_id on each delegation; task_plan read lists the IDs and their owners. "
+                  "Use your own tools for all remaining motions of any L2 handed back to you.")
+
 
 def developer_instructions(config):
     """Startup guidance appended to the actor instructions, or empty."""
@@ -266,7 +270,8 @@ def developer_instructions(config):
         return ""
     settings = config.wall_oss
     if getattr(settings, "atom_mc_judge_only", False):
-        return CHUNK_JUDGE_GUIDANCE
+        return (CHUNK_JUDGE_GUIDANCE + " " + L2_ID_GUIDANCE
+                if settings.atom_mc_l2_id_lock else CHUNK_JUDGE_GUIDANCE)
     if settings.gate == atom_delegation_gate.GATE:
         return atom_delegation_gate.developer_text(published_budget(settings), monitor_steps(settings),
                                                    settings.monitor_takeover_consecutive, settings.call_budget_fraction,

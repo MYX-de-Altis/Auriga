@@ -36,7 +36,7 @@ class AtomDelegationCheck(DelegationFixture):
 
         policy = Policy()
         harness, robot = self.harness(temporary(self), policy, wall_oss=dict(
-            adapter="atom", replan_steps=16, atom_mc_min_probability=0.852, atom_mc_prompt="as_sent",
+            adapter="atom", replan_steps=16, atom_mc_l2_id_lock=False, atom_mc_min_probability=0.852, atom_mc_prompt="as_sent",
             atom_mc_task_thresholds={"pack_objects_into_box": 0.898}))
         harness.config = harness.config.with_overrides(dict(run=dict(task="pack_objects_into_box")))
         response = self.delegate(harness, instruction=STEP, max_policy_steps=48)
@@ -62,7 +62,7 @@ class AtomDelegationCheck(DelegationFixture):
 
         policy = ScoredPolicy()
         harness, robot = self.harness(temporary(self), policy, wall_oss=dict(
-            adapter="atom", replan_steps=16, atom_mc_min_probability=0.5))
+            adapter="atom", replan_steps=16, atom_mc_l2_id_lock=False, atom_mc_min_probability=0.5))
         receipt = self.delegate(harness, instruction=STEP, max_policy_steps=48).data["receipt"]
         self.assertEqual((receipt["stop_reason"], receipt["inference_calls"]), ("atom_low_confidence", 2))
         self.assertEqual((receipt["policy_steps_used"], len(receipt["chunk_action_ids"])), (16, 1))
@@ -74,7 +74,7 @@ class AtomDelegationCheck(DelegationFixture):
                 return super().infer(*args)
 
         harness, _ = self.harness(temporary(self), UnscoredPolicy(),
-                                  wall_oss=dict(adapter="atom", atom_mc_min_probability=0.5))
+                                  wall_oss=dict(adapter="atom", atom_mc_l2_id_lock=False, atom_mc_min_probability=0.5))
         receipt = self.delegate(harness, instruction=STEP, max_policy_steps=16).data["receipt"]
         self.assertEqual((receipt["stop_reason"], receipt["chunk_action_ids"]), ("policy_error", []))
 

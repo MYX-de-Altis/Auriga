@@ -39,7 +39,7 @@ class ConfidenceTailIntegrationTests(DelegationFixture):
     def test_l2_keeps_16_row_prefix_and_merges_tail_after_scored_execution(self):
         policy = ScoredTailPolicy([0.75])
         harness, robot = self.harness(temporary(self), policy,
-                                      wall_oss=dict(adapter="atom", atom_mc_min_probability=0.5))
+                                      wall_oss=dict(adapter="atom", atom_mc_l2_id_lock=False, atom_mc_min_probability=0.5))
         response = self.delegate(harness, instruction=SUBTASK, max_policy_steps=16)
         self.assertTrue(response.success, response.data)
         self.assertEqual(response.data["request"]["replan_steps"], 16)
@@ -58,7 +58,7 @@ class ConfidenceTailIntegrationTests(DelegationFixture):
             with self.subTest(score=score):
                 policy = ScoredTailPolicy([score])
                 harness, robot = self.harness(temporary(self), policy,
-                                              wall_oss=dict(adapter="atom", atom_mc_min_probability=0.5))
+                                              wall_oss=dict(adapter="atom", atom_mc_l2_id_lock=False, atom_mc_min_probability=0.5))
                 receipt = self.delegate(harness, instruction=SUBTASK, max_policy_steps=16).data["receipt"]
                 expected = "atom_low_confidence" if score == 0.49 else "policy_error"
                 self.assertEqual(receipt["stop_reason"], expected)
