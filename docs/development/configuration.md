@@ -454,7 +454,17 @@ The gateway requests a fresh score for every candidate with the same task, subta
 arm motions used by Atom. The first score strictly below 0.852 (0.898 for
 `pack_objects_into_box`) discards the whole candidate before execution. The delegate
 returns the current observation and `atom_low_confidence` to the Auriga actor immediately.
-The actor finishes that subtask with its own tools. A retry of the same L2 is blocked.
+The actor finishes that subtask with its own tools. With `wall_oss.atom_mc_l2_id_lock`
+enabled (the default), include the ordered list of distinct delegatable goals in
+`task_plan.l2_subtasks` on plan submission or update. The first registration fixes
+the list for this episode. For example, registering `["Pick up the red cup.", "Open the drawer."]`
+returns `L2-1` and `L2-2`. Pass the corresponding `l2_id` to each
+`robot_policy_delegate` call. The gateway supplies the registered L2 goal to Atom.
+Plan revisions, new call IDs, changed motion text and visits to other subtasks preserve
+all ownership decisions. Read `task_plan` to recover the IDs and owners after a restart.
+New, unregistered work can still be done directly by the actor. A new episode has its own registry.
+Set `wall_oss.atom_mc_l2_id_lock` to `false` for the previous text-based handoff,
+which remembers only the most recent subtask. Chunk scoring and thresholds stay active.
 The preset uses gripper events for motion advancement and the chunk judge for takeover.
 Set `atom_mc_judge_only` to false and configure the camera supervisor to use it alongside the judge.
 The observer's `policy_delegation.finished.inferences` lists every candidate's score,

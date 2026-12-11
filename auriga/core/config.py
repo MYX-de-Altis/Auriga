@@ -821,6 +821,8 @@ class WallOssConfig(Section):
     atom_mc_task_thresholds: dict | None = None
     atom_mc_prompt: str = option('l2_only', choices=('l2_only', 'as_sent'))
     atom_mc_judge_only: bool = False
+    # Freeze each low-scoring planned L2 to Auriga for the rest of its episode.
+    atom_mc_l2_id_lock: bool = True
 
 
 @dataclass(frozen=True)
@@ -1522,7 +1524,7 @@ OMITTED_DEFAULT_SECTIONS = {'robocasa': (RoboCasaConfig, None), 'robocoliseum': 
 # defaults.
 OMITTED_DEFAULT_FIELDS = {('model', 'route_failover'): None, ('wall_oss', 'atom_mc_min_probability'): None,
                           ('wall_oss', 'atom_mc_task_thresholds'): None, ('wall_oss', 'atom_mc_prompt'): None,
-                          ('wall_oss', 'atom_mc_judge_only'): None}
+                          ('wall_oss', 'atom_mc_judge_only'): None, ('wall_oss', 'atom_mc_l2_id_lock'): None}
 # What a RoboColiseum policy-config.json keeps at its defaults too (Config.to_dict(keep=...); written by
 # apps/robocoliseum/runner.py and apps/robocoliseum_hosted/episode.py): the gateway's Config.load layers
 # configs/auriga.json and configs/auriga.local.json under that file, so writing these out keeps a host file's storage

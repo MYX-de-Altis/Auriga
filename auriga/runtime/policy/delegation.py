@@ -33,6 +33,7 @@ from ...cortex.context.delegation_gate import (atom_l1_monitor_every_chunks, cal
                                                    motions_only, replan_steps, requires_instruction, supervised)
 from . import atom_levels
 from .gripper_events import SIDES, GripperTracker, verify_physical_close
+from .l2_handoff import L2HandoffLock
 from ...robot.model.arx_contract import EE_CHUNK_POSE_CONVENTION, FRAME_ID
 from .progress_monitor import GptProgressMonitor, SEQUENCE_HISTORY
 from .policy_capture import capture_path, capture_summary, discard_policy_capture, keep_final_head
@@ -187,10 +188,15 @@ def _stop_from_bridge(error):
 def run_delegation(harness, args, correlation):
     settings = harness.config.wall_oss
     # A supervised gate sizes the call from the rest of the episode's native budget; the none gate ignores this value.
-    request = _request(args, settings, harness.action_budget().get("native_steps_remaining"))
     delegation_id = args.get("delegation_id") or "delegation-" + correlation["tool_call_id"]
     store = harness.store
     with harness.policy_lock:
+        l2_lock = L2HandoffLock(store, harness.identity) if L2HandoffLock.enabled(settings) else None
+        if l2_lock is not None:
+            args = l2_lock.bind(args, "sub_task" if level_fields(settings.gate) else "instruction")
+        request = _request(args, settings, harness.action_budget().get("native_steps_remaining"))
+        if l2_lock is not None:
+            request["l2_id"] = args["l2_id"]
         try:
             previous = store.read("policy_delegation_request", delegation_id)
         except KeyError:
@@ -275,7 +281,9 @@ def run_delegation(harness, args, correlation):
                 levels["motion_holds"] = holds
         task_id = harness.config.run.task
         gated = levels is not None and settings.atom_mc_min_probability is not None
-        if gated:
+        if l2_lock is not None:
+            l2_lock.require_atom(request["l2_id"])
+        elif gated:
             # Repeated motion calls can share an L2. Hand it back once, even if the actor
             # retries robot_policy_delegate with a fresh call id or changes the L1 text.
             subtask = (wired or {}).get("sub_task") or instruction
@@ -295,10 +303,10 @@ def run_delegation(harness, args, correlation):
         tokens_before = store.read_state("runtime", "token_usage")
         receipt, observer = _closed_loop(harness, policy, settings, public, task_id, correlation,
                                          task_instruction=(levels or {}).get("task_instruction"), atom=levels is not None,
-                                         wired=wired, motions=motions, ends=ends, holds=holds)
+                                         wired=wired, motions=motions, ends=ends, holds=holds, l2_lock=l2_lock)
         receipt["action_budget"] = harness.action_budget()
         store.save("policy_delegation_receipt", delegation_id, receipt)
-        if gated:
+        if gated and l2_lock is None:
             if receipt["stop_reason"] == "atom_low_confidence":
                 store.set_state("runtime", "atom_l2_handoff", handoff_key)
             elif previous_handoff and receipt["policy_steps_used"]:
@@ -445,7 +453,7 @@ def _initial_grippers(harness):
 
 
 def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False, wired=None,
-                 motions=None, ends=None, holds=None):
+                 motions=None, ends=None, holds=None, l2_lock=None):
     delegation_id = public["delegation_id"]
     threshold = None
     if atom:
@@ -619,10 +627,14 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                     discard_policy_capture(item)
                 pending = []
             index = len(inferences)
+            low_confidence = threshold is not None and q < threshold
+            if low_confidence and l2_lock is not None:
+                # A lost receipt or failed audit write must never return this L2 to Atom.
+                l2_lock.take_over(public["l2_id"], delegation_id, index + 1, q, threshold)
             prediction_ref = harness.store.put_artifact(canonical(dict(delegation_id=delegation_id,
                 inference_index=index, policy=policy_identity(settings), instruction=public["instruction"],
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
-            if threshold is not None and q < threshold:
+            if low_confidence:
                 inferences.append(dict(index=index, sim_frame=prediction.get("sim_frame"),
                                        chunk_length=prediction.get("chunk_length"), q_l2=q, threshold=threshold,
                                        executed_rows=0))
@@ -858,6 +870,8 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                    inference_calls=len(inferences), chunk_action_ids=chunk_ids, instruction=public["instruction"],
                    instruction_source=public["instruction_source"], subtask_note=public["subtask_note"],
                    final_observation_id=final_observation, ik_failed_steps=ik, last_policy_action=_last_action(last_row))
+    if l2_lock is not None:
+        receipt["l2_id"] = public["l2_id"]
     if monitor is not None:
         receipt["monitor"] = {key: value for key, value in monitor.items() if key != "streak"}
     if atom_updates is not None:
