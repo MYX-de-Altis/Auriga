@@ -73,18 +73,23 @@ _active = ContextVar("atom_mc_decision", default=None)
 
 @contextmanager
 def capture_decision(expert, remaining_steps, observation, *, record_flow=False, replay_flow=None,
-                     capture_entering=False):
-    """Wrap one inference on the supplied L2-only observation."""
+                     capture_entering=False, prompt="l2_only"):
+    """Capture the candidate under its original task levels for a hierarchical checkpoint."""
     if _active.get() is not None:
         raise RuntimeError("nested Atom decision capture")
     if replay_flow is not None and (record_flow or capture_entering):
         raise ValueError("capture an entering latent during a full solve, or replay a saved one")
     if type(remaining_steps) is not int or remaining_steps < 1:
         raise ValueError("a positive native step budget is required")
-    subtask = observation.get("instruction")
-    if (not isinstance(subtask, str) or not subtask.strip()
-            or observation.get("sub_tasks") != [subtask] or observation.get("omit_global_task") is not True
-            or observation.get("atom_task") is not None or "atom_task_sequence" in observation):
+    subtasks = observation.get("sub_tasks")
+    if (not isinstance(subtasks, list) or len(subtasks) != 1 or not isinstance(subtasks[0], str)
+            or not subtasks[0].strip() or "atom_task_sequence" in observation):
+        raise ValueError("L2 capture requires exactly one current subtask")
+    subtask = subtasks[0]
+    if prompt not in ("l2_only", "as_sent"):
+        raise ValueError("invalid_atom_mc_prompt")
+    if prompt == "l2_only" and (observation.get("instruction") != subtask
+            or observation.get("omit_global_task") is not True or observation.get("atom_task") is not None):
         raise ValueError("L2 capture requires the current subtask as the only task prompt")
     state = dict(expert=expert, remaining_steps=remaining_steps, subtask=subtask,
                  record_flow=record_flow, replay_flow=replay_flow, keep_entering=record_flow or capture_entering)
@@ -225,7 +230,7 @@ def infer_with_judge(infer, observation, judge, expert):
         return infer(observation)
     request = dict(observation)
     context = request.pop("atom_l2_mc_v1")
-    with capture_decision(expert, context["remaining_steps"], request) as capture:
+    with capture_decision(expert, context["remaining_steps"], request, prompt=context.get("prompt", "l2_only")) as capture:
         response = infer(request)
     return score_response(response, judge, expert, capture)
 

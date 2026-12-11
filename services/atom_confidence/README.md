@@ -1,5 +1,7 @@
 # Atom 的 L2 Monte Carlo Judge
 
+使用 KV 训练好的权重联调 Atom 和 Auriga，见[中文在线接入指南](README.integration.zh-CN.md)。
+
 每个 Atom 决策点生成一个 `q_l2`。它估计在当前剩余步数内，执行这次候选动作块约定的前缀、随后持续使用同一 Atom 策略，完成当前 L2 子任务的概率。该数值只对训练数据所用的 checkpoint、指令与记忆格式、Refiner、动作后处理、执行前缀和任务时限有解释力。
 
 ## Review 路径

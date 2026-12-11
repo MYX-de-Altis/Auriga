@@ -274,6 +274,15 @@ def run_delegation(harness, args, correlation):
             if holds is not None:
                 levels["motion_holds"] = holds
         task_id = harness.config.run.task
+        gated = levels is not None and settings.atom_mc_min_probability is not None
+        if gated:
+            # Repeated motion calls can share an L2. Hand it back once, even if the actor
+            # retries robot_policy_delegate with a fresh call id or changes the L1 text.
+            subtask = (wired or {}).get("sub_task") or instruction
+            handoff_key = dict(episode=episode_key(harness), subtask=" ".join(subtask.casefold().split()))
+            previous_handoff = store.read_state("runtime", "atom_l2_handoff")
+            if previous_handoff == handoff_key:
+                raise ValueError("atom_l2_handed_back: use your own tools to finish the current subtask")
         started = time.monotonic()
         record = dict(request=request, public=public, policy=policy_identity(settings), task_id=task_id,
                       gate=settings.gate, correlation=correlation)
@@ -289,6 +298,11 @@ def run_delegation(harness, args, correlation):
                                          wired=wired, motions=motions, ends=ends, holds=holds)
         receipt["action_budget"] = harness.action_budget()
         store.save("policy_delegation_receipt", delegation_id, receipt)
+        if gated:
+            if receipt["stop_reason"] == "atom_low_confidence":
+                store.set_state("runtime", "atom_l2_handoff", handoff_key)
+            elif previous_handoff and receipt["policy_steps_used"]:
+                store.set_state("runtime", "atom_l2_handoff", {})
         elapsed = time.monotonic() - started
         tokens_after = store.read_state("runtime", "token_usage")
         call = gate_log(settings.gate, public, receipt, tokens_before, tokens_after, elapsed, correlation)
@@ -433,6 +447,9 @@ def _initial_grippers(harness):
 def _closed_loop(harness, policy, settings, public, task_id, correlation, task_instruction=None, atom=False, wired=None,
                  motions=None, ends=None, holds=None):
     delegation_id = public["delegation_id"]
+    threshold = None
+    if atom:
+        threshold = (settings.atom_mc_task_thresholds or {}).get(task_id, settings.atom_mc_min_probability)
     # A call that sends an Atom Task (one short motion) is checked at its own cadence.
     every = (atom_l1_monitor_every_chunks(settings) if wired is not None and wired.get("atom") is not None
              else settings.monitor_every_chunks)
@@ -577,12 +594,13 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 break
             try:
                 paths = [capture_path(item) for item in pending]
-                threshold = settings.atom_mc_min_probability if atom else None
                 mc = {}
                 if threshold is not None:
                     if type(native_remaining) is not int or native_remaining <= 0:
                         raise ValueError("atom_mc_requires_known_remaining_native_steps")
                     mc["mc_remaining_steps"] = native_remaining
+                    if settings.atom_mc_prompt == "as_sent":
+                        mc["mc_prompt"] = "as_sent"
                 if current is not None:
                     prediction = policy.infer(paths, public["instruction"], task_instruction, task_levels=current, **mc)
                 elif atom:
@@ -606,9 +624,11 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                 prediction=prediction)).encode(), "policy_prediction", "application/json", "observer")
             if threshold is not None and q < threshold:
                 inferences.append(dict(index=index, sim_frame=prediction.get("sim_frame"),
-                                       chunk_length=prediction.get("chunk_length"), q_l2=q, executed_rows=0))
+                                       chunk_length=prediction.get("chunk_length"), q_l2=q, threshold=threshold,
+                                       executed_rows=0))
                 final_observation = harness.latest["observation_id"]
-                stop = ("atom_low_confidence", f"Atom L2 probability {q} below {threshold}")
+                stop = ("atom_low_confidence", f"Chunk {index + 1}: q_l2={q} below {threshold}. "
+                        "Candidate discarded. Use your own tools now to finish the current subtask.")
                 break
             limit = min(replan, remaining)
             if post_close is not None:
@@ -633,6 +653,7 @@ def _closed_loop(harness, policy, settings, public, task_id, correlation, task_i
                     event = dict(event, motion=motion_index + 1)
             inferences.append(dict(index=index, sim_frame=prediction.get("sim_frame"),
                 chunk_length=prediction.get("chunk_length"), executed_rows=len(rows),
+                **({"q_l2": q, "threshold": threshold} if threshold is not None else {}),
                 inference_seconds=prediction.get("inference_seconds"),
                 memory_frame_ids=prediction.get("memory_frame_ids"),
                 **{key: prediction[key] for key in ("atom_index", "recent_frame_ids", "long_term_frames", "step_ticks",
@@ -892,7 +913,7 @@ def _merge_tail_frames(policy, pending):
 
 def monitor_mode(settings):
     """'gpt' when calls at this run's gate run under the camera supervisor, else 'none'."""
-    return "gpt" if supervised(settings.gate) else "none"
+    return "gpt" if supervised(settings.gate) and not getattr(settings, "atom_mc_judge_only", False) else "none"
 
 
 def _supervisor(harness, settings):

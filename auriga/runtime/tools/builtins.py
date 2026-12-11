@@ -159,6 +159,9 @@ def create_registry(extra_specs=(), *, runtime=None):
                    else public_definitions(pose_skill=pose_skill, wall_oss_gate=gate, wall_oss_call_budget=budget,
                                            wall_oss_monitor=monitor, wall_oss_atom=atom, episode_memory=episode_memory,
                                            per_robot_frames=per_robot_frames))}
+    if getattr(getattr(config, 'wall_oss', None), 'atom_mc_judge_only', False):
+        from ...cortex.context.delegation_gate import CHUNK_JUDGE_GUIDANCE
+        definitions['robot_policy_delegate']['description'] = CHUNK_JUDGE_GUIDANCE
     effects = dict(robot_action=action_effect, robot_wait='physical', robot_policy_step='physical',
         robot_policy_delegate='physical',
         program_run='physical', task_plan=plan_effect, operation_memory=memory_effect,

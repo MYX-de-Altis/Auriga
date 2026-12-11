@@ -85,6 +85,17 @@ class AtomSessionCheck(unittest.TestCase):
         # Only the atom frame and the short-term window stay buffered.
         self.assertEqual(min(f for f in session.frames if f > 0), 13)
 
+    def test_chunk_score_uses_the_same_l3_l2_and_l1_as_the_candidate(self):
+        server, session = self.session(levels="model_choice")
+        levels = dict(global_task=NATIVE, sub_task=STEP, atom={"left": "Grasp the object.", "right": None})
+        session.add_frames([images(0)["cam_head"]])
+        result = session.infer(images(0), STATE, STEP, NATIVE, levels, mc_remaining_steps=200, mc_prompt="as_sent")
+        self.assertEqual(result["q_l2"], 0.75)
+        obs = server.observations[-1]
+        self.assertEqual((obs["instruction"], obs["sub_tasks"], obs["atom_task"]["left"]),
+                         (NATIVE, [STEP], "Grasp the object."))
+        self.assertEqual(obs["atom_l2_mc_v1"], {"remaining_steps": 200, "prompt": "as_sent"})
+
     def test_l3_mode_and_native_delegation_send_no_subtask(self):
         server, session = self.session(levels="l3")
         session.add_frames([images(0)["cam_head"]])

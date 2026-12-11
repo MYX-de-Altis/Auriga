@@ -98,6 +98,28 @@ class MCJudgeTests(unittest.TestCase):
                 infer_with_judge(infer, {**SCORE_REQUEST, **change}, self.judge, self.expert)
         infer.assert_not_called()
 
+    def test_as_sent_scores_the_candidate_from_the_original_hierarchical_prompt(self):
+        levels = dict(instruction="Pack the box", sub_tasks=["Place the cup"], omit_global_task=False,
+                      atom_task={"left": "Grasp the cup", "right": None})
+        request = dict(levels, atom_l2_mc_v1={"remaining_steps": 15, "prompt": "as_sent"})
+        infer = Mock(wraps=self.infer)
+        result = infer_with_judge(infer, request, self.judge, self.expert)
+        infer.assert_called_once_with(levels)
+        self.assertIs(result["actions"], self.candidate)
+        self.assertTrue(0 <= result["q_l2"] <= 1)
+
+    def test_step8000_service_refuses_unscored_candidates(self):
+        from .serve_70k import JudgedAtomPolicy
+        native = Mock()
+        service = JudgedAtomPolicy(native, self.judge, self.expert)
+        service.update_obs({**OBS, "atom_l2_mc_v1": {"prompt": "as_sent", "remaining_steps": 16}})
+        with self.assertRaisesRegex(ValueError, "requires an as_sent"):
+            service.update_obs(OBS)
+        with self.assertRaisesRegex(ValueError, "missing current"):
+            service.get_action()
+        native.get_action.assert_not_called()
+        self.assertFalse(service.supports_batch_infer)
+
     def test_native_policy_entry_and_unsupported_rtc(self):
         layers = [SimpleNamespace(layer_type="linear_attention"), self.layer]
         model = SimpleNamespace(language_model=SimpleNamespace(layers=layers))

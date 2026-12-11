@@ -818,6 +818,9 @@ class WallOssConfig(Section):
     # Optional minimum probability of Atom completing the delegated L2 subtask autonomously.
     # None disables judging; 0 requests scores without rejecting any scored candidate.
     atom_mc_min_probability: float | None = option(minimum=0, maximum=1)
+    atom_mc_task_thresholds: dict | None = None
+    atom_mc_prompt: str = option('l2_only', choices=('l2_only', 'as_sent'))
+    atom_mc_judge_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -1517,7 +1520,9 @@ OMITTED_DEFAULT_SECTIONS = {'robocasa': (RoboCasaConfig, None), 'robocoliseum': 
 # snapshots always carry the field, or None. Every snapshot omits model.route_failover while it equals its default, so
 # snapshots keep the keys of a checkout without it (RoboDojo and RoboCasa: a74e905). default_document() restores the
 # defaults.
-OMITTED_DEFAULT_FIELDS = {('model', 'route_failover'): None, ('wall_oss', 'atom_mc_min_probability'): None}
+OMITTED_DEFAULT_FIELDS = {('model', 'route_failover'): None, ('wall_oss', 'atom_mc_min_probability'): None,
+                          ('wall_oss', 'atom_mc_task_thresholds'): None, ('wall_oss', 'atom_mc_prompt'): None,
+                          ('wall_oss', 'atom_mc_judge_only'): None}
 # What a RoboColiseum policy-config.json keeps at its defaults too (Config.to_dict(keep=...); written by
 # apps/robocoliseum/runner.py and apps/robocoliseum_hosted/episode.py): the gateway's Config.load layers
 # configs/auriga.json and configs/auriga.local.json under that file, so writing these out keeps a host file's storage
@@ -1626,6 +1631,12 @@ class Config(Section):
         if self.wall_oss.atom_mc_min_probability is not None and (
                 self.wall_oss.adapter != 'atom' or not 0 <= self.wall_oss.atom_mc_min_probability <= 1):
             raise ConfigError("atom_mc_min_probability requires the atom adapter and a probability in [0,1]")
+        overrides = self.wall_oss.atom_mc_task_thresholds
+        if overrides is not None:
+            if self.wall_oss.atom_mc_min_probability is None or any(
+                    not isinstance(k, str) or not k.strip() or type(v) not in (int, float) or not 0 <= v <= 1
+                    for k, v in overrides.items()):
+                raise ConfigError("atom_mc_task_thresholds requires a default threshold and task probabilities in [0,1]")
         if self.wall_oss.atom_level_updates == 'gripper' and (self.wall_oss.adapter != 'atom'
                                                              or self.wall_oss.gate != 'atom_l1_v1'):
             raise ConfigError('wall_oss_atom_level_updates_gripper_requires_adapter_atom_and_gate_atom_l1_v1')
@@ -1660,7 +1671,11 @@ class Config(Section):
         if self.wall_oss.adapter != 'atom' and (self.wall_oss.gate in ('atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1')
                                                 or self.wall_oss.atom_memory != 'delegation'):
             raise ConfigError('wall_oss_atom_levels_and_memory_require_adapter_atom')
-        if self.wall_oss.gate in ('pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1') and self.features.wall_oss:
+        if self.wall_oss.atom_mc_judge_only and (self.wall_oss.atom_mc_min_probability is None
+                or self.wall_oss.gate != 'atom_l1_v1' or self.wall_oss.atom_level_updates != 'gripper'):
+            raise ConfigError('atom_mc_judge_only requires a chunk threshold and gripper-based Atom motion advancement')
+        if (self.wall_oss.gate in ('pickplace_v9', 'atom_levels_v1', 'atom_l3l2_v1', 'atom_l1_v1')
+                and self.features.wall_oss and not self.wall_oss.atom_mc_judge_only):
             if not (self.wall_oss.monitor_base_url or '').startswith(('http://', 'https://')):
                 raise ConfigError('wall_oss_monitor_requires_http_base_url')
             if not self.wall_oss.monitor_key_file:

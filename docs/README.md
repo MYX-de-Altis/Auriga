@@ -73,6 +73,7 @@ The tables below organize all documentation by topic. Development rules and arch
 | [Policy Delegation (WALL-OSS)](design/policy-delegation.md) | Whole-subtask delegation to WALL-OSS over the XPolicyLab websocket protocol: native EE chunks, stop conditions, receipt, the `pickplace_v9` gate with its camera supervisor, and delegation logging (disabled by default). |
 | [Official Public Task Rules](development/public-task-rules.md) | Verbatim snapshot, prompt injection, and backward compatibility for the 42 official RoboDojo task specifications, and the RoboCasa365 Target50 success-condition catalogue. |
 | [Atom L2 Monte Carlo judge](../services/atom_confidence/README.md) | Frozen expert export, per-decision fallback between cached KV and raw replay, L2 labels, training and pre-execution handoff. |
+| [Atom 70k with the step-8000 judge](development/configuration.md#atom-70k-with-the-step-8000-l2-judge) | Serving the policy, setting per-task thresholds and inspecting the first rejected chunk in the delegation receipt and event log. |
 | [Default Task Notes](development/task-notes.md) | General manipulation notes injected at startup, versioning, and feature toggles. |
 
 ---

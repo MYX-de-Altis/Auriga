@@ -252,6 +252,12 @@ def atom_settings(settings):
             getattr(settings, "atom_l1_hold_steps", 0) if gripper else 0)
 
 
+CHUNK_JUDGE_GUIDANCE = ("Delegate the current subtask with its ordered arm motions. Gripper events advance motions. "
+                        "Each Atom chunk is judged before it executes. On atom_low_confidence use your own tools "
+                        "immediately to finish this subtask from the returned observation. Delegate again for a "
+                        "different subtask.")
+
+
 def developer_instructions(config):
     """Startup guidance appended to the actor instructions, or empty."""
     if not config.features.wall_oss or config.wall_oss.gate not in SUPERVISED_GATES:
@@ -259,6 +265,8 @@ def developer_instructions(config):
     if "robot_policy_delegate" in config.features.disabled_tools:
         return ""
     settings = config.wall_oss
+    if getattr(settings, "atom_mc_judge_only", False):
+        return CHUNK_JUDGE_GUIDANCE
     if settings.gate == atom_delegation_gate.GATE:
         return atom_delegation_gate.developer_text(published_budget(settings), monitor_steps(settings),
                                                    settings.monitor_takeover_consecutive, settings.call_budget_fraction,

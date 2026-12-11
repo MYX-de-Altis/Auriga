@@ -443,6 +443,23 @@ For Claude Code and OpenCode, `token_accounting.source` is `relay.<wire>.usage.s
 | `wall_oss.atom_long_term_max` | unset | Adapter `atom` only (config error otherwise), integer 0..10. Upper bound on the long-term memory frames (earlier atom starts and hand-back frames) the Atom client sends with each request in the explicit recent mode (`explicit_recent_v1`); the most recent ones are kept, and the current atom start and the Recent view are not counted (always sent as before). `0` sends no long-term frame. Unset = every eligible frame up to the server capacity (10), the behaviour without the key. No effect in strict recent mode. When set, the worker's ready line carries `atom_long_term_max` (requested) and `long_term_max` (in force: min(requested, server capacity), `null` in strict mode), and every inference record carries `long_term_max`; `long_term_frames` lists the frames actually sent. |
 | `wall_oss.atom_l1_use` | `every` | Gate `atom_l1_v1` (adapter `atom`), actor text only: `every` = the actor plans and hands every simple arm motion to the policy; `suited` = the actor works with its own tools and hands over the motions the policy is suited to (loose end tolerance: a grasp of a free object, a carry and set-down in or on a place clearly larger than the object, a withdrawal, a hold), keeping motions whose end state needs a fit or an alignment. The call format (`sub_task` plus arm motions, all task levels sent) and the supervisor are the same. |
 
+### Atom 70k with the step-8000 L2 judge
+
+Use `configs/atom-70k-judge8000.json` as the gateway configuration. In the native Atom
+environment, put this checkout's `services` and the hooked StellarVLA-Atom source on
+`PYTHONPATH`. Set `JUDGE_FILE` to the step-8000 checkpoint and `EXPERT_FILE` to its
+frozen expert export. Start the policy with
+`python -m atom_confidence.serve_70k --checkpoint-path /path/to/172_70000 --train-config-path /path/to/serving.yml --norm-key robodojo_arx_x5 --image-resize training --replan-steps 16 --host 127.0.0.1 --port 19877`.
+The gateway requests a fresh score for every candidate with the same task, subtask and
+arm motions used by Atom. The first score strictly below 0.852 (0.898 for
+`pack_objects_into_box`) discards the whole candidate before execution. The delegate
+returns the current observation and `atom_low_confidence` to the Auriga actor immediately.
+The actor finishes that subtask with its own tools. A retry of the same L2 is blocked.
+The preset uses gripper events for motion advancement and the chunk judge for takeover.
+Set `atom_mc_judge_only` to false and configure the camera supervisor to use it alongside the judge.
+The observer's `policy_delegation.finished.inferences` lists every candidate's score,
+threshold, and offered prefix length (zero for the rejected candidate).
+
 ### Atom gripper defaults and the single-motion preset (`configs/atom-l1-single-motion.json`)
 
 At gate `atom_l1_v1` with `atom_level_updates = gripper` the defaults are the call structure and gripper-event timing of the harness at `0a55aaf`. `configs/atom-l1-single-motion.json` selects the previous defaults; copy its `wall_oss` keys into a run configuration (server URLs, the supervisor model and `features.wall_oss` are set by the run). The memory side is the same in both (`atom_recent_mode = auto`, `atom_allow_legacy_server = false`, `atom_per_call_omit = true`). Every other mode keeps 16 rows per inference, an Atom Task check every 2 chunks and its planner-facing texts.
