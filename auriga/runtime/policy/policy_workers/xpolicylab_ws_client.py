@@ -736,7 +736,8 @@ class AtomSession:
         place = lambda c: c - offset  # noqa: E731
         return (place(now), [(place(c), c) for c in recent], [(ids[c], c) for c in shown], (place(current), current))
 
-    def infer(self, images, state, instruction, task_instruction=None, task_levels=None, *, mc_remaining_steps=None):
+    def infer(self, images, state, instruction, task_instruction=None, task_levels=None, *, mc_remaining_steps=None,
+              mc_prompt="l2_only"):
         import numpy as np
 
         if self.task_id is None or self.clock < 0:
@@ -745,11 +746,15 @@ class AtomSession:
         if per_call_omit is not None and type(per_call_omit) is not bool:
             raise ValueError("invalid_omit_global_task")
         omit = self.omit_global_task if per_call_omit is None else per_call_omit
-        if mc_remaining_steps is None:
+        if mc_prompt not in ("l2_only", "as_sent"):
+            raise ValueError("invalid_atom_mc_prompt")
+        if mc_remaining_steps is not None and (type(mc_remaining_steps) is not int or mc_remaining_steps <= 0):
+            raise ValueError("invalid_mc_native_budget")
+        if mc_remaining_steps is None or mc_prompt == "as_sent":
             global_task, sub_tasks, atom = self._levels(instruction, task_instruction, task_levels)
+            if mc_remaining_steps is not None and (not sub_tasks or len(sub_tasks) != 1 or not sub_tasks[0].strip()):
+                raise ValueError("atom_l2_mc_requires_current_subtask")
         else:
-            if type(mc_remaining_steps) is not int or mc_remaining_steps <= 0:
-                raise ValueError("invalid_mc_native_budget")
             # The judge reads the same KV as the candidate. Give that forward
             # exactly the current Sub Task, including in the required wire text.
             subtask = None
@@ -806,6 +811,8 @@ class AtomSession:
             observation["omit_global_task"] = True
         if mc_remaining_steps is not None:
             observation["atom_l2_mc_v1"] = {"remaining_steps": mc_remaining_steps}
+            if mc_prompt == "as_sent":
+                observation["atom_l2_mc_v1"]["prompt"] = mc_prompt
         started = time.perf_counter()
         result = self.client.request("infer", {"observation": observation}, step=self.inferences)["payload"]
         elapsed = time.perf_counter() - started
@@ -900,6 +907,8 @@ def serve(session, client, lines, emit):
             if images is None:
                 raise ValueError("wallx_infer_requires_a_capture")
             mc = {"mc_remaining_steps": request["mc_remaining_steps"]} if "mc_remaining_steps" in request else {}
+            if "mc_prompt" in request:
+                mc["mc_prompt"] = request["mc_prompt"]
             emit(dict(status="inference_completed", **session.infer(images, state, request["instruction"],
                                                                      request.get("task_instruction"),
                                                                      request.get("task_levels"), **mc)))

@@ -26,6 +26,32 @@ class RecordingPolicy(FakePolicy):
 
 
 class AtomDelegationCheck(DelegationFixture):
+    def test_task_threshold_rechecks_each_chunk_and_hands_the_l2_to_actor(self):
+        class Policy(RecordingPolicy):
+            scores = iter((0.898, 0.88))
+
+            def infer(self, *args, mc_remaining_steps, mc_prompt):
+                self.prompt = mc_prompt
+                return dict(super().infer(*args), q_l2=next(self.scores))
+
+        policy = Policy()
+        harness, robot = self.harness(temporary(self), policy, wall_oss=dict(
+            adapter="atom", replan_steps=16, atom_mc_min_probability=0.852, atom_mc_prompt="as_sent",
+            atom_mc_task_thresholds={"pack_objects_into_box": 0.898}))
+        harness.config = harness.config.with_overrides(dict(run=dict(task="pack_objects_into_box")))
+        response = self.delegate(harness, instruction=STEP, max_policy_steps=48)
+        receipt = response.data["receipt"]
+        self.assertEqual(policy.prompt, "as_sent")
+        self.assertEqual((receipt["stop_reason"], receipt["policy_steps_used"]), ("atom_low_confidence", 16))
+        self.assertTrue(response.data["result_observation_is_current"])
+        inferences = next(event["payload"]["inferences"] for event in harness.store.events(limit=1000)
+                          if event["type"] == "policy_delegation.finished")
+        self.assertEqual([(i["q_l2"], i["threshold"], i["executed_rows"]) for i in inferences],
+                         [(0.898, 0.898, 16), (0.88, 0.898, 0)])
+        with self.assertRaisesRegex(ValueError, "atom_l2_handed_back"):
+            self.delegate(harness, call="retry", instruction=STEP, max_policy_steps=48)
+        self.assertEqual(len(robot.received), 1)
+
     def test_mc_gate_drops_low_candidate_and_reports_only_executed_native_steps(self):
         class ScoredPolicy(RecordingPolicy):
             scores = iter((0.5, 0.49))
