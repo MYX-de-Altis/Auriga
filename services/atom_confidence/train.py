@@ -179,12 +179,14 @@ def read_sample(entry, reader=read_capture):
 @torch.no_grad()
 def validate(model, expert, entries, reader=read_capture):
     sums, attempts = [0.0, 0.0], {}
+    confusion = Counter()
     for entry in entries:
         logit = model(expert, read_sample(entry, reader))
         if not torch.isfinite(logit).item():
             raise ValueError(f"non-finite validation logit: {entry.path}")
         target = float(entry.success)
         prob = logit.sigmoid().item()
+        confusion[(prob >= 0.5, bool(target))] += 1
         sums[0] += F.binary_cross_entropy_with_logits(logit, logit.new_tensor(target)).item()
         sums[1] += (prob - target) ** 2
         attempts.setdefault((entry.episode_id, entry.subtask_id), []).append((prob, target))
@@ -195,7 +197,13 @@ def validate(model, expert, entries, reader=read_capture):
             cell = bins[min(int(prob * 10), 9)]
             cell[0] += prob / len(decisions)
             cell[1] += target / len(decisions)
-    return dict(val_bce=sums[0] / len(entries), val_brier=sums[1] / len(entries),
+    tp, tn = confusion[(True, True)], confusion[(False, False)]
+    fp, fn = confusion[(True, False)], confusion[(False, True)]
+    return dict(val_accuracy_at_0_5=(tp + tn) / len(entries),
+                val_true_positive=tp, val_true_negative=tn, val_false_positive=fp, val_false_negative=fn,
+                val_success_recall_at_0_5=tp / (tp + fn) if tp + fn else None,
+                val_failure_recall_at_0_5=tn / (tn + fp) if tn + fp else None,
+                val_bce=sums[0] / len(entries), val_brier=sums[1] / len(entries),
                 val_subtask_weighted_ece=sum(abs(p-y) for p, y in bins) / len(attempts),
                 val_decisions=len(entries), val_subtasks=len(attempts),
                 val_successful_subtasks=sum(decisions[0][1] == 1 for decisions in attempts.values()))
@@ -207,10 +215,10 @@ SNAPSHOT_EVERY = 5000
 
 
 def oss_checkpoint_root():
-    for mount in (Path("/oss/stellaredgeai"), Path("/oss")):
-        if mount.is_mount() and (mount / "myx").is_dir():
-            return mount / "myx/MODELS/confidence"
-    raise RuntimeError("MC checkpoints require the mounted Shanghai or Beijing OSS bucket")
+    mount = Path("/oss")
+    if mount.is_mount() and (mount / "myx").is_dir():
+        return mount / "myx/MODELS/confidence"
+    raise RuntimeError("MC checkpoints require the mounted Beijing OSS bucket at /oss")
 
 
 def checkpoint_run_dir(out):
@@ -244,7 +252,10 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
     out = checkpoint_run_dir(out)
     torch.manual_seed(seed)
     rng = random.Random(seed)
-    expert = load_expert(expert_file, device)
+    policy_id = None
+    if atom_config and Path(atom_config).is_file():
+        policy_id = json.loads(Path(atom_config).read_text(encoding="utf-8"))["policy_id"]
+    expert = load_expert(expert_file, device, expected_policy_id=policy_id)
     splits = read_manifest(manifest, expert["policy_id"], no_direct_kv=no_direct_kv, allow_fallback=True)
     reader = TrainingReader(atom_config, expert, atom_device or device)
     rng.shuffle(splits["train"])
@@ -255,7 +266,7 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
     optimizer = torch.optim.AdamW(judge.parameters(), lr=lr, weight_decay=0.)
     out.mkdir(parents=True, exist_ok=False)
     print(f"MC checkpoint directory: {out}", file=sys.stderr, flush=True)
-    best = float("inf")
+    best = -float("inf")
     entries = splits["train"]
     total_steps = epochs * math.ceil(len(entries) / batch_size)
     step = 0
@@ -282,7 +293,7 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
             optimizer.step()
             step += 1
             interval_decisions += len(batch)
-            if step % VALIDATE_EVERY and step != total_steps:
+            if step % VALIDATE_EVERY and step != total_steps and start + len(batch) < len(entries):
                 continue
 
             if torch.device(device).type == "cuda":
@@ -301,9 +312,11 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
             print(json.dumps(dict(epoch=epoch, global_step=step, lr=step_lr, **metrics)), flush=True)
             checkpoint = dict(format="atom-l2-mc-v1", policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
                               refiner=expert["refiner"], config=judge.config, state=judge.state_dict(), seed=seed,
-                              epoch=epoch, global_step=step, total_steps=total_steps, lr=step_lr, metrics=metrics)
-            if metrics["val_bce"] < best:
-                best = metrics["val_bce"]
+                              epoch=epoch, global_step=step, total_steps=total_steps, lr=step_lr, metrics=metrics,
+                              expert_sha256=expert["file_sha256"], selection_metric="val_accuracy_at_0_5",
+                              selection_mode="max", decision_threshold=0.5)
+            if metrics["val_accuracy_at_0_5"] > best:
+                best = metrics["val_accuracy_at_0_5"]
                 save_checkpoint(checkpoint, out / "best.pt")
             save_checkpoint(checkpoint, out / "latest.pt")
             if step % SNAPSHOT_EVERY == 0:

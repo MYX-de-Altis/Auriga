@@ -120,6 +120,20 @@ class MCJudgeTests(unittest.TestCase):
         native.get_action.assert_not_called()
         self.assertFalse(service.supports_batch_infer)
 
+    def test_mc_checkpoint_binds_the_exact_expert_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            torch.save(self.expert, root / "expert.pt")
+            expert = load_expert(root / "expert.pt", "cpu")
+            checkpoint = dict(format="atom-l2-mc-v1", policy_id=expert["policy_id"],
+                              layer_ids=expert["layer_ids"], refiner=expert["refiner"],
+                              config=self.judge.config, state=self.judge.state_dict(),
+                              expert_sha256=expert["file_sha256"])
+            torch.save(checkpoint, root / "judge.pt")
+            load_judge(root / "judge.pt", expert, "cpu")
+            with self.assertRaisesRegex(ValueError, "matching frozen expert"):
+                load_judge(root / "judge.pt", {**expert, "file_sha256": "another-export"}, "cpu")
+
     def test_native_policy_entry_and_unsupported_rtc(self):
         layers = [SimpleNamespace(layer_type="linear_attention"), self.layer]
         model = SimpleNamespace(language_model=SimpleNamespace(layers=layers))

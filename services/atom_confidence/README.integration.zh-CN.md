@@ -1,4 +1,6 @@
-# 把 KV 训练的 L2 Judge 接到 Atom 和 Auriga
+# 历史 70k KV Judge 与 Atom/Auriga 联调记录
+
+当前 100k 采集、训练和测试共用 `118_100000` 配置和重新导出的冻结专家。请按 [100k 工作流](README.md#bjgpu-上的-100k-工作流)运行 `atom_confidence.prepare` 和 `atom_confidence.serve`。本页的 70k 权重、参考分数和阈值用于原配置复现。
 
 Judge 跑在 **Atom 推理进程**。Auriga 委托一个 L2 后，Atom 生成候选动作块，Judge 在同一次前向上读取 KV 并给出 `q_l2`。Atom 通过原 WebSocket 在动作旁返回这个分数。Auriga 在提交执行前比较阈值，决定执行候选前缀，还是把当前观测交回 actor。
 

@@ -1,7 +1,5 @@
 """Replay one raw L2 decision with the same frozen RoboDojo Atom policy and sampler."""
 from pathlib import Path
-import hashlib
-import json
 import os
 from tempfile import NamedTemporaryFile
 
@@ -9,6 +7,7 @@ import numpy as np
 import torch
 
 from .wallx import capture_decision, export_policy_expert, infer_policy
+from .policy import load_atom_policy
 
 
 def _observation_arrays(value, *, store):
@@ -141,33 +140,8 @@ class AtomKVForward:
     @classmethod
     def from_config(cls, path, expert, device):
         """Load the matching native serving configuration once per training process."""
-        from wall_x.serving.robodojo.atom_policy import AtomMemoryConfig, AtomMemoryRoboDojoPolicy
-        from wall_x.serving.robodojo.policy import RoboDojoPolicyConfig, build_infer_config
-
-        path = Path(path).resolve()
-        config = json.loads(path.read_text(encoding="utf-8"))
-        if config["policy_id"] != expert["policy_id"]:
-            raise ValueError("Atom configuration policy_id differs from dataset")
-        options = dict(config["policy"])
-        for key in ("checkpoint_path", "train_config_path"):
-            if options.get(key):
-                options[key] = str((path.parent / options[key]).resolve())
-        if "checkpoint_sha256" in config:
-            weights = Path(options["checkpoint_path"])
-            if weights.is_dir():
-                weights = weights / "model.safetensors"
-            digest = hashlib.sha256()
-            with weights.open("rb") as f:
-                for chunk in iter(lambda: f.read(8 << 20), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != config["checkpoint_sha256"]:
-                raise ValueError(f"full Atom checkpoint SHA-256 mismatch: {weights}")
-        policy_config = RoboDojoPolicyConfig(**{**options, "model_device": str(device)})
-        infer = build_infer_config(policy_config)
-        if infer.data_config.epilogue_processor_type != "atom_memory":
-            raise ValueError("expected Atom memory training configuration")
-        memory = AtomMemoryConfig.from_checkpoint(infer.data_config.epilogue_params, **config.get("memory", {}))
-        return cls(AtomMemoryRoboDojoPolicy(policy_config, infer, memory), expert, device)
+        policy = load_atom_policy(path, device, expected_policy_id=expert["policy_id"])
+        return cls(policy, expert, device)
 
     def load_request(self, path, episode_id, subtask_id, subtask, index):
         """Load one raw decision and verify its manifest binding."""

@@ -97,7 +97,7 @@ class RawReplayTests(unittest.TestCase):
             root = Path(tmp)
             torch.save(expert, root / "expert.pt")
             config = root / "atom.json"
-            config.write_text("{}")
+            config.write_text(json.dumps(dict(policy_id="test-policy")))
             rows = []
             for split in ("train", "val"):
                 decisions = []
@@ -132,9 +132,9 @@ class RawReplayTests(unittest.TestCase):
                     load.assert_called_once()
                     metrics = torch.load(out / "best.pt", weights_only=True)["metrics"]
                     nraw = 2 if prefer_raw else 1
-                    # Two short training epochs, then one final full validation.
-                    self.assertEqual(policy.calls - previous_calls, 3 * nraw)
-                    self.assertEqual(metrics["train_sources"], {"raw_record": 2 * nraw, "record": 2 * (3 - nraw)})
+                    # Each short epoch now has its own full validation.
+                    self.assertEqual(policy.calls - previous_calls, 4 * nraw)
+                    self.assertEqual(metrics["train_sources"], {"raw_record": nraw, "record": 3 - nraw})
                     self.assertEqual(metrics["val_sources"], {"raw_record": nraw, "record": 3 - nraw})
 
     def test_missing_inputs_fall_back_but_replay_and_identity_errors_propagate(self):
@@ -151,7 +151,7 @@ class RawReplayTests(unittest.TestCase):
             torch.save(cached, cache)
             entry = Decision(raw, "ep", "s", L2, 0, True, "raw_record", cache)
             config = Path(tmp) / "atom.json"
-            config.write_text("{}")
+            config.write_text(json.dumps(dict(policy_id="test-policy")))
             reader = TrainingReader(config, expert, "cpu")
             with patch.object(AtomKVForward, "from_config", return_value=runner) as load:
                 for field in (("observation",), ("rng_state", "cpu"), ("remaining_steps",), ("flow_times",),
@@ -276,7 +276,7 @@ class RawReplayTests(unittest.TestCase):
             args = ["--manifest", str(manifest), "--expert-file", str(root / "expert.pt"), "--device",
                     str(judge_device), "--epochs", "1", "--batch-size", "2", "--rank", "2", "--seed", "7"]
             config = root / "atom.json"
-            config.write_text("{}")
+            config.write_text(json.dumps(dict(policy_id="test-policy")))
             before = policy.calls
             with patch.object(AtomKVForward, "from_config", return_value=runner) as load_atom, \
                     patch.object(policy, "update_obs", wraps=policy.update_obs) as observations:
@@ -294,7 +294,7 @@ class RawReplayTests(unittest.TestCase):
                     decision["record"] = f"cache-{split}-{decision['index']}.pt"
             manifest.write_text("\n".join(map(json.dumps, rows.values())), encoding="utf-8")
             with patch.object(AtomKVForward, "from_config") as load_atom:
-                main(args + ["--out", str(root / "cached")])
+                main(args + ["--out", str(root / "cached"), "--atom-config", str(root / "missing.json")])
             load_atom.assert_not_called()
             self.assertEqual(policy.calls - before, 3)
             for run, no_direct_kv in (("raw", True), ("cached", False)):
