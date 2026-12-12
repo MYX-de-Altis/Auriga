@@ -443,7 +443,23 @@ For Claude Code and OpenCode, `token_accounting.source` is `relay.<wire>.usage.s
 | `wall_oss.atom_long_term_max` | unset | Adapter `atom` only (config error otherwise), integer 0..10. Upper bound on the long-term memory frames (earlier atom starts and hand-back frames) the Atom client sends with each request in the explicit recent mode (`explicit_recent_v1`); the most recent ones are kept, and the current atom start and the Recent view are not counted (always sent as before). `0` sends no long-term frame. Unset = every eligible frame up to the server capacity (10), the behaviour without the key. No effect in strict recent mode. When set, the worker's ready line carries `atom_long_term_max` (requested) and `long_term_max` (in force: min(requested, server capacity), `null` in strict mode), and every inference record carries `long_term_max`; `long_term_frames` lists the frames actually sent. |
 | `wall_oss.atom_l1_use` | `every` | Gate `atom_l1_v1` (adapter `atom`), actor text only: `every` = the actor plans and hands every simple arm motion to the policy; `suited` = the actor works with its own tools and hands over the motions the policy is suited to (loose end tolerance: a grasp of a free object, a carry and set-down in or on a place clearly larger than the object, a withdrawal, a hold), keeping motions whose end state needs a fit or an alignment. The call format (`sub_task` plus arm motions, all task levels sent) and the supervisor are the same. |
 
+### Atom 100k MC on bjgpu
+
+Collection, raw replay, training and online tests use
+`oss://stellaredge-bj/jinjing/ckpt/20261113_atoms_base_gpt_61_sol_relabeled_50k-continue100k/118_100000/`.
+Run `atom_confidence.prepare` in the Atom environment with the collector's native serving YAML
+to produce a pinned `atom.json` and a fresh frozen expert. Use that same config/export for
+`atom_confidence.train`, `atom_confidence.debug_replay` and `atom_confidence.serve`.
+Checkpoints are saved under the Beijing mount `/oss/myx/MODELS/confidence/`.
+`configs/atom-100k-judge.json` starts online score collection at threshold 0.0 with L2-only prompts.
+Select a takeover threshold from the new 100k validation data. Model selection maximizes
+held-out success/failure prediction accuracy at probability threshold 0.5, validating every epoch.
+See the [complete 100k workflow](../../services/atom_confidence/README.md#bjgpu-上的-100k-工作流).
+
 ### Atom 70k with the step-8000 L2 judge
+
+This is a historical reproduction preset. Use the 100k workflow above for current collection,
+training and tests; the old Judge and thresholds below apply only to their original 70k policy.
 
 Use `configs/atom-70k-judge8000.json` as the gateway configuration. In the native Atom
 environment, put this checkout's `services` and the hooked StellarVLA-Atom source on

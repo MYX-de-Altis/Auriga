@@ -122,9 +122,9 @@ def load_expert(path, device, *, expected_policy_id=None):
 
 def load_judge(path, expert, device):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if (checkpoint.get("format") == "atom-l2-judge-ema-v1"
+    if ((checkpoint.get("format") == "atom-l2-judge-ema-v1" or "expert_sha256" in checkpoint)
             and (not expert.get("file_sha256") or checkpoint.get("expert_sha256") != expert["file_sha256"])):
-        raise ValueError("EMA serving checkpoint requires its matching frozen expert export")
+        raise ValueError("Judge checkpoint requires its matching frozen expert export")
     if (checkpoint.get("format") not in {"atom-l2-mc-v1", "atom-l2-judge-ema-v1"}
             or checkpoint["policy_id"] != expert["policy_id"]
             or checkpoint["layer_ids"] != expert["layer_ids"] or checkpoint["refiner"] != expert["refiner"]):
