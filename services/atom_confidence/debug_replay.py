@@ -44,6 +44,10 @@ def compare_sample(checks, actual, reference, rtol, atol):
         raise ValueError("KV layer count differs from the layer IDs")
     for field in ("candidate", "condition"):
         checks[field] = tensor_error(actual[field], reference[field], rtol, atol)
+    if "context_mask" in reference:
+        mask, expected = actual.get("context_mask"), reference["context_mask"]
+        checks["context_mask"] = dict(ok=torch.is_tensor(mask) and torch.is_tensor(expected)
+                                     and mask.dtype == expected.dtype == torch.bool and torch.equal(mask, expected))
     for layer, (k, v), (ref_k, ref_v) in zip(layers, actual["kv"], reference["kv"]):
         checks[f"layer_{layer}.k"] = tensor_error(k, ref_k, rtol, atol)
         checks[f"layer_{layer}.v"] = tensor_error(v, ref_v, rtol, atol)

@@ -177,6 +177,8 @@ class AtomKVForward:
             identity = {k: raw[k] for k in ("episode_id", "subtask_id", "subtask", "index")}
             result = dict(sample, **identity, format="atom-l2-decision-v1", candidate=candidate,
                           condition=cpu(sample["condition"]), kv=[(cpu(k), cpu(v)) for k, v in sample["kv"]])
+            if "context_mask" in sample:
+                result["context_mask"] = cpu(sample["context_mask"])
         return result, capture.get("flow")
 
     def read_raw(self, path, episode_id, subtask_id, subtask, index):

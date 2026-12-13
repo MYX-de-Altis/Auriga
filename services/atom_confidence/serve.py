@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 
-from .judge import load_expert, load_judge
+from .judge import JUDGE_MODELS, load_expert, load_judge
 from .utils import AtomKVForward
 from .wallx import infer_policy, infer_with_judge
 
@@ -45,6 +45,8 @@ def main(argv=None):
     parser.add_argument("--atom-config", type=Path, required=True, help="atom.json produced by atom_confidence.prepare")
     parser.add_argument("--expert-file", type=Path, required=True, help="frozen export from this configured Atom")
     parser.add_argument("--judge-file", type=Path, required=True, help="best.pt trained with this expert")
+    parser.add_argument("--judge-model", choices=JUDGE_MODELS,
+                        help="require this architecture; by default read it from the checkpoint (legacy: mc)")
     parser.add_argument("--device", default="cuda:0", help="Atom and Judge device (default: cuda:0)")
     parser.add_argument("--host", default="127.0.0.1", help="WebSocket bind address (default: loopback)")
     parser.add_argument("--port", type=int, default=19877, help="WebSocket TCP port (default: 19877)")
@@ -54,14 +56,15 @@ def main(argv=None):
     metadata = torch.load(args.judge_file, map_location="cpu", weights_only=True)
     if metadata.get("expert_sha256") != expert["file_sha256"]:
         raise ValueError("Judge and frozen expert came from different exports; retrain for the active checkpoint")
-    judge = load_judge(args.judge_file, expert, args.device)
+    judge = load_judge(args.judge_file, expert, args.device, judge_model=args.judge_model)
     runner = AtomKVForward.from_config(args.atom_config, expert, args.device)
     from wall_x.serving.robodojo.serve import PolicyServer, PolicyServerConfig
 
     server = PolicyServer(JudgedAtomPolicy(runner.policy, judge, expert),
                           PolicyServerConfig(host=args.host, port=args.port))
     logging.basicConfig(level=logging.INFO)
-    logging.info("Serving %s using %s and %s", config["policy_id"], args.atom_config, args.judge_file)
+    logging.info("Serving %s with %s using %s and %s", config["policy_id"],
+                 metadata.get("judge_model", "mc"), args.atom_config, args.judge_file)
     asyncio.run(server.serve_forever())
 
 
