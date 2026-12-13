@@ -60,6 +60,45 @@ python -m atom_confidence.serve --atom-config "$ATOM_CONFIG" --expert-file "$EXP
 
 每个 Atom 决策点生成一个 `q_l2`。它估计在当前剩余步数内，执行这次候选动作块约定的前缀、随后持续使用同一 Atom 策略，完成当前 L2 子任务的概率。该数值只对训练数据所用的 checkpoint、指令与记忆格式、Refiner、动作后处理、执行前缀和任务时限有解释力。
 
+## 选择 Judge 模型
+
+训练和在线服务共用 `--judge-model`。两个分支都冻结 Atom，训练共享 token、每层 6 组 LoRA 和读出头。
+两者都按纯 Atom 的当前 L2 最终成败做 MC 监督，推理时返回 `q_l2 = sigmoid(z)`。
+
+| 参数值 | 每个 full-attention 层如何读取 KV | 读出头 |
+| --- | --- | --- |
+| `mc`（训练默认） | 一次注意力读取所有可见 KV 和自身 KV | token 投影、展平的归一化动作和 `log1p(remaining_steps)` 拼接后送入 MLP |
+| `judge-cross` | 先读图像、视频、动作和自身 KV，再用更新后的 token 交叉读取上下文 KV，最后过 FFN | 仅末层 token，依次经过 LayerNorm、Linear、SiLU、Linear，输出标量 |
+
+在上文配置好 `MANIFEST`、`ATOM_CONFIG` 和 `EXPERT_FILE` 后，训练并启动新分支的示例为
+
+```sh
+python -m atom_confidence.train --judge-model judge-cross --no-direct-kv \
+    --manifest "$MANIFEST" --atom-config "$ATOM_CONFIG" --expert-file "$EXPERT_FILE" \
+    --device cuda:0 --out atom-100k-cross-001
+python -m atom_confidence.serve --judge-model judge-cross --atom-config "$ATOM_CONFIG" \
+    --expert-file "$EXPERT_FILE" --judge-file /oss/myx/MODELS/confidence/atom-100k-cross-001/best.pt \
+    --device cuda:0
+```
+
+所有新 checkpoint 都保存顶层字段 `judge_model`。服务省略参数时从权重自动识别，旧权重默认按 `mc` 加载。
+指定值与权重不符时，服务会在加载 Atom 前报错。切换架构需使用对应分支训练的权重，两个分支可复用同一份冻结专家导出。
+请分别在留出集校准接管阈值。历史 `serve_70k` 仍只服务其固定的旧权重。
+
+### judge-cross 的输入和移植差异
+
+- 重新运行上文的 `install_atom_hooks ... --apply`，重启使用该源码的进程。采集、原始重放和在线服务使用相同的钩子。
+  已有 `raw_record` 可在重放时重建分组，不必为新增字段重新执行仿真。
+- 新的 `record` 额外保存布尔张量 `context_mask[S]`，按与 KV 相同的顺序去掉 padding。
+  `True` 对应当前 L2、本体状态及其余非视觉、非动作位置（含格式标记），`False` 对应图像、视频或动作。
+  该分组由 Atom 的原始 token ID 和动作掩码产生。训练、验证和服务都校验长度以及两组非空。
+- 旧 KV 缓存缺少掩码时，`mc` 仍可直接使用。`judge-cross` 需要同一决策的 `raw_record` 和 `--atom-config`
+  才能自动重放。两种来源都缺少必要信息时会报告具体决策。掩码类型或长度错误时直接报错。
+- JiL 的 Kairos 有独立的交叉注意力权重。Atom 版在所有已导出的全注意力层上复用冻结的 Q/O 投影和原生上下文 K/V。
+  第二次读取先对更新后的 token 做 RMSNorm，再做门控 GQA 和残差相加，不加 LoRA 或自身 KV。
+  仍使用 Atom 的采样条件和 SwiGLU，没有额外构造线性注意力层的 KV。动作和步数保留在决策协议中供配对校验。
+  `judge-cross` 选择网络结构，与 JiL 的跨折 TD 训练选项相互独立。本训练入口仅提供 MC。
+
 ## Review 路径
 
 | 入口 | 核对内容 |
@@ -72,7 +111,7 @@ python -m atom_confidence.serve --atom-config "$ATOM_CONFIG" --expert-file "$EXP
 ### 模型输入和输出
 
 - 上下文来自 Atom 本身收到的当前 L2 原文、相机、本体与因果记忆。Judge 读取它们和当前候选动作在冻结动作专家中产生的 KV。每层输入形状为 `[KV heads, 有效 token 数, head_dim]`，键已经过原生 RoPE，padding 在记录时去除。
-- `j0` 在各个 full-attention 层读取 KV 与自身的 KV。用原动作专家的 Q/K/V/O 和门控 MLP 权重，加上专属 LoRA 增量。冻结网络的动作 token 看不到 `j0`。读出头同时接收最终归一化动作 `[horizon, action_dim]` 和 `log1p(剩余 native steps)`。
+- `j0` 在各个 full-attention 层读取 KV 与自身的 KV。用原动作专家的 Q/K/V/O 和门控 MLP 权重，加上专属 LoRA 增量。冻结网络的动作 token 看不到 `j0`。只有 `mc` 读出头同时接收最终归一化动作 `[horizon, action_dim]` 和 `log1p(剩余 native steps)`。
 - 每个输入对应一个 logit。服务端做一次 sigmoid，返回浮点 `q_l2`。训练集和验证集按任务实例分组。验证以 `q_l2 >= 0.5` 预测成功，输出预测准确率、混淆矩阵、成功/失败召回率，同时记录 BCE、Brier 和按 L2 实例等权的 10-bin ECE。最优 checkpoint 按 `val_accuracy_at_0_5` 最大值选择，相同准确率保留先前版本。
 
 ### 当前支持的模型路径
@@ -211,7 +250,7 @@ L2 并取得正式结果。当前训练入口的 `--no-direct-kv` 优先使用�
 ## 回归验证
 
 ```sh
-PYTHONPATH=services python -m unittest -v atom_confidence.test_mc atom_confidence.test_diagram atom_confidence.test_raw_replay
+PYTHONPATH=services python -m unittest discover -s services/atom_confidence -t services -v
 mamba run -n Auriga python -m unittest discover -s tests -p 'test_atom_delegate.py'
 # 下面使用安装了 msgpack、msgpack-numpy 和 websockets 的 policy-client 解释器。
 python -m unittest discover -s tests -p 'test_atom_client.py'

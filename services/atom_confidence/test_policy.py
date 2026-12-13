@@ -120,7 +120,7 @@ class PolicyConfigTests(unittest.TestCase):
                 serve.main(args)
                 load_export.assert_called_with(root / "expert.pt", "cpu", expected_policy_id=policy.POLICY_ID)
                 load_atom.assert_called_once_with(config, expert, "cpu")
-                load_judge.assert_called_once_with(judge, expert, "cpu")
+                load_judge.assert_called_once_with(judge, expert, "cpu", judge_model=None)
                 self.assertIs(native_serve.PolicyServer.call_args.args[0].policy, native)
                 server.serve_forever.assert_awaited_once()
 

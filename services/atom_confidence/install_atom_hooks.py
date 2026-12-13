@@ -50,6 +50,24 @@ FLOW_EDITS = [
 ]
 
 
+def _edit_context(source, *, reverse=False):
+    """Both solve routes know the full token layout before prefill or denoising."""
+    site = '        action_mask = input_ids == self.action_token_id_set["action_token_id"]\n'
+    call = "        observe_context(input_ids, action_mask, self.config)\n"
+    if reverse and call not in source:  # Earlier flow-only installation.
+        return source
+    for before, after, count in (
+        ("finish_candidate, integrate_flow\n", "finish_candidate, integrate_flow, observe_context\n", 1),
+        (site, site + call, 2),
+    ):
+        if reverse:
+            before, after = after, before
+        if source.count(before) != count:
+            raise ValueError("Atom flow sampler has an unexpected token layout site")
+        source = source.replace(before, after)
+    return source
+
+
 def _edit_flow(source, *, reverse=False):
     for before, after in FLOW_EDITS:
         if reverse:
@@ -77,12 +95,12 @@ def install(root, *, apply=False):
         elif digest == installed_digest:
             previous = source
         elif filename == "qwen3_5_inference_mixin.py":
-            previous = _edit_flow(source, reverse=True)
+            previous = _edit_flow(_edit_context(source, reverse=True), reverse=True)
         else:
             raise ValueError(f"unsupported or locally modified Atom source: {relative}")
         if hashlib.sha256(previous.encode()).hexdigest() != installed_digest:
             raise ValueError(f"unsupported or locally modified Atom source: {relative}")
-        target = _edit_flow(previous) if filename == "qwen3_5_inference_mixin.py" else previous
+        target = _edit_context(_edit_flow(previous)) if filename == "qwen3_5_inference_mixin.py" else previous
         if target == source:
             continue
         compile(target, relative, "exec")

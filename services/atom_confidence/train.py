@@ -16,7 +16,7 @@ import torch
 from torch.nn import functional as F
 
 from .cli_args import add_no_direct_kv_argument
-from .judge import MCJudge, load_expert
+from .judge import JUDGE_MODELS, build_judge, load_expert
 from .utils import AtomKVForward, MissingDecisionInputs, load_raw_request, missing_input, require_fields
 
 
@@ -130,7 +130,10 @@ def decision_reader(*, no_direct_kv, atom_config, expert, device):
 class TrainingReader:
     """Choose a source for each decision, initializing the frozen Atom on first replay."""
 
-    def __init__(self, atom_config, expert, device):
+    def __init__(self, atom_config, expert, device, *, judge_model="mc"):
+        if judge_model not in JUDGE_MODELS:
+            raise ValueError(f"unknown Judge model: {judge_model!r}")
+        self.needs_context = JUDGE_MODELS[judge_model].cross_attention
         self.atom_config = atom_config
         self.expert = expert
         self.device = device
@@ -164,6 +167,9 @@ class TrainingReader:
                     self.atom = AtomKVForward.from_config(self.atom_config, self.expert, self.device)
                     self.atom_load_seconds = perf_counter() - start
                 sample = self.atom.replay_request(raw, path)
+            if self.needs_context and missing_input(sample.get("context_mask")):
+                reasons.append(f"{field}: judge-cross requires context_mask; update Atom hooks and replay raw_record")
+                continue
             self.counts[field] += 1
             return sample
         raise MissingDecisionInputs(f"{entry.episode_id}/{entry.subtask_id} decision {entry.index}: "
@@ -246,7 +252,7 @@ def save_checkpoint(checkpoint, path):
 
 
 def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, rank, alpha, seed,
-          no_direct_kv=False, atom_config=None, atom_device=None):
+          no_direct_kv=False, atom_config=None, atom_device=None, judge_model="mc"):
     if min(epochs, batch_size) < 1 or not math.isfinite(lr) or lr <= 0:
         raise ValueError("epochs, batch size and learning rate must be positive")
     out = checkpoint_run_dir(out)
@@ -257,12 +263,12 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
         policy_id = json.loads(Path(atom_config).read_text(encoding="utf-8"))["policy_id"]
     expert = load_expert(expert_file, device, expected_policy_id=policy_id)
     splits = read_manifest(manifest, expert["policy_id"], no_direct_kv=no_direct_kv, allow_fallback=True)
-    reader = TrainingReader(atom_config, expert, atom_device or device)
+    reader = TrainingReader(atom_config, expert, atom_device or device, judge_model=judge_model)
     rng.shuffle(splits["train"])
     start_time = perf_counter()
     first_sample = read_sample(splits["train"][0], reader)
     shape = list(first_sample["candidate"].shape)
-    judge = MCJudge(expert, shape, rank=rank, alpha=alpha).to(device)
+    judge = build_judge(judge_model, expert, action_shape=shape, rank=rank, alpha=alpha).to(device)
     optimizer = torch.optim.AdamW(judge.parameters(), lr=lr, weight_decay=0.)
     out.mkdir(parents=True, exist_ok=False)
     print(f"MC checkpoint directory: {out}", file=sys.stderr, flush=True)
@@ -303,14 +309,15 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
             train_sources = dict(reader.counts)
             reader.counts.clear()
             metrics = validate(judge.eval(), expert, splits["val"], reader)
-            metrics.update(no_direct_kv=no_direct_kv, train_seconds=train_seconds,
+            metrics.update(judge_model=judge_model, no_direct_kv=no_direct_kv, train_seconds=train_seconds,
                            train_decisions=interval_decisions, train_decisions_per_second=interval_decisions / train_seconds)
             metrics.update(train_sources=train_sources, val_sources=dict(reader.counts),
                            atom_load_seconds=reader.atom_load_seconds - previous_load_seconds)
             previous_load_seconds = reader.atom_load_seconds
             reader.counts.clear()
             print(json.dumps(dict(epoch=epoch, global_step=step, lr=step_lr, **metrics)), flush=True)
-            checkpoint = dict(format="atom-l2-mc-v1", policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
+            checkpoint = dict(format="atom-l2-mc-v1", judge_model=judge_model,
+                              policy_id=expert["policy_id"], layer_ids=expert["layer_ids"],
                               refiner=expert["refiner"], config=judge.config, state=judge.state_dict(), seed=seed,
                               epoch=epoch, global_step=step, total_steps=total_steps, lr=step_lr, metrics=metrics,
                               expert_sha256=expert["file_sha256"], selection_metric="val_accuracy_at_0_5",
@@ -331,6 +338,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--expert-file", required=True, type=Path)
+    parser.add_argument("--judge-model", choices=JUDGE_MODELS, default="mc",
+                        help="mc: action and budget readout (default); judge-cross: split KV, token-only readout")
     parser.add_argument("--out", type=Path, help="new run under myx/MODELS/confidence on mounted OSS (default: UTC run name)")
     parser.add_argument("--device", default="cuda")
     add_no_direct_kv_argument(parser)

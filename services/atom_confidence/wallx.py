@@ -144,6 +144,19 @@ def integrate_flow(solver, velocity, action, times, *, cached):
     return trajectory
 
 
+def observe_context(input_ids, action_mask, config):
+    """Record the full token layout once, before either cached or uncached flow."""
+    state = _active.get()
+    if state is None or state["record_flow"]:
+        return
+    if input_ids.ndim != 2 or input_ids.shape[0] != 1 or action_mask.shape != input_ids.shape:
+        raise ValueError("expected one Atom token sequence and its action mask")
+    # Use Atom's own placeholder IDs. This keeps text, proprioception and delimiters
+    # in native order even with interleaved memory frames and padded sequences.
+    visual = (input_ids == config.image_token_id) | (input_ids == config.video_token_id)
+    state["context_mask"] = ~(visual[0] | action_mask[0].bool())
+
+
 def begin_pass(condition, attention_mask, *, rtc=False):
     state = _active.get()
     if state is None:
@@ -196,7 +209,10 @@ def finish_candidate(candidate):
     mask = state.pop("mask")
     if mask is not None and not ((mask == 0) | (mask == 1)).all().item():
         raise ValueError("expected binary padding mask")
+    context_mask = state.pop("context_mask", None)
     for keys, values in state.pop("kv").values():
+        if context_mask is not None and context_mask.numel() != keys.shape[1]:
+            raise ValueError("Atom token layout does not cover native KV")
         if mask is not None:
             if mask.shape[1] != keys.shape[1]:
                 raise ValueError("padding mask does not cover prefix and candidate")
@@ -206,6 +222,8 @@ def finish_candidate(candidate):
     state["sample"] = dict(policy_id=expert["policy_id"], layer_ids=expert["layer_ids"], refiner=expert["refiner"],
                            condition=state.pop("condition"), kv=kv, candidate=candidate.detach()[0],
                            remaining_steps=state["remaining_steps"], subtask=state["subtask"])
+    if context_mask is not None:
+        state["sample"]["context_mask"] = context_mask if mask is None else context_mask[mask[0].bool()]
 
 
 @torch.inference_mode()
@@ -244,6 +262,8 @@ def write_decision(path, capture, *, episode_id, subtask_id, index):
     record = dict(sample, format="atom-l2-decision-v1", episode_id=episode_id, subtask_id=subtask_id, index=index,
                   candidate=sample["candidate"].cpu(), condition=sample["condition"].cpu(),
                   kv=[(k.cpu(), v.cpu()) for k, v in sample["kv"]])
+    if "context_mask" in sample:
+        record["context_mask"] = sample["context_mask"].cpu()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as f:

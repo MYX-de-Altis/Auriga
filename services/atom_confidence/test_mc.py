@@ -130,7 +130,9 @@ class MCJudgeTests(unittest.TestCase):
                               config=self.judge.config, state=self.judge.state_dict(),
                               expert_sha256=expert["file_sha256"])
             torch.save(checkpoint, root / "judge.pt")
-            load_judge(root / "judge.pt", expert, "cpu")
+            self.assertIsInstance(load_judge(root / "judge.pt", expert, "cpu"), MCJudge)
+            with self.assertRaisesRegex(ValueError, "differs from checkpoint"):
+                load_judge(root / "judge.pt", expert, "cpu", judge_model="judge-cross")
             with self.assertRaisesRegex(ValueError, "matching frozen expert"):
                 load_judge(root / "judge.pt", {**expert, "file_sha256": "another-export"}, "cpu")
 

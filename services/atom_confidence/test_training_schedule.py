@@ -45,6 +45,7 @@ class TrainingScheduleTest(unittest.TestCase):
             training.main(["--manifest", "data", "--expert-file", "expert"])
         options = run.call_args.kwargs
         self.assertIsNone(options["out"])
+        self.assertEqual(options["judge_model"], "mc")
         self.assertEqual((options["batch_size"], options["epochs"], options["lr"]), (32, 5, 1e-3))
         self.assertAlmostEqual(training.learning_rate_at(1, 1, 1e-3), 2e-5)
         self.assertAlmostEqual(training.learning_rate_at(50, 50, 1e-3), 1e-3)
@@ -82,7 +83,7 @@ class TrainingScheduleTest(unittest.TestCase):
                   patch.object(training, "load_expert", return_value=expert),
                   patch.object(training, "read_manifest", return_value=splits),
                   patch.object(training, "read_sample", new=lambda *args: sample),
-                  patch.object(training, "MCJudge", return_value=ScalarJudge()),
+                  patch.object(training, "build_judge", return_value=ScalarJudge()),
                   patch.object(training, "validate", new=validate),
                   patch.object(torch.optim.AdamW, "step", new=track_step),
                   redirect_stdout(log)):
@@ -122,7 +123,7 @@ class TrainingScheduleTest(unittest.TestCase):
             patch.object(training, "load_expert", return_value=expert),
             patch.object(training, "read_manifest", return_value=dict(train=entries, val=entries)),
             patch.object(training, "read_sample", return_value=dict(candidate=torch.ones(1, 1))),
-            patch.object(training, "MCJudge", side_effect=lambda *a, **k: ScalarJudge()),
+            patch.object(training, "build_judge", side_effect=lambda *a, **k: ScalarJudge()),
             patch.object(training, "validate", return_value=dict(val_accuracy_at_0_5=.5)) as validate,
         ):
             training.train(manifest=Path("m"), expert_file=Path("e"), out=Path("run"), device="cpu",
