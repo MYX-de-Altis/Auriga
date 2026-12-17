@@ -1,5 +1,7 @@
 # Atom 的 L2 Monte Carlo Judge
 
+深圳无 KV 标量训练另有[独立的 JiL 训练入口](JIL.zh-CN.md)，支持 EMA、Self-TD 和双折 Cross-fitted TD。下文的 `train.py` 保持原有 MC 用法。
+
 当前采集、训练和测试统一使用 **bjgpu + Atom 100k**：
 `oss://stellaredge-bj/jinjing/ckpt/20261113_atoms_base_gpt_61_sol_relabeled_50k-continue100k/118_100000/`，
 北京挂载路径为 `/oss/jinjing/ckpt/20261113_atoms_base_gpt_61_sol_relabeled_50k-continue100k/118_100000/`。
