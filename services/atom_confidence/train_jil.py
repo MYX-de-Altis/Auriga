@@ -14,6 +14,7 @@ import numpy as np
 import torch
 import torch.distributed as dist
 
+from .cli_args import _parse_bool
 from .jil_data import RawReplay, read_index
 from .jil_engine import Recipe, Trainer, write_json
 from .jil_td import Workers, scalar
@@ -24,7 +25,18 @@ from .utils import AtomKVForward
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--mode", required=True, choices=("ema", "self", "cross"))
+    p.add_argument("--mode", required=True, choices=("mc", "ema", "self", "cross"),
+                   help="mc: original MC loop; ema: legacy JiL MC control; self/cross: JiL TD")
+    smoothing = p.add_mutually_exclusive_group()
+    smoothing.add_argument("--use-ema", type=_parse_bool, nargs="?", const=True, default=None,
+                           metavar="{true,false}", help="EMA weights (default off for mc, on for JiL)")
+    smoothing.add_argument("--no-ema", dest="use_ema", action="store_false", default=None,
+                           help="Skip EMA allocation, updates, metrics and snapshots")
+    p.add_argument("--ema", "--ema-decay", type=float, default=.99,
+                   help="Decay when EMA is enabled (default 0.99)")
+    epochs = p.add_mutually_exclusive_group()
+    epochs.add_argument("--mc-epochs", type=int, help="MC epochs (default 5 for mc, 1 for TD warmup)")
+    epochs.add_argument("--epochs", type=int, help="Alias for --mc-epochs in mc mode")
     p.add_argument("--data", required=True, type=Path, help="Read-only MC directory with frozen manifest and expert")
     p.add_argument("--atom-config", required=True, type=Path, help="Same atom.json as the original no-KV job")
     p.add_argument("--out", required=True, type=Path, help="New JiL output directory outside the MC directory")
@@ -32,10 +44,14 @@ def parse_args(argv=None):
     p.add_argument("--resume", action="store_true", help="Continue an interrupted JiL run with identical inputs")
     p.add_argument("--init-mc", type=Path, help="Self only. Replace MC warmup with a fixed scalar MC checkpoint")
     for field in fields(Recipe):
-        if field.name != "mode":
+        if field.name not in {"mode", "use_ema", "ema", "mc_epochs"}:
             p.add_argument("--" + field.name.replace("_", "-"), type=type(field.default), default=field.default,
                            help=f"Default {field.default}")
     args = p.parse_args(argv)
+    if args.epochs is not None:
+        if args.mode != "mc":
+            p.error("--epochs is only valid for --mode mc")
+        args.mc_epochs = args.epochs
     recipe = Recipe(**{f.name: getattr(args, f.name) for f in fields(Recipe)})
     if args.init_mc and args.mode != "self":
         p.error("--init-mc is only allowed for standalone self-TD")

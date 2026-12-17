@@ -33,18 +33,21 @@ def metrics(logits, chunks):
 @torch.no_grad()
 def evaluate(model, ema, expert, val, overlap, replay, workers):
     chunks = [c for a in val for c in a.chunks]
-    values = torch.zeros((2, len(chunks)), device=workers.device)
+    heads = {"online": model}
+    if ema is not None:
+        heads["ema"] = ema
+    values = torch.zeros((len(heads), len(chunks)), device=workers.device)
     was_training = model.training
     model.eval()
     try:
         for i, sample in workers.local(chunks, replay):
-            values[0, i] = scalar(model, expert, sample)
-            values[1, i] = scalar(ema, expert, sample)
+            for j, head in enumerate(heads.values()):
+                values[j, i] = scalar(head, expert, sample)
     finally:
         model.train(was_training)
     keep = [i for i, c in enumerate(chunks) if c.episode not in overlap]
     reports = {}
-    for name, logits in zip(("online", "ema"), workers.sum(values).cpu(), strict=True):
+    for name, logits in zip(heads, workers.sum(values).cpu(), strict=True):
         reports[name] = metrics(logits, chunks)
         reports[name]["nonoverlapping_layouts"] = metrics(logits[keep], [chunks[i] for i in keep])
     return reports

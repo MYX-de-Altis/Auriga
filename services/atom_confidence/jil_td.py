@@ -143,11 +143,17 @@ def train_batch(batch, samples, workers, model, ema, expert, optimizer, *, decay
             raise ValueError("Self-TD cannot also use fixed targets")
         scores = torch.zeros(len(batch.chunks), device=workers.device)
         cached = []
-        with torch.no_grad():
-            for i, sample in samples:
-                scores[i] = scalar(ema, expert, sample).sigmoid()
-                if i < batch.n:
-                    cached.append((i, sample))
+        teacher = model if ema is None else ema
+        was_training = teacher.training
+        teacher.eval()
+        try:
+            with torch.no_grad():
+                for i, sample in samples:
+                    scores[i] = scalar(teacher, expert, sample).sigmoid()
+                    if i < batch.n:
+                        cached.append((i, sample))
+        finally:
+            teacher.train(was_training)
         targets = batch.targets(workers.sum(scores).tolist(), lam)
         samples = cached
     else:
@@ -168,13 +174,14 @@ def train_batch(batch, samples, workers, model, ema, expert, optimizer, *, decay
         raise ValueError("Invalid global batch")
     grad = workers.sync_gradients(model, batch.n)
     optimizer.step()
-    update_ema(ema, model, decay)
+    if ema is not None:
+        update_ema(ema, model, decay)
     return dict(train_bce=bce/n, q_mean=q/n, target_mean=target/n, y_mean=y/n, grad_norm=grad)
 
 
 @torch.no_grad()
 def out_of_fold(train, folds, teachers, expert, replay, workers, lam):
-    """Use each frozen final EMA only on unseen train layouts. One full return per complete L2."""
+    """Use each frozen fold teacher only on unseen train layouts. One full return per L2."""
     labels = {}
     for fold in (0, 1):
         teacher = teachers[1 - fold]

@@ -251,6 +251,58 @@ def save_checkpoint(checkpoint, path):
     tmp.replace(path)
 
 
+def mc_epoch(judge, expert, optimizer, entries, batch_size, samples_for, lr_at_index, *,
+             skip=0, workers=None):
+    """Run the scalar MC loop on a shuffled epoch. Only true L2 labels enter this path.
+
+    The caller owns validation and checkpointing. For multi-GPU no-KV replay, shard
+    each global batch independently and keep one prefetch stream across updates.
+    """
+    rank, world = (workers.rank, workers.world) if workers is not None else (0, 1)
+    starts = range(skip * batch_size, len(entries), batch_size)
+    local = (e for start in starts for e in entries[start:start + batch_size][rank::world])
+    samples = iter(samples_for(local))
+    judge.train()
+    for index, start in enumerate(starts, skip):
+        batch = entries[start:start + batch_size]
+        optimizer.zero_grad(set_to_none=True)
+        if workers is not None:
+            totals = torch.zeros(4, device=workers.device, dtype=torch.float64)
+        # A capture can be large. Accumulate mean BCE without padding KV across episodes.
+        for entry in batch[rank::world]:
+            logit = judge(expert, next(samples))
+            if logit.ndim or not torch.isfinite(logit).item():
+                raise ValueError(f"Expected a finite scalar MC logit: {entry.path}")
+            target = float(entry.success)
+            loss = F.binary_cross_entropy_with_logits(logit, logit.new_tensor(target))
+            (loss / len(batch) if world == 1 else loss).backward()
+            if workers is not None:
+                totals[0] += loss.detach()
+                totals[1] += logit.detach().sigmoid()
+                totals[2] += target
+                totals[3] += 1
+        stats = {}
+        if workers is not None:
+            bce, q, y, n = workers.sum(totals).tolist()
+            if n != len(batch) or not math.isfinite(bce):
+                raise ValueError("Invalid global MC batch")
+            stats.update(train_bce=bce/n, q_mean=q/n, target_mean=y/n, y_mean=y/n)
+        if world > 1:
+            # sync_gradients averages sums by the true global count, including short batches.
+            grad = workers.sync_gradients(judge, len(batch))
+        else:
+            grad = torch.nn.utils.clip_grad_norm_(judge.parameters(), 1., error_if_nonfinite=True)
+        if workers is not None:
+            stats["grad_norm"] = float(grad)
+        step_lr = lr_at_index(index)
+        for group in optimizer.param_groups:
+            group["lr"] = step_lr
+        optimizer.step()
+        yield index, len(batch), step_lr, stats
+    if next(samples, None) is not None:
+        raise RuntimeError("Unused MC replay entries")
+
+
 def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, rank, alpha, seed,
           no_direct_kv=False, atom_config=None, atom_device=None, judge_model="mc"):
     if min(epochs, batch_size) < 1 or not math.isfinite(lr) or lr <= 0:
@@ -278,28 +330,26 @@ def train(*, manifest, expert_file, out=None, device, epochs, batch_size, lr, ra
     step = 0
     interval_decisions = 0
     previous_load_seconds = 0.
+
+    def samples_for(local):
+        nonlocal first_sample
+        for entry in local:
+            if first_sample is not None:
+                yield first_sample
+                first_sample = None
+            else:
+                yield read_sample(entry, reader)
+
     for epoch in range(1, epochs + 1):
         if epoch > 1:
             rng.shuffle(entries)
-        judge.train()
-        for start in range(0, len(entries), batch_size):
-            batch = entries[start:start + batch_size]
-            optimizer.zero_grad(set_to_none=True)
-            # A capture can be large. Accumulate the same mean BCE without padding KV across episodes.
-            for entry in batch:
-                sample = first_sample if first_sample is not None else read_sample(entry, reader)
-                first_sample = None
-                logit = judge(expert, sample)
-                loss = F.binary_cross_entropy_with_logits(logit, logit.new_tensor(float(entry.success)))
-                (loss / len(batch)).backward()
-            torch.nn.utils.clip_grad_norm_(judge.parameters(), 1., error_if_nonfinite=True)
-            step_lr = learning_rate_at(step + 1, total_steps, lr)
-            for group in optimizer.param_groups:
-                group["lr"] = step_lr
-            optimizer.step()
+        base = step
+        updates = mc_epoch(judge, expert, optimizer, entries, batch_size, samples_for,
+                           lambda index: learning_rate_at(base + index + 1, total_steps, lr))
+        for index, n, step_lr, _ in updates:
             step += 1
-            interval_decisions += len(batch)
-            if step % VALIDATE_EVERY and step != total_steps and start + len(batch) < len(entries):
+            interval_decisions += n
+            if step % VALIDATE_EVERY and (index + 1) * batch_size < len(entries):
                 continue
 
             if torch.device(device).type == "cuda":

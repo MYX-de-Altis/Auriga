@@ -1,7 +1,7 @@
 """CPU-only JiL contract tests on the repository's synthetic one-layer Atom fixture."""
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
@@ -19,6 +19,7 @@ from unittest.mock import patch
 import torch
 from torch import nn
 
+from . import train as mc_training
 from .jil_data import Attempt, Chunk, RawReplay, read_index, split_layouts
 from .jil_engine import Recipe, Trainer, scheduled_lr
 from .jil_metrics import evaluate
@@ -37,6 +38,23 @@ def attempt(ep, sid, layout, n, success):
 
 
 class TestReturns(unittest.TestCase):
+    def test_cli_mc_and_ema_are_independent(self):
+        def recipe(*flags):
+            return parse_args(["--data", "mc", "--atom-config", "config", "--out", "out", *flags])[1]
+        plain = recipe("--mode", "mc")
+        self.assertFalse(plain.use_ema)
+        self.assertEqual(plain.mc_epochs, 5)
+        enabled = recipe("--mode", "mc", "--use-ema", "--ema-decay", ".95", "--epochs", "3")
+        self.assertEqual((enabled.use_ema, enabled.ema, enabled.mc_epochs), (True, .95, 3))
+        for mode in ("ema", "self", "cross"):
+            self.assertTrue(recipe("--mode", mode, "--ema", ".99").use_ema)
+            self.assertFalse(recipe("--mode", mode, "--no-ema").use_ema)
+            self.assertFalse(recipe("--mode", mode, "--use-ema", "false").use_ema)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            recipe("--mode", "mc", "--use-ema", "--no-ema")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            recipe("--mode", "mc", "--init-mc", "all.pt")
+
     def test_robocasa_schedule(self):
         recipe = Recipe("cross", schedule="robocasa", atom_batch_size=32)
         for i in (0, 1, 49, 50, 299, 599):
@@ -91,6 +109,20 @@ class TestReturns(unittest.TestCase):
                 torch.testing.assert_close(reference[1:], result[1:])
                 for k, v in result[0].items():
                     self.assertAlmostEqual(reference[0][k], v, places=6)
+
+        def mc_worker(w):
+            model = deepcopy(template)
+            updates = list(mc_training.mc_epoch(model, {}, torch.optim.SGD(model.parameters(), lr=.01),
+                                                 list(rows[0].chunks), 5, iter, lambda _: .01, workers=w))
+            return model.state_dict(), updates
+
+        expected, steps = mc_worker(Workers("cpu"))
+        with ThreadPoolExecutor(world) as pool:
+            for actual, results in pool.map(mc_worker, map(Local, range(world))):
+                torch.testing.assert_close(expected, actual)
+                self.assertEqual([s[1] for s in results], [5, 1])
+                for a, b in zip(results, steps, strict=True):
+                    self.assertAlmostEqual(a[3]["train_bce"], b[3]["train_bce"], places=6)
 
     def test_recurrence_and_endpoints(self):
         q = [.95, .9, .85, .2, .06]
@@ -231,9 +263,9 @@ class TestNoKV(unittest.TestCase):
         (self.data / "manifest.json").write_text(json.dumps(meta))
         return read_index(self.data, "fixture")
 
-    def trainer(self, mode, name, **kwargs):
-        recipe = Recipe(mode, batch_size=3, window=2, mc_epochs=1, td_epochs=1,
-                        final_epochs=1, ema_epochs=1, save_every=1)
+    def trainer(self, mode, name, *, use_ema=None, mc_epochs=1, **kwargs):
+        recipe = Recipe(mode, batch_size=3, window=2, mc_epochs=mc_epochs, td_epochs=1,
+                        final_epochs=1, ema_epochs=1, save_every=1, use_ema=use_ema)
         return Trainer(recipe, self.root / name, self.expert, self.replay, self.w, self.meta,
                        self.train, self.val, action_shape=(2, 3), **kwargs)
 
@@ -303,6 +335,84 @@ class TestNoKV(unittest.TestCase):
             self.assertEqual(report[key]["nonoverlapping_layouts"]["val_scores"], 2)
             self.assertEqual(report[key]["val_l2_count"], 2)
         self.assertTrue(model.training and not ema.training)
+
+    def test_mc_uses_original_loop_with_identical_weights_and_no_td(self):
+        atom = self.root / "atom.json"
+        atom.write_text(json.dumps(dict(policy_id="fixture")))
+        with (redirect_stdout(StringIO()), redirect_stderr(StringIO()),
+              patch.object(mc_training, "oss_checkpoint_root", return_value=self.root),
+              patch.object(mc_training, "load_expert", return_value=self.expert),
+              patch.object(AtomKVForward, "from_config", return_value=self.reader)):
+            mc_training.train(manifest=self.data / "manifest.jsonl", expert_file=self.data / "expert.pt",
+                              out="baseline", device="cpu", epochs=2, batch_size=3, lr=.001, rank=16,
+                              alpha=32., seed=0, no_direct_kv=True, atom_config=atom)
+        baseline = torch.load(self.root / "baseline/latest.pt", weights_only=True)
+        with (redirect_stdout(StringIO()),
+              patch.object(mc_training, "mc_epoch", wraps=mc_training.mc_epoch) as loop,
+              patch(Trainer.__module__ + ".train_batch", side_effect=AssertionError("JiL step in MC")),
+              patch(Trainer.__module__ + ".batches", side_effect=AssertionError("TD window in MC"))):
+            for enabled in (False, True):
+                run = self.trainer("mc", f"original-{enabled}", use_ema=enabled, mc_epochs=2)
+                run.run()
+                folder = run.root / "final"
+                state = torch.load(folder / "resume.pt", weights_only=True)
+                torch.testing.assert_close(baseline["state"], state["online"], rtol=0, atol=0)
+                self.assertEqual(state["step"], 6)
+                self.assertEqual("ema" in state, enabled)
+                self.assertEqual(bool(list(folder.glob("*-ema.pt"))), enabled)
+                report = json.loads((folder / "validation-6.json").read_bytes())
+                self.assertEqual("ema" in report, enabled)
+                self.assertAlmostEqual(report["online"]["val_bce"], baseline["metrics"]["val_bce"], places=6)
+                self.assertFalse((run.root / "oof.pt").exists())
+                if enabled:
+                    self.assertFalse(torch.equal(state["online"]["j0"], state["ema"]["j0"]))
+            self.assertEqual(loop.call_count, 4)
+        with redirect_stdout(StringIO()):
+            self.trainer("self", "from-mc", init_mc=folder / "best-online.pt").run()
+
+    def test_no_ema_trains_td_without_any_shadow_weights(self):
+        with (redirect_stdout(StringIO()),
+              patch(Trainer.__module__ + ".frozen_copy", side_effect=AssertionError("unexpected EMA")),
+              patch(Trainer.__module__ + ".update_ema", side_effect=AssertionError("unexpected EMA")),
+              patch(train_batch.__module__ + ".update_ema", side_effect=AssertionError("unexpected EMA"))):
+            for mode in ("mc", "self", "cross"):
+                run = self.trainer(mode, "plain-" + mode, use_ema=False)
+                run.run()
+                self.assertFalse(list(run.root.rglob("*-ema.pt")))
+                self.assertTrue((run.root / "final/best-online.pt").exists())
+                for path in run.root.rglob("resume.pt"):
+                    state = torch.load(path, weights_only=True)
+                    self.assertNotIn("ema", state)
+                    self.assertEqual(set(state["best"]), {"online"})
+                if mode == "cross":
+                    self.assertTrue((run.root / "oof.pt").exists())
+                    for fold in (0, 1):
+                        self.assertTrue((run.root / f"fold-{fold}/latest-online.pt").exists())
+                    calls = self.policy.calls
+                    run.run(resume=True)
+                    self.assertEqual(self.policy.calls, calls)
+
+    def test_mc_resume_preserves_order_and_requires_same_ema_mode(self):
+        original = self.trainer("mc", "reference", mc_epochs=2)
+        run = self.trainer("mc", "interrupted", mc_epochs=2)
+        real = mc_training.mc_epoch
+
+        def interrupted(*args, **kwargs):
+            for update in real(*args, **kwargs):
+                yield update
+                if update[0] == 1:
+                    raise RuntimeError("interrupt MC")
+
+        with redirect_stdout(StringIO()):
+            original.run()
+            with patch.object(mc_training, "mc_epoch", interrupted), self.assertRaisesRegex(RuntimeError, "interrupt"):
+                run.run()
+            with self.assertRaisesRegex(ValueError, "original recipe"):
+                self.trainer("mc", "interrupted", use_ema=True, mc_epochs=2).run(resume=True)
+            run.run(resume=True)
+        a, b = [torch.load(t.root / "final/resume.pt", weights_only=True) for t in (original, run)]
+        for key in ("online", "optimizer"):
+            torch.testing.assert_close(a[key], b[key], atol=0, rtol=0)
 
     def test_fixture_modes_and_serving_checkpoint(self):
         with redirect_stdout(StringIO()):
