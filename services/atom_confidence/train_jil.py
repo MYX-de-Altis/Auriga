@@ -15,9 +15,9 @@ import torch
 import torch.distributed as dist
 
 from .jil_data import RawReplay, read_index
-from .jil_engine import Recipe, Trainer
-from .jil_td import Workers
-from .judge import load_expert
+from .jil_engine import Recipe, Trainer, write_json
+from .jil_td import Workers, scalar
+from .judge import MCJudge, load_expert
 from .policy import file_sha256
 from .utils import AtomKVForward
 
@@ -93,6 +93,48 @@ def setup_reader(config, expert, device):
     return reader
 
 
+@torch.no_grad()
+def verify_batch(workers, replay, train, expert):
+    """Check fresh train-only requests against scalar replay before the first optimizer step."""
+    rng = random.Random(717 + workers.rank)
+    selected = rng.sample(train, replay.batch_size)
+    chunks = [rng.choice(a.chunks) for a in selected]
+    chunks[0] = max(selected, key=lambda a: len(a.chunks)).chunks[-1]
+    torch.manual_seed(0)
+    head = MCJudge(expert, [32, 26]).to(workers.device).eval()
+    tested = [0, len(chunks) // 2, len(chunks) - 1]
+    scalar_rows = {i: replay.reader.replay_request(replay.load(chunks[i]), chunks[i].path) for i in tested}
+    errors = torch.zeros(4, device=workers.device)
+    for i, sample in enumerate(replay.samples(chunks)):
+        if i not in scalar_rows:
+            continue
+        ref = scalar_rows[i]
+        qdiff = (scalar(head, expert, sample).sigmoid() - scalar(head, expert, ref).sigmoid()).abs()
+        diffs = []
+        for k in ("candidate", "condition"):
+            x, y = ref[k].to(workers.device).float(), sample[k].to(workers.device).float()
+            if x.shape != y.shape:
+                raise ValueError(f"Atom batch {k} shape mismatch")
+            diffs.append((x - y).square().mean().sqrt())
+        rel = []
+        for u, v in zip(ref["kv"], sample["kv"], strict=True):
+            for a, b in zip(u, v, strict=True):
+                if a.shape != b.shape:
+                    raise ValueError("Atom batch KV shape mismatch")
+                x, y = a.to(workers.device).float(), b.to(workers.device).float()
+                rel.append((x - y).norm()/x.norm().clamp_min(1e-8))
+        errors = torch.maximum(errors, torch.stack([qdiff, *diffs, torch.stack(rel).max()]))
+    if workers.world > 1:
+        dist.all_reduce(errors, op=dist.ReduceOp.MAX)
+    report = dict(zip(("max_q_abs", "max_action_rmse", "max_condition_rmse", "max_kv_rel"), errors.tolist()))
+    report.update(pairs=len(scalar_rows)*workers.world, rank0_batches=dict(replay.raw_batches))
+    if workers.rank == 0:
+        print("ATOM_REPLAY_CHECK", json.dumps(report), flush=True)
+    if not (errors <= errors.new_tensor([.03, .01, .005, .20])).all().item():
+        raise ValueError(f"Batched replay check failed: {report}")
+    return report
+
+
 def execute(args, recipe, workers):
     atom = json.loads(args.atom_config.read_bytes())
     if not atom.get("checkpoint_sha256"):
@@ -103,7 +145,12 @@ def execute(args, recipe, workers):
         raise ValueError("Expected the 100k 8-layer expert without refiner")
     reader = setup_reader(args.atom_config, expert, workers.device)
     scratch = args.scratch / "jil-raw" / meta["sha256"] if args.scratch else None
-    replay = RawReplay(reader, atom, scratch)
+    replay = RawReplay(reader, atom, scratch, recipe.atom_batch_size)
+    if recipe.atom_batch_size > 1:
+        report = verify_batch(workers, replay, train, expert)
+        if not workers.rank:
+            write_json(args.out.parent / (args.out.name + "-replay-check.json"), report)
+        torch.cuda.empty_cache()
     source = Path(__file__).parent
     provenance = dict(atom_config_sha256=file_sha256(args.atom_config),
                       checkpoint_sha256=atom["checkpoint_sha256"],

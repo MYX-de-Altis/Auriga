@@ -35,8 +35,12 @@ class Recipe:
     seed: int = 0
     validate_every: int = 1000
     save_every: int = 100
+    schedule: str = "scalar"
+    atom_batch_size: int = 1
 
     def __post_init__(self):
+        if self.schedule not in ("scalar", "robocasa") or not 1 <= self.atom_batch_size <= 32:
+            raise ValueError("Require scalar/robocasa schedule and 1..32 Atom requests per card")
         if self.mode not in ("ema", "self", "cross"):
             raise ValueError("Choose ema, self or cross")
         if not 0 <= self.ema < 1 or not 0 <= self.lam <= 1:
@@ -46,6 +50,14 @@ class Recipe:
         if min(self.mc_epochs, self.td_epochs, self.final_epochs, self.ema_epochs, self.window,
                self.batch_size, self.validate_every, self.save_every) < 1:
             raise ValueError("Epochs, window, batch size and intervals must be positive")
+
+
+def scheduled_lr(step, total, recipe):
+    if recipe.schedule == "scalar":
+        return learning_rate_at(step, total, recipe.lr)
+    # RoboCasa50 indexes cosine from zero, while its warmup multiplier is one-based.
+    progress = min(1., (step - 1) / max(1, total))
+    return recipe.lr * min(1., step / 50) * (.95 * .5 * (1 + math.cos(math.pi * progress)) + .05)
 
 
 def write_json(path, obj):
@@ -153,7 +165,8 @@ class Trainer:
             for p in model.parameters():
                 dist.broadcast(p.data, src=0)
         ema = frozen_copy(model)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=r.lr, weight_decay=r.weight_decay)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=r.lr, weight_decay=r.weight_decay,
+                                      betas=(.9, .99 if r.schedule == "robocasa" else .999))
         count = sum(len(a.chunks) for a in rows)
         steps = math.ceil(count / r.batch_size)
         total = (warmup + td) * steps
@@ -203,7 +216,7 @@ class Trainer:
             stream = self.replay.samples(local)
             for index in range(skip, steps):
                 step, batch = base + index + 1, plan[index]
-                lr = learning_rate_at(step, total, r.lr)
+                lr = scheduled_lr(step, total, r)
                 for group in optimizer.param_groups:
                     group["lr"] = lr
                 samples = ((i, next(stream)) for i in range(w.rank, len(batch.chunks), w.world))
@@ -216,6 +229,7 @@ class Trainer:
                     elapsed = time.perf_counter() - start_time
                     progress = dict(time=time.time(), stage=name, phase=phase, epoch=epoch, step=step,
                                     total=total, lr=lr, chunks=(epoch-1)*count + index*r.batch_size + batch.n,
+                                    atom_batches_rank0=dict(self.replay.raw_batches),
                                     chunks_per_second=seen/elapsed if elapsed > 0 else None, **stats)
                     print("TRAIN", json.dumps(progress), flush=True)
                     write_json(self.root / "progress.json", progress)

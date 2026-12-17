@@ -7,6 +7,7 @@ from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
 import json
+import math
 from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ import torch
 from torch import nn
 
 from .jil_data import Attempt, Chunk, RawReplay, read_index, split_layouts
-from .jil_engine import Recipe, Trainer
+from .jil_engine import Recipe, Trainer, scheduled_lr
 from .jil_metrics import evaluate
 from .jil_td import (Workers, batches, frozen_copy, lambda_returns, out_of_fold, scalar,
                      train_batch, update_ema)
@@ -36,6 +37,12 @@ def attempt(ep, sid, layout, n, success):
 
 
 class TestReturns(unittest.TestCase):
+    def test_robocasa_schedule(self):
+        recipe = Recipe("cross", schedule="robocasa", atom_batch_size=32)
+        for i in (0, 1, 49, 50, 299, 599):
+            lr = .001 * min(1., (i+1)/50) * (.5 * (1 + math.cos(math.pi * i/600)) * .95 + .05)
+            self.assertAlmostEqual(scheduled_lr(i+1, 600, recipe), lr, places=15)
+
     def test_ema_experiment_preserves_mc_shuffle(self):
         rows = [attempt("a", "a", "l", 11, False), attempt("b", "b", "k", 5, True)]
         order = [c for a in rows for c in a.chunks]
@@ -243,6 +250,33 @@ class TestNoKV(unittest.TestCase):
         torch.save(raw, c.path)
         with self.assertRaisesRegex(ValueError, "provenance"):
             self.replay.load(c)
+
+    def test_atom_prefetch_crosses_updates_without_reordering(self):
+        chunks = [c for a in self.train for c in a.chunks]
+        self.replay.batch_size = 5
+        def batch(reader, items):
+            return [reader.replay_request(raw, c.path) for c, raw in items]
+        with patch(RawReplay.__module__ + ".native_batch", side_effect=batch):
+            outputs = list(self.replay.samples(iter(chunks)))
+        self.assertEqual([(s["episode_id"], s["index"]) for s in outputs],
+                         [(c.episode, c.index) for c in chunks])
+        self.assertEqual(dict(self.replay.raw_batches), {5: 1, 2: 1})
+        with patch(RawReplay.__module__ + ".native_batch", side_effect=lambda r, v: batch(r, v)[::-1]):
+            with self.assertRaisesRegex(ValueError, "order"):
+                list(self.replay.samples(chunks))
+
+    def test_oom_split_keeps_every_chunk(self):
+        self.replay.batch_size = 4
+        def batch(reader, items):
+            if len(items) > 2:
+                raise torch.cuda.OutOfMemoryError("synthetic")
+            return [reader.replay_request(raw, c.path) for c, raw in items]
+        with patch(RawReplay.__module__ + ".native_batch", side_effect=batch), redirect_stdout(StringIO()):
+            chunks = [c for a in self.train for c in a.chunks]
+            outputs = list(self.replay.samples(chunks))
+        self.assertEqual(self.replay.batch_size, 2)
+        self.assertEqual(len(outputs), 7)
+        self.assertEqual(dict(self.replay.raw_batches), {2: 3, 1: 1})
 
     def test_teacher_and_learner_share_replay_and_ema_has_no_grad(self):
         model = MCJudge(self.expert, [2, 3])

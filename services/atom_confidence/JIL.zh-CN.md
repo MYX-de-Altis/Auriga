@@ -74,6 +74,16 @@ MODE=cross
 - 保留当前 MC 的可比参数。默认全局 `--batch-size 32`、峰值 `--lr 0.001`、
   `--weight-decay 0`、`--seed 0`。沿用 MC 的 50 步 warmup 和余弦衰减。
   每个 Teacher 和最终学生各自启动独立学习率计划。这些参数与论文中的批大小和学习率有区别。
+- 本批清洗数据使用 `--schedule robocasa --atom-batch-size 32`。RoboCasa 模式使用 AdamW
+  的 `betas=(0.9,0.99)`，梯度范数裁剪 1。对从零计数的阶段内步数 s、总步数 S，
+  学习率为 `lr * min(1,(s+1)/50) * (0.95*(1+cos(π*s/S))/2+0.05)`。
+  默认 `--schedule scalar` 保留原 MC 的学习率计划和 AdamW 默认动量。
+- `--atom-batch-size` 是每张卡单次 Atom 前向的请求上限，默认 1，可设为 1–32。
+  [批量重放](jil_batch.py) 逐条还原提示和图像，左填充并在捕获后移除填充。批量大于 1 时
+  在首个优化步之前先用训练样本与标量重放比较，记录动作、时间条件、KV 和预测误差。
+  显存分配失败时拆分同一批请求重试。实际批量分布见 `atom_batches_rank0`。
+  冻结 Atom 可跨优化步预取，EMA 打分始终使用当前优化步的权重。八卡各预取 32 条时，
+  普通 MC 满批仍为每卡 4 条、全局 32 条，计入 8 次参数更新。TD 另有不计入损失的边界读取。
 - `--ema 0.99`、`--lam 0.8`、`--window 8` 控制参数平滑和 Self-TD 窗口。
   `--ema-epochs 5` 仅控制 MC 对照。其余阶段可用 `--mc-epochs 1 --td-epochs 3 --final-epochs 4`。
 - 仅独立 Self-TD 允许 `--init-mc /baseline/epoch_1.pt` 替代 MC 预热。应选择已经固定、

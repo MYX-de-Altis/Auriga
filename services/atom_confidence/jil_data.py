@@ -5,6 +5,8 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
+import gc
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -12,7 +14,9 @@ import random
 import shutil
 from tempfile import NamedTemporaryFile
 import time
+import torch
 
+from .jil_batch import replay as native_batch
 from .utils import load_raw_request
 
 
@@ -105,10 +109,12 @@ def split_layouts(train, seed):
 class RawReplay:
     """Only raw requests may be cached on local scratch. KV lives for one batch at most."""
 
-    def __init__(self, reader, atom, cache=None):
+    def __init__(self, reader, atom, cache=None, batch_size=1):
         self.reader = reader
         self.atom = atom
         self.cache = cache
+        self.batch_size = batch_size
+        self.raw_batches = Counter()
 
     def load(self, c):
         path = c.path
@@ -141,18 +147,53 @@ class RawReplay:
             raise ValueError(f"Wrong Atom latent, prompt, budget, seed or provenance: {c.path}")
         return raw
 
-    def samples(self, chunks):
+    def _prefetch(self, chunks):
         # Prefetch only the raw CPU records. Atom owns RNG restoration and runs on one thread.
         it = iter(chunks)
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(8 if self.batch_size > 1 else 3) as pool:
             pending = deque()
             def enqueue():
                 c = next(it, None)
                 if c is not None:
                     pending.append((c, pool.submit(self.load, c)))
-            for _ in range(6):
+            for _ in range(max(6, self.batch_size * 2)):
                 enqueue()
             while pending:
                 c, future = pending.popleft()
                 enqueue()
-                yield self.reader.replay_request(future.result(), c.path)
+                yield c, future.result()
+
+    def _batch(self, items):
+        try:
+            if len(items) == 1:
+                c, raw = items[0]
+                result = [self.reader.replay_request(raw, c.path)]
+            else:
+                result = native_batch(self.reader, items)
+        except RuntimeError as exc:
+            if len(items) == 1 or not (isinstance(exc, torch.cuda.OutOfMemoryError) or
+                any(s in str(exc).lower() for s in ("cuda out of memory", "cublas_status_alloc_failed",
+                                                   "cudnn_status_alloc_failed"))):
+                raise
+        else:
+            self.raw_batches[len(items)] += 1
+            for (c, _), sample in zip(items, result, strict=True):
+                if (c.episode, c.sid, c.index, c.prompt, c.budget) != tuple(
+                        sample[k] for k in ("episode_id", "subtask_id", "index", "subtask", "remaining_steps")):
+                    raise ValueError("Atom batch order or budget changed")
+                yield sample
+            return
+        # Exit the exception scope before retrying to release the failed forward graph.
+        gc.collect()
+        torch.cuda.empty_cache()
+        mid = len(items) // 2
+        self.batch_size = min(self.batch_size, mid)
+        print("ATOM_OOM_SPLIT", len(items), "new maximum", self.batch_size, flush=True)
+        yield from self._batch(items[:mid])
+        yield from self._batch(items[mid:])
+
+    def samples(self, chunks):
+        # This iterator spans multiple optimizer updates. Only frozen Atom runs ahead.
+        pending = self._prefetch(chunks)
+        while items := list(islice(pending, self.batch_size)):
+            yield from self._batch(items)
